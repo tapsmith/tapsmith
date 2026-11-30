@@ -2006,15 +2006,6 @@ class CommandHandler {
         return sent
     }
 
-    /// Send the first key and wait for the field to show it, sending it again
-    /// (after refocusing the field) when nothing arrived.
-    /// The field as read when it showed the key, and what it held before the
-    /// key: `before`, or nothing when the key replaced it (a selection,
-    /// `TypingCheck.replacedSelection`).
-    /// `lenient` (typing with no delay, PILOT-1545): the key is sent once
-    /// and waited for, and whatever the field then shows, typing goes on:
-    /// the read-back after the rest judges it, and a field that formats
-    /// what is typed is left to, as it always was with no delay.
     private static let firstKeyNotSynthesized = AgentError.actionFailed("typeText failed to synthesize input")
 
     /// `typeFirstKey(lenient: true)` for the no-delay paths: a field that
@@ -2030,6 +2021,17 @@ class CommandHandler {
         }
     }
 
+    /// Send the first key and wait for the field to show it, sending it again
+    /// (after refocusing the field) when nothing arrived.
+    /// The field as read when it showed the key, and what it held before the
+    /// key: `before`, or nothing when the key replaced it (a selection,
+    /// `TypingCheck.replacedSelection`).
+    /// `lenient` (typing with no delay, PILOT-1545): the key is sent once
+    /// and waited for, and whatever the field then shows, typing goes on:
+    /// the read-back after the rest judges it, and a field that formats
+    /// what is typed is left to, as it always was with no delay. A send
+    /// that reported failure goes once more by the XCTest string path, only
+    /// if the field still shows nothing new once the wait has ended.
     private func typeFirstKey(
         _ key: String, before: String, secure: Bool, selectorParams: [String: Any], lenient: Bool = false
     ) throws -> (field: ElementInfo, before: String) {
@@ -2064,20 +2066,23 @@ class CommandHandler {
             }
         }
         for attempt in 1...TypingCheck.firstKeyTries {
-            if !EventSynthesizer.typeKeys(key, charactersPerSecond: TypingCheck.maxCharactersPerSecond) {
-                NSLog("[typeText] the first key could not be synthesized")
+            var sendFailed = !EventSynthesizer.typeKeys(key, charactersPerSecond: TypingCheck.maxCharactersPerSecond)
+            if sendFailed { NSLog("[typeText] the first key could not be synthesized") }
+            var deadline = Date(timeIntervalSinceNow: TypingCheck.firstKeyWait)
+            while true {
+                repeat {
+                    if try landed(), let field { return (field, base) }
+                    Thread.sleep(forTimeInterval: 0.02)
+                } while Date() < deadline
                 // Lenient (no delay): the whole-string path the call used to
-                // take (it tries the XCTest string path first), and a failure
+                // take (it tries the XCTest string path first), once, and
+                // only when the failed send did not play after all. A failure
                 // of that too is the error it always was.
-                if lenient, !EventSynthesizer.typeText(key) {
-                    throw Self.firstKeyNotSynthesized
-                }
+                guard lenient, TypingCheck.sendsFirstKeyAsString(sendFailed: sendFailed, shown: shown, before: before) else { break }
+                sendFailed = false
+                if !EventSynthesizer.typeText(key) { throw Self.firstKeyNotSynthesized }
+                deadline = Date(timeIntervalSinceNow: TypingCheck.firstKeyWait)
             }
-            let deadline = Date(timeIntervalSinceNow: TypingCheck.firstKeyWait)
-            repeat {
-                if try landed(), let field { return (field, base) }
-                Thread.sleep(forTimeInterval: 0.02)
-            } while Date() < deadline
             if lenient {
                 guard let field else { throw AgentError.actionFailed("typeText could not read the field after the first key") }
                 return (field, base)
