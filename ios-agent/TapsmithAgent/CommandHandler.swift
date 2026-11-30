@@ -1757,8 +1757,7 @@ class CommandHandler {
             if tries < TypingCheck.retypeTries, let key = text.first {
                 // As a typing delay types: the first key alone, waited for,
                 // then the rest as one burst of key events.
-                _ = try? typeFirstKey(String(key), before: "", secure: false,
-                                      selectorParams: selectorParams, lenient: true)
+                try typeLenientFirstKey(String(key), selectorParams: selectorParams)
                 _ = EventSynthesizer.typeKeys(String(text.dropFirst()), charactersPerSecond: TypingCheck.maxCharactersPerSecond)
             } else {
                 try typeKeyByKey(text, secure: false, delayMs: 0, selectorParams: selectorParams)
@@ -1948,10 +1947,16 @@ class CommandHandler {
                 // nearest word end), so deletes from the caret stop short.
                 // ⌘↓ puts the caret at the end of the text.
                 _ = EventSynthesizer.keyPress(key: XCUIKeyboardKey.downArrow.rawValue, modifiers: .command)
-                _ = EventSynthesizer.typeKeys(
-                    String(repeating: "\u{8}", count: min(value.count, Self.deletesPerRound)),
-                    charactersPerSecond: TypingCheck.maxCharactersPerSecond
-                )
+                // Only as many deletes as the time left lets go out at the
+                // key rate, less a second for the read-back after them.
+                let fitting = Int(max(0, deadline.timeIntervalSinceNow - 1) * Double(TypingCheck.maxCharactersPerSecond))
+                let batch = min(value.count, Self.deletesPerRound, fitting)
+                if batch > 0 {
+                    _ = EventSynthesizer.typeKeys(
+                        String(repeating: "\u{8}", count: batch),
+                        charactersPerSecond: TypingCheck.maxCharactersPerSecond
+                    )
+                }
                 (read, settled) = settle(from: value)
             }
             switch read {
@@ -2010,6 +2015,21 @@ class CommandHandler {
     /// and waited for, and whatever the field then shows, typing goes on:
     /// the read-back after the rest judges it, and a field that formats
     /// what is typed is left to, as it always was with no delay.
+    private static let firstKeyNotSynthesized = AgentError.actionFailed("typeText failed to synthesize input")
+
+    /// `typeFirstKey(lenient: true)` for the no-delay paths: a field that
+    /// cannot be read is left to the read-back after the rest, but a key
+    /// that could not be synthesized at all fails the command.
+    private func typeLenientFirstKey(_ key: String, selectorParams: [String: Any]) throws {
+        do {
+            _ = try typeFirstKey(key, before: "", secure: false, selectorParams: selectorParams, lenient: true)
+        } catch let error as AgentError where error.message == Self.firstKeyNotSynthesized.message {
+            throw error
+        } catch {
+            // Unreadable field: judged by the read-back.
+        }
+    }
+
     private func typeFirstKey(
         _ key: String, before: String, secure: Bool, selectorParams: [String: Any], lenient: Bool = false
     ) throws -> (field: ElementInfo, before: String) {
@@ -2046,6 +2066,12 @@ class CommandHandler {
         for attempt in 1...TypingCheck.firstKeyTries {
             if !EventSynthesizer.typeKeys(key, charactersPerSecond: TypingCheck.maxCharactersPerSecond) {
                 NSLog("[typeText] the first key could not be synthesized")
+                // Lenient (no delay): the whole-string path the call used to
+                // take (it tries the XCTest string path first), and a failure
+                // of that too is the error it always was.
+                if lenient, !EventSynthesizer.typeText(key) {
+                    throw Self.firstKeyNotSynthesized
+                }
             }
             let deadline = Date(timeIntervalSinceNow: TypingCheck.firstKeyWait)
             repeat {
@@ -2728,8 +2754,7 @@ class CommandHandler {
                     do {
                         // A field that cannot be read now is judged by the
                         // read-back after the rest, as it was before.
-                        _ = try? typeFirstKey(String(first), before: "", secure: false,
-                                              selectorParams: selectorParams, lenient: true)
+                        try typeLenientFirstKey(String(first), selectorParams: selectorParams)
                         let rest = String(text.dropFirst())
                         if !actionExecutor.typeViaEventSynthesizer(rest, delayMs: 0) {
                             throw AgentError.actionFailed("typeText failed to synthesize input")
