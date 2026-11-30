@@ -1744,7 +1744,7 @@ class CommandHandler {
         var tries = 0
         while true {
             tries += 1
-            NSLog("[typeText] the field shows \(first) after typing: typing it again a key at a time (try \(tries))")
+            NSLog("[typeText] the field shows \(first) after typing: typing it again (try \(tries): \(tries < TypingCheck.retypeTries ? "the first key alone, then the rest" : "a key at a time"))")
             // The field was read focused, showing `shown`, just before the
             // first try.
             let emptied = emptyField(selectorParams, secure: false, focusedShowing: tries == 1 ? shown : nil)
