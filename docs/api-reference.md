@@ -1225,7 +1225,7 @@ await device.getByText("Item 1", { exact: true }).longPress({ duration: 2000, ti
 
 Type text into this element.
 
-- `options.delay?`: `number` — delay in milliseconds between keystrokes. Overrides the global `typingDelay` config for this call. Defaults to `0` (no delay). On iOS a delay above `0` also checks what arrived; with no delay, a few keys lost on the way into an empty field are typed again (see [`typingDelay` on iOS](configuration.md#typingdelay-on-ios)). iOS empties a secure (password) field that already holds text when it is typed into after taking focus. On iOS, `type()` with a delay then fails rather than leave the field holding something else. Appending to a secure field that still has focus works. Use `clearAndType()` to replace a password.
+- `options.delay?`: `number` — delay in milliseconds between keystrokes. Overrides the global `typingDelay` config for this call. Defaults to `0` (no delay). On iOS a delay above `0` also checks what arrived; with no delay, keys lost or out of order on the way into an empty field are typed again (see [`typingDelay` on iOS](configuration.md#typingdelay-on-ios)). iOS empties a secure (password) field that already holds text when it is typed into after taking focus. On iOS, `type()` with a delay then fails rather than leave the field holding something else. Appending to a secure field that still has focus works. Use `clearAndType()` to replace a password.
 - `options.timeout?`: `number` — see [Per-call timeout](#per-call-timeout).
 
 ```typescript
@@ -1260,14 +1260,15 @@ Clear the text content of this element. Takes the [per-call timeout](#per-call-t
 await device.locator({ id: "search_box" }).clear();
 ```
 
-> **iOS very-long-field ceiling.** On iOS, `clear()` first attempts
-> Cmd+A + Delete; if that misses (common on React Native wrapped
-> controls), it falls back to a per-character backspace loop capped at
-> 16 iterations × 256 keystrokes = 4096 backspaces. A field with more
-> than ~4000 grapheme clusters of content will throw `actionFailed`
-> rather than partially clearing. The cap exists so a misbehaving
-> field can't hang the agent. Android uses the native `UiObject2.clear()`
-> API and isn't subject to this limit.
+> **iOS very-long-field ceiling.** On iOS, `clear()` selects all and
+> deletes; while anything is left, it moves the caret to the end and
+> deletes what is left, a round at a time (at most 256 deletes a round),
+> for as long as each round leaves fewer characters, up to 16 rounds and
+> 15 seconds within the call's timeout. A field that cannot be emptied
+> (one that does not take select-all and holds more than ~4000 characters,
+> or puts its text back) throws `actionFailed` naming what is left,
+> rather than reporting success. Android uses the native
+> `UiObject2.clear()` API and isn't subject to this limit.
 
 #### `elementHandle.scroll(direction: SwipeDirection, options?): Promise<void>`
 
