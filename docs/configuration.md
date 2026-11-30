@@ -102,11 +102,13 @@ On iOS, any delay above `0` also makes typing check what arrived:
 - The field is then read back, and typed again a key at a time if keys came out short or out of order. The action fails if the field changed the text.
 - A first key that replaces text the field selected as it took the focus (`selectTextOnFocus`) is taken as typing into an empty field. Into a field holding just that key's character, where a replaced selection and a lost key look the same, the action fails and says so.
 
-With no delay, the text is sent as it always was, then the field is read back once:
+With no delay, the first key is sent alone and waited for (a React Native field can re-render as it takes its first character, and keys arriving meanwhile come out of order), the rest goes at once, and the field is read back once:
 
-- If the field was empty, up to three keys (and fewer than half) are missing, and it still has the focus, it is selected, deleted and typed again. That includes a field that dropped up to three characters it does not take.
-- Anything else the field shows is left as it is, keys out of order too (a field that falls behind the keys; use a typing delay for it). A field can format, filter or limit what is typed (an input mask, a digits-only filter, `maxLength`), the app can move the focus on or remove the field, and a read-back cannot tell those from lost keys.
+- If the field was empty and still has the focus, and its keys came out of order, or fewer than half are missing and what it shows is not the start of the text, it is emptied and typed again, then read back: first as a typing delay types (the first key alone, then the rest), then, if that comes out wrong too, a key at a time, each waited for. The action fails if the text still does not go in. A field that ends up exactly as it did the first time (it filters out a character it does not take) is left as it is.
+- Anything else the field shows is left as it is. A field can format, filter or limit what is typed (an input mask, a digits-only filter, `maxLength`: a field showing the start of the text stopped taking keys), the app can move the focus on or remove the field, and a read-back cannot tell those from lost keys.
 - Secure fields, `device.inputText()` and text with a control character (a tab, a newline) are not read back.
+
+Emptying a field to type it again, and `clear()`, go a round at a time: select all and delete, then, while anything is left, move the caret to the end and delete what is left. They go on while each round leaves fewer characters. A field counts as empty only once it stays empty for a moment, so a field that puts a stale value back is emptied again.
 
 ### `ScreenshotMode`
 

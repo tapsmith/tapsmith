@@ -106,18 +106,16 @@ enum TypingCheck {
         !secure && !before.isEmpty && shown == key
     }
 
-    // ─── Typing with no delay (PILOT-1281) ───
+    // ─── Typing with no delay (PILOT-1281, PILOT-1545) ───
     //
-    // With no typing delay the text is sent unchecked, as it always was, then
-    // read back once: when a few keys were lost (an iPad
-    // field just focused lost the second key while its keyboard came up), the
-    // field is emptied and the text sent again. Anything else the field shows is
+    // With no typing delay the first key goes alone and is waited for (a
+    // React Native field re-renders as it takes its first character, and
+    // keys arriving meanwhile come out of order), the rest goes as one burst,
+    // and the field is read back once: when keys were lost or came out of
+    // order, the field is emptied and the text typed again a key at a time,
+    // each waited for, and read back again. Anything else the field shows is
     // left as it is: a field can format, filter or limit what is typed, and
     // the read-back cannot tell that from lost keys.
-
-    /// The most keys a repair makes up for. More missing is a field that
-    /// limits what it takes (maxLength), not keys lost on the way.
-    static let maxRepairedKeys = 3
 
     /// Whether typing `text` with no delay is read back: not text with a
     /// control character (a tab, a backspace, a return), which the read-back
@@ -141,27 +139,167 @@ enum TypingCheck {
         repairedClassNames.contains(className)
     }
 
-    /// Whether the field, read back as `reading` showing `shown`, lost a few
-    /// keys: every character it shows was typed,
-    /// at most `maxRepairedKeys` are missing, and fewer than half: a field
-    /// holding a small part of the text (one box of a code field that moves
-    /// the focus on) did not lose keys, the rest went elsewhere. Only a field that was empty
-    /// before typing (`before`): one that held text may have replaced it as
-    /// it took the focus (a select- or clear-on-focus field), and typing
-    /// that starts with the old text then reads as keys lost.
+    /// Whether the field, read back as `reading` showing `shown`, lost keys
+    /// or took them out of order, and is worth emptying and typing again.
+    /// Out of order: every typed character is there. Lost: every character
+    /// it shows was typed, fewer than half are missing (a field holding a
+    /// small part of the text, one box of a code field that moves the focus
+    /// on, did not lose keys: the rest went elsewhere), and what it shows is
+    /// not the start of the text: a field that stops taking keys part way
+    /// (maxLength) shows a start of it, and typing again would end the same.
+    /// Only a field that was empty before typing (`before`): one that held
+    /// text may have replaced it as it took the focus (a select- or
+    /// clear-on-focus field), and typing that starts with the old text then
+    /// reads as keys lost.
     static func repairs(_ reading: Reading, shown: String, before: String, typed: String) -> Bool {
         guard before.isEmpty else { return false }
         switch reading {
+        case .scrambled:
+            return true
         case .short:
-            let missing = before.count + typed.count - shown.count
-            return missing <= maxRepairedKeys && missing * 2 < typed.count
-        case .scrambled, .complete, .changed:
-            // Keys out of order come from a field that falls behind them
-            // (a React Native controlled input): sent again at the same rate,
-            // they would come out of order again. A typing delay is for that.
+            let missing = typed.count - shown.count
+            return missing * 2 < typed.count && !typed.hasPrefix(shown)
+        case .complete, .changed:
             return false
         }
     }
+
+    /// What a repair does once the text was typed again and the field reads
+    /// `shown`.
+    enum AfterRetype: Equatable {
+        /// The field holds the text.
+        case done
+        /// The field ended where the first typing left it, short of the text:
+        /// that is what the field makes of these keys (it filters one out),
+        /// not keys lost on the way, so it is left as it is, as unchecked
+        /// typing left it. Never for keys out of order: a filter drops
+        /// characters, it does not reorder them.
+        case leave
+        /// Something else: type it again.
+        case again
+        /// Typed `retypeTries` times without the text: the action fails.
+        case fail
+    }
+
+    /// After the `tries`-th retype, with the field showing `shown` where the
+    /// first typing left `firstShown`.
+    static func afterRetype(_ shown: String, typed: String, firstShown: String, tries: Int) -> AfterRetype {
+        if shown == typed { return .done }
+        if shown == firstShown, read(firstShown, before: "", typed: typed, secure: false) == .short { return .leave }
+        return tries < retypeTries ? .again : .fail
+    }
+
+    // ─── Emptying a field (PILOT-1545) ───
+    //
+    // Typing's repairs and clearText empty a field the same way, a round at a
+    // time: select all and delete; once the field holds still, if anything is
+    // left, move the caret to the end and delete what is left from both sides
+    // of it (a focusing tap can leave the caret mid-text, and a field can
+    // refuse select-all); then again while each round leaves fewer characters.
+    // A React Native controlled input that falls behind can show a value late
+    // or put a stale one back after it read empty, so a field counts as empty
+    // only once it has read empty for `emptyHoldWait`.
+
+    /// How long a field that still holds text must read the same before the
+    /// next round: the deletes sent have been taken by then.
+    static let emptyStillWait: TimeInterval = 0.15
+    /// How long a field must read empty to count as emptied: an app that
+    /// puts a stale value back does it within this.
+    static let emptyHoldWait: TimeInterval = 0.2
+    /// The longest one round waits for the field to hold still.
+    static let emptyRoundWait: TimeInterval = 1.5
+    /// Rounds in a row that leave no fewer characters before emptying gives up.
+    static let emptyStallRounds = 2
+    /// The most rounds emptying takes.
+    static let emptyMaxRounds = 16
+    /// The longest emptying takes, within the command's read deadline.
+    static let emptyBudget: TimeInterval = 15
+
+    /// How long a field that still shows what it showed before a round's
+    /// deletes must read the same before the round counts as taking none: a
+    /// field that falls behind shows them late.
+    static let emptyUnchangedWait: TimeInterval = 0.5
+
+    /// Reads a field until it holds still: the same value for `hold`, or
+    /// `emptyHold` for an empty one, or `unchangedHold` for `unchanged` (what
+    /// it showed before the keys just sent).
+    struct StillWatch {
+        var unchanged: String?
+        var hold: TimeInterval = TypingCheck.emptyStillWait
+        var emptyHold: TimeInterval = TypingCheck.emptyHoldWait
+        var unchangedHold: TimeInterval = TypingCheck.emptyUnchangedWait
+        private(set) var value: String?
+        private var since = Date.distantPast
+
+        init(unchanged: String? = nil) {
+            self.unchanged = unchanged
+        }
+
+        /// Take one read at `now`: whether `shown` has now read the same for
+        /// as long as it must.
+        mutating func settled(_ shown: String, at now: Date) -> Bool {
+            if shown != value {
+                value = shown
+                since = now
+            }
+            let needed = shown == unchanged ? unchangedHold : shown.isEmpty ? emptyHold : hold
+            return now.timeIntervalSince(since) >= needed
+        }
+    }
+
+    /// Whether emptying goes on after a round.
+    struct Emptying {
+        enum Step: Equatable {
+            /// The field is empty.
+            case done
+            /// Fewer characters than any round before, or not yet
+            /// `emptyStallRounds` rounds without: another round.
+            case again
+            /// No progress for `emptyStallRounds` rounds, or `emptyMaxRounds`
+            /// rounds taken: give up.
+            case stuck
+        }
+
+        private(set) var rounds = 0
+        private var fewest = Int.max
+        private var stalled = 0
+
+        /// After a round that left `left` characters.
+        mutating func after(left: Int) -> Step {
+            rounds += 1
+            if left == 0 { return .done }
+            if left < fewest {
+                fewest = left
+                stalled = 0
+            } else {
+                stalled += 1
+            }
+            return stalled >= TypingCheck.emptyStallRounds || rounds >= TypingCheck.emptyMaxRounds ? .stuck : .again
+        }
+    }
+
+    /// Room left before the daemon's read deadline for the answer to reach it.
+    static let readDeadlineMargin: TimeInterval = 1
+
+    /// When work started at `now` with `budget` must stop: at the budget, or
+    /// `readDeadlineMargin` before the command's read deadline when that is
+    /// sooner (the daemon stops waiting for the answer then).
+    static func deadline(now: Date, budget: TimeInterval, readDeadline: Date?) -> Date {
+        let cap = now.addingTimeInterval(budget)
+        guard let readDeadline else { return cap }
+        return min(cap, readDeadline.addingTimeInterval(-readDeadlineMargin))
+    }
+
+    /// Whether there is time for more work before the command's read
+    /// deadline (none: always).
+    static func hasTimeLeft(now: Date, readDeadline: Date?) -> Bool {
+        guard let readDeadline else { return true }
+        return now.addingTimeInterval(readDeadlineMargin) < readDeadline
+    }
+
+    /// Typing a key at a time: the longest it takes, within the command's
+    /// read deadline (a cap for a daemon that sends none).
+    static let keyByKeyBudget: TimeInterval = 120
 
     /// The text input with keyboard focus, as typing into a field that
     /// moves the focus on by itself (one box per digit) watches it: a key

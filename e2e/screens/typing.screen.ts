@@ -25,6 +25,22 @@ export class TypingScreen {
   get vanishingInput() { return this.device.getByRole("textfield", { name: "Vanishing input" }) }
   /** What the vanishing field held, as `vanish=<value>`. */
   get vanishingValue() { return this.device.getByTestId("typing-vanishing-value") }
+  /** Swaps its 2nd and 3rd characters the first time it holds three, once per visit (typing-repair screen, PILOT-1545). */
+  get scramblingInput() { return this.device.getByRole("textfield", { name: "Scrambling input" }) }
+  /** What the scrambling field holds, as `scramble=<value>`. */
+  get scramblingValue() { return this.device.getByTestId("typing-scrambling-value") }
+  /** How many times the scrambling field scrambled, as `scrambles=<n>`. */
+  get scramblingCount() { return this.device.getByTestId("typing-scrambling-count") }
+  /** Puts its text back 100 ms after it is first emptied, once per visit (typing-repair screen, PILOT-1545). */
+  get echoingInput() { return this.device.getByRole("textfield", { name: "Echoing input" }) }
+  /** What the echoing field holds, as `echo=<value>`. */
+  get echoingValue() { return this.device.getByTestId("typing-echoing-value") }
+  /** How many times the echoing field put its text back, as `echoes=<n>`. */
+  get echoingCount() { return this.device.getByTestId("typing-echoing-count") }
+  /** A controlled field that does nothing unusual (typing-repair screen). */
+  get plainInput() { return this.device.getByRole("textfield", { name: "Plain input" }) }
+  /** What the plain field holds, as `plain=<value>`. */
+  get plainValue() { return this.device.getByTestId("typing-plain-value") }
   get secureInput() { return this.device.getByTestId("typing-secure-input") }
   /** How many characters the secure field holds, as `secure=<length>`. */
   get secureLength() { return this.device.getByTestId("typing-secure-length") }
