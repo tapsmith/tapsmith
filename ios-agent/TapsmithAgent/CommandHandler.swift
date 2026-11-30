@@ -1723,8 +1723,11 @@ class CommandHandler {
     /// lost the second key while its keyboard came up, PILOT-1281; a React
     /// Native field re-rendering on its first character moved a key to the
     /// end, PILOT-1545) and the field still has the focus, empty it
-    /// (`emptyField`) and type the text again a key at a time, each waited
-    /// for, then read it back: up to `TypingCheck.retypeTries` times. A
+    /// (`emptyField`) and type the text again, then read it back: up to
+    /// `TypingCheck.retypeTries` times, the first as a typing delay types (the
+    /// first key alone and waited for, then the rest as one burst of key
+    /// events: a key at a time costs about 0.3 s a key), the last a key at a
+    /// time, each waited for. A
     /// retype that ends where the first typing did is the field's own doing
     /// (it filters a key out) and is left as it is. Anything else the field
     /// shows is left as it is, as unchecked typing always left it: a field
@@ -1742,14 +1745,24 @@ class CommandHandler {
         while true {
             tries += 1
             NSLog("[typeText] the field shows \(first) after typing: typing it again a key at a time (try \(tries))")
-            let emptied = emptyField(selectorParams, secure: false)
+            // The field was read focused, showing `shown`, just before the
+            // first try.
+            let emptied = emptyField(selectorParams, secure: false, focusedShowing: tries == 1 ? shown : nil)
             guard case .empty = emptied else {
                 throw AgentError.actionFailed(
                     "typeText: the field showed \(first) after typing, and could not be emptied to type it again: " +
                         emptied.describe(secure: false)
                 )
             }
-            try typeKeyByKey(text, secure: false, delayMs: 0, selectorParams: selectorParams)
+            if tries < TypingCheck.retypeTries, let key = text.first {
+                // As a typing delay types: the first key alone, waited for,
+                // then the rest as one burst of key events.
+                _ = try? typeFirstKey(String(key), before: "", secure: false,
+                                      selectorParams: selectorParams, lenient: true)
+                _ = EventSynthesizer.typeKeys(String(text.dropFirst()), charactersPerSecond: TypingCheck.maxCharactersPerSecond)
+            } else {
+                try typeKeyByKey(text, secure: false, delayMs: 0, selectorParams: selectorParams)
+            }
             let (_, now) = try waitForTyped(text, before: "", secure: false, selectorParams: selectorParams,
                                             within: TypingCheck.keyWait + TypingCheck.stillWait)
             switch TypingCheck.afterRetype(now, typed: text, firstShown: shown, tries: tries) {
@@ -1859,16 +1872,19 @@ class CommandHandler {
     /// end and delete what is left; again while each round leaves fewer
     /// characters, up to `TypingCheck.emptyBudget` and the command's read
     /// deadline. A field that lost the focus is focused again first.
-    /// Typing's repairs and clearText share it.
-    private func emptyField(_ selectorParams: [String: Any], secure: Bool) -> Emptied {
+    /// Typing's repairs and clearText share it. A caller that has just read
+    /// the field focused, showing `shows`, saves the first round's reads.
+    private func emptyField(_ selectorParams: [String: Any], secure: Bool, focusedShowing shows: String? = nil) -> Emptied {
         let deadline = TypingCheck.deadline(now: Date(), budget: TypingCheck.emptyBudget, readDeadline: commandReadDeadline)
         var emptying = TypingCheck.Emptying()
         var left: String?
-        // Sends a round's keys, then reads the field until it holds still:
-        // what it shows then, or the last value read at the round's end.
-        func settle() -> FieldRead {
+        // After a round's keys, read the field until it holds still: what it
+        // shows then, or the last value read at the round's end. `from` is
+        // what it showed before the keys: still showing that, it may not
+        // have taken them yet.
+        func settle(from: String?) -> FieldRead {
             let roundEnd = min(deadline, Date(timeIntervalSinceNow: TypingCheck.emptyRoundWait))
-            var watch = TypingCheck.StillWatch()
+            var watch = TypingCheck.StillWatch(unchanged: from)
             var last: FieldRead = .unreadable
             repeat {
                 let read = readField(selectorParams)
@@ -1885,29 +1901,37 @@ class CommandHandler {
             } while Date() < roundEnd
             return last
         }
+        var known = shows
         while true {
-            guard let field = try? resolveElement(selectorParams) else { return .gone }
-            // A field just tapped can take a moment to report the focus: a
-            // second tap on it would select a word.
-            let focusBy = Date(timeIntervalSinceNow: 0.5)
-            var focused = isLiveFocused(field)
-            while !focused, Date() < focusBy {
-                Thread.sleep(forTimeInterval: 0.05)
-                focused = isLiveFocused(field)
-            }
-            if !focused {
-                do {
-                    try refocusForTyping(field, settleTime: 0.2)
-                } catch {
-                    return .lostFocus(left)
+            let from: String?
+            if let shown = known {
+                from = shown
+                known = nil
+            } else {
+                guard let field = try? resolveElement(selectorParams) else { return .gone }
+                from = field.className.isEmpty ? nil : field.text ?? ""
+                // A field just tapped can take a moment to report the focus:
+                // a second tap on it would select a word.
+                let focusBy = Date(timeIntervalSinceNow: 0.5)
+                var focused = isLiveFocused(field)
+                while !focused, Date() < focusBy {
+                    Thread.sleep(forTimeInterval: 0.05)
+                    focused = isLiveFocused(field)
                 }
-                guard let now = try? resolveElement(selectorParams), isLiveFocused(now) else { return .lostFocus(left) }
+                if !focused {
+                    do {
+                        try refocusForTyping(field, settleTime: 0.2)
+                    } catch {
+                        return .lostFocus(left)
+                    }
+                    guard let now = try? resolveElement(selectorParams), isLiveFocused(now) else { return .lostFocus(left) }
+                }
             }
             // ⌘A and delete: the whole value in one key when the field takes
             // select-all, else the character before the caret.
             _ = EventSynthesizer.keyPress(key: "a", modifiers: .command)
             _ = EventSynthesizer.typeKeys("\u{8}", charactersPerSecond: TypingCheck.maxCharactersPerSecond)
-            var read = settle()
+            var read = settle(from: from)
             if case .text(let value) = read, !value.isEmpty, Date() < deadline {
                 // Something is left: the field does not take select-all, or
                 // its caret is mid-text (a focusing tap puts it at the
@@ -1918,7 +1942,7 @@ class CommandHandler {
                     String(repeating: "\u{8}", count: min(value.count, Self.deletesPerRound)),
                     charactersPerSecond: TypingCheck.maxCharactersPerSecond
                 )
-                read = settle()
+                read = settle(from: value)
             }
             switch read {
             case .gone:
@@ -2794,8 +2818,9 @@ class CommandHandler {
             // round at a time while each round leaves fewer characters. A
             // value counts as empty only once it holds empty, so a field
             // that puts a stale value back is emptied again.
+            // Just focused (or already), showing what it showed when found.
             let secure = element.className == "XCUIElementTypeSecureTextField"
-            let emptied = emptyField(params, secure: secure)
+            let emptied = emptyField(params, secure: secure, focusedShowing: element.text ?? "")
             guard case .empty = emptied else {
                 throw AgentError.actionFailed(
                     "clearText could not empty element \(element.elementId): " + emptied.describe(secure: secure)

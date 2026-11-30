@@ -848,13 +848,16 @@ enum EventSynthesizer {
         return dispatchViaDaemonSession(record) || dispatchSync(record) || dispatchViaDevice(record)
     }
 
-    /// Modifier flags for key press events.
+    /// Modifier flags for key press events: XCTest's own
+    /// (`XCUIElement.KeyModifierFlags`), which `typeKey:modifiers:atOffset:`
+    /// takes. UIKit's `UIKeyModifierFlags` values (command = 1 << 20) are
+    /// not among them, and were dropped: "⌘A" typed a plain "a" (PILOT-1545).
     struct KeyModifiers: OptionSet {
         let rawValue: UInt64
-        static let command = KeyModifiers(rawValue: 1 << 20) // UIKeyModifierCommand
-        static let shift = KeyModifiers(rawValue: 1 << 17)   // UIKeyModifierShift
-        static let option = KeyModifiers(rawValue: 1 << 19)  // UIKeyModifierAlternate
-        static let control = KeyModifiers(rawValue: 1 << 18) // UIKeyModifierControl
+        static let command = KeyModifiers(rawValue: UInt64(XCUIElement.KeyModifierFlags.command.rawValue))
+        static let shift = KeyModifiers(rawValue: UInt64(XCUIElement.KeyModifierFlags.shift.rawValue))
+        static let option = KeyModifiers(rawValue: UInt64(XCUIElement.KeyModifierFlags.option.rawValue))
+        static let control = KeyModifiers(rawValue: UInt64(XCUIElement.KeyModifierFlags.control.rawValue))
     }
 
     /// Press a key with optional modifiers (e.g., Cmd+V for paste).

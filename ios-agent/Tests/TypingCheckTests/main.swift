@@ -269,12 +269,26 @@ do {
     var echo = TypingCheck.StillWatch()
     expect("empty at first is not settled", !echo.settled("", at: t0))
     expect("empty for the non-empty hold is not yet settled", !echo.settled("", at: t0.addingTimeInterval(0.16)))
+    expect("(the empty hold is longer)", TypingCheck.emptyHoldWait > 0.16)
     expect("a stale value put back after reading empty is not settled",
            !echo.settled("E", at: t0.addingTimeInterval(0.2)))
     expect("emptied again, it must hold empty afresh", !echo.settled("", at: t0.addingTimeInterval(0.3)))
-    expect("still not settled just short of the empty hold", !echo.settled("", at: t0.addingTimeInterval(0.54)))
-    expect("empty for the empty hold is settled", echo.settled("", at: t0.addingTimeInterval(0.56)))
+    expect("still not settled just short of the empty hold",
+           !echo.settled("", at: t0.addingTimeInterval(0.3 + TypingCheck.emptyHoldWait - 0.01)))
+    expect("empty for the empty hold is settled", echo.settled("", at: t0.addingTimeInterval(0.3 + TypingCheck.emptyHoldWait)))
     expect("the empty hold is longer than the other", TypingCheck.emptyHoldWait > TypingCheck.emptyStillWait)
+    var lagging = TypingCheck.StillWatch(unchanged: "abc")
+    expect("the value from before the deletes is not settled at once", !lagging.settled("abc", at: t0))
+    expect("nor after the usual hold: the field may not have taken the deletes yet",
+           !lagging.settled("abc", at: t0.addingTimeInterval(0.2)))
+    expect("it is after the longer hold", lagging.settled("abc", at: t0.addingTimeInterval(0.51)))
+    var taken = TypingCheck.StillWatch(unchanged: "abc")
+    expect("a changed value is not settled at once", !taken.settled("ab", at: t0))
+    expect("a changed value settles after the usual hold", taken.settled("ab", at: t0.addingTimeInterval(0.16)))
+    var emptiedFromEmpty = TypingCheck.StillWatch(unchanged: "")
+    expect("an empty field that was empty holds for the longer of the two",
+           !emptiedFromEmpty.settled("", at: t0) && !emptiedFromEmpty.settled("", at: t0.addingTimeInterval(0.3))
+               && emptiedFromEmpty.settled("", at: t0.addingTimeInterval(0.5)))
 }
 
 do {

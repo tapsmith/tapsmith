@@ -203,7 +203,7 @@ enum TypingCheck {
     static let emptyStillWait: TimeInterval = 0.15
     /// How long a field must read empty to count as emptied: an app that
     /// puts a stale value back does it within this.
-    static let emptyHoldWait: TimeInterval = 0.25
+    static let emptyHoldWait: TimeInterval = 0.2
     /// The longest one round waits for the field to hold still.
     static let emptyRoundWait: TimeInterval = 1.5
     /// Rounds in a row that leave no fewer characters before emptying gives up.
@@ -213,13 +213,25 @@ enum TypingCheck {
     /// The longest emptying takes, within the command's read deadline.
     static let emptyBudget: TimeInterval = 15
 
+    /// How long a field that still shows what it showed before a round's
+    /// deletes must read the same before the round counts as taking none: a
+    /// field that falls behind shows them late.
+    static let emptyUnchangedWait: TimeInterval = 0.5
+
     /// Reads a field until it holds still: the same value for `hold`, or
-    /// `emptyHold` for an empty one.
+    /// `emptyHold` for an empty one, or `unchangedHold` for `unchanged` (what
+    /// it showed before the keys just sent).
     struct StillWatch {
+        var unchanged: String?
         var hold: TimeInterval = TypingCheck.emptyStillWait
         var emptyHold: TimeInterval = TypingCheck.emptyHoldWait
+        var unchangedHold: TimeInterval = TypingCheck.emptyUnchangedWait
         private(set) var value: String?
         private var since = Date.distantPast
+
+        init(unchanged: String? = nil) {
+            self.unchanged = unchanged
+        }
 
         /// Take one read at `now`: whether `shown` has now read the same for
         /// as long as it must.
@@ -228,7 +240,8 @@ enum TypingCheck {
                 value = shown
                 since = now
             }
-            return now.timeIntervalSince(since) >= (shown.isEmpty ? emptyHold : hold)
+            let needed = shown == unchanged ? unchangedHold : shown.isEmpty ? emptyHold : hold
+            return now.timeIntervalSince(since) >= needed
         }
     }
 
