@@ -1468,10 +1468,6 @@ class CommandHandler {
         }
     }
 
-    /// How long clearText gives the field to show it emptied after its
-    /// select-all and backspace were played.
-    private static let clearShowsWait: TimeInterval = 0.3
-
     /// Leave a field clearText emptied with the keyboard focus, as it is now
     /// (the first focusing tap can have moved it): tapped again only when it
     /// no longer has the focus. Best effort.
@@ -1722,69 +1718,55 @@ class CommandHandler {
         }
     }
 
-    /// With no typing delay, read the field back once after typing and, when
-    /// a few keys were lost (an iPad field just focused
-    /// lost the second key while its keyboard came up, PILOT-1281) and the
-    /// field still has the focus, type the text again: select all, delete,
-    /// and once the field shows empty, send the text as it was first sent.
-    /// Anything else the field shows is left as it is, as unchecked typing
-    /// always left it: a field can format, filter or limit what is typed, and
-    /// the app can move the focus on or remove the field. Fails only once
-    /// the field was changed for the repair: when it cannot be emptied, or
-    /// the text cannot be sent again into it.
+    /// With no typing delay, read the field back once after typing and,
+    /// when keys were lost or came out of order (an iPad field just focused
+    /// lost the second key while its keyboard came up, PILOT-1281; a React
+    /// Native field re-rendering on its first character moved a key to the
+    /// end, PILOT-1545) and the field still has the focus, empty it
+    /// (`emptyField`) and type the text again a key at a time, each waited
+    /// for, then read it back: up to `TypingCheck.retypeTries` times. A
+    /// retype that ends where the first typing did is the field's own doing
+    /// (it filters a key out) and is left as it is. Anything else the field
+    /// shows is left as it is, as unchecked typing always left it: a field
+    /// can format, filter or limit what is typed, and the app can move the
+    /// focus on or remove the field. Fails only once the field was changed
+    /// for the repair: when it cannot be emptied, or the text does not go in.
     private func repairDroppedKeys(_ text: String, selectorParams: [String: Any]) throws {
         guard let shown = readBackUntilStill(text, selectorParams: selectorParams),
               TypingCheck.repairs(TypingCheck.read(shown, before: "", typed: text, secure: false),
                                   shown: shown, before: "", typed: text),
               let field = try? resolveElement(selectorParams), !field.className.isEmpty, isLiveFocused(field)
         else { return }
-        NSLog("[typeText] the field shows \(TypingCheck.describe(shown, secure: false)) after typing: typing it again")
-        // The last value read (a read can fail mid-animation); nil when no
-        // read succeeded.
-        func waitUntilEmpty() -> String? {
-            let emptyBy = Date(timeIntervalSinceNow: TypingCheck.keyWait)
-            var left: String?
-            repeat {
-                if case .text(let value) = readField(selectorParams) { left = value }
-                if left?.isEmpty == true { break }
-                Thread.sleep(forTimeInterval: 0.02)
-            } while Date() < emptyBy
-            return left
-        }
-        _ = EventSynthesizer.keyPress(key: "a", modifiers: .command)
-        _ = EventSynthesizer.typeKeys("\u{8}", charactersPerSecond: TypingCheck.maxCharactersPerSecond)
-        // Deletes and the text must go to this field: stop if the focus moved.
-        func stillFocused() throws {
-            guard let now = try? resolveElement(selectorParams), isLiveFocused(now) else {
+        let first = TypingCheck.describe(shown, secure: false)
+        var tries = 0
+        while true {
+            tries += 1
+            NSLog("[typeText] the field shows \(first) after typing: typing it again a key at a time (try \(tries))")
+            let emptied = emptyField(selectorParams, secure: false)
+            guard case .empty = emptied else {
                 throw AgentError.actionFailed(
-                    "typeText: the field showed \(TypingCheck.describe(shown, secure: false)) after typing, and lost " +
-                        "the focus while it was emptied to type it again"
+                    "typeText: the field showed \(first) after typing, and could not be emptied to type it again: " +
+                        emptied.describe(secure: false)
                 )
             }
-        }
-        var left = waitUntilEmpty()
-        if let rest = left, !rest.isEmpty {
-            try stillFocused()
-            // A field that does not take select-all: the delete took the
-            // last character (the caret is at the end after typing), so the
-            // rest goes a delete at a time.
-            _ = EventSynthesizer.typeKeys(String(repeating: "\u{8}", count: rest.count),
-                                          charactersPerSecond: TypingCheck.maxCharactersPerSecond)
-            left = waitUntilEmpty()
-        }
-        guard let rest = left, rest.isEmpty else {
-            let now = left.map { "it shows " + TypingCheck.describe($0, secure: false) } ?? "it could not be read"
-            throw AgentError.actionFailed(
-                "typeText: the field showed \(TypingCheck.describe(shown, secure: false)) after typing, and could not be " +
-                    "emptied to type it again: \(now)"
-            )
-        }
-        try stillFocused()
-        if !actionExecutor.typeViaEventSynthesizer(text, delayMs: 0) {
-            throw AgentError.actionFailed(
-                "typeText: the field showed \(TypingCheck.describe(shown, secure: false)) after typing, " +
-                    "was emptied to type it again, and the text could not be sent again"
-            )
+            try typeKeyByKey(text, secure: false, delayMs: 0, selectorParams: selectorParams)
+            let (_, now) = try waitForTyped(text, before: "", secure: false, selectorParams: selectorParams,
+                                            within: TypingCheck.keyWait + TypingCheck.stillWait)
+            switch TypingCheck.afterRetype(now, typed: text, firstShown: shown, tries: tries) {
+            case .done:
+                return
+            case .leave:
+                NSLog("[typeText] typed again, the field shows \(first) again: it filters what is typed; leaving it")
+                return
+            case .again where TypingCheck.hasTimeLeft(now: Date(), readDeadline: commandReadDeadline):
+                continue
+            case .again, .fail:
+                throw AgentError.actionFailed(
+                    "typeText: the field shows \(TypingCheck.describe(now, secure: false)), not " +
+                        "\(TypingCheck.describe(text, secure: false)), after typing it \(tries + 1) time(s) " +
+                        "(first it showed \(first))"
+                )
+            }
         }
     }
 
@@ -1843,6 +1825,121 @@ class CommandHandler {
         }
     }
 
+    /// How emptying a field ended (`emptyField`).
+    private enum Emptied {
+        case empty
+        /// It still shows this after the last round (an unreadable field: nil).
+        case left(String?)
+        /// It lost the keyboard focus and could not be given it back.
+        case lostFocus(String?)
+        /// No element matches any more.
+        case gone
+
+        /// What the field was left showing, for an error: "it still shows …".
+        func describe(secure: Bool) -> String {
+            switch self {
+            case .empty: return "it is empty"
+            case .left(let value?):
+                return "it still shows \(TypingCheck.describe(value, secure: secure))"
+            case .left(nil): return "it could not be read"
+            case .lostFocus(let value):
+                return "it lost the keyboard focus" +
+                    (value.map { " still showing " + TypingCheck.describe($0, secure: secure) } ?? "")
+            case .gone: return "it is gone"
+            }
+        }
+    }
+
+    /// The most deletes one emptying round sends.
+    private static let deletesPerRound = 256
+
+    /// Empty the field `selectorParams` finds, which has the keyboard focus
+    /// (PILOT-1545; the rules are in `TypingCheck`): select all and delete;
+    /// once it holds still, when anything is left, move the caret to the
+    /// end and delete what is left; again while each round leaves fewer
+    /// characters, up to `TypingCheck.emptyBudget` and the command's read
+    /// deadline. A field that lost the focus is focused again first.
+    /// Typing's repairs and clearText share it.
+    private func emptyField(_ selectorParams: [String: Any], secure: Bool) -> Emptied {
+        let deadline = TypingCheck.deadline(now: Date(), budget: TypingCheck.emptyBudget, readDeadline: commandReadDeadline)
+        var emptying = TypingCheck.Emptying()
+        var left: String?
+        // Sends a round's keys, then reads the field until it holds still:
+        // what it shows then, or the last value read at the round's end.
+        func settle() -> FieldRead {
+            let roundEnd = min(deadline, Date(timeIntervalSinceNow: TypingCheck.emptyRoundWait))
+            var watch = TypingCheck.StillWatch()
+            var last: FieldRead = .unreadable
+            repeat {
+                let read = readField(selectorParams)
+                switch read {
+                case .gone:
+                    return .gone
+                case .unreadable:
+                    break
+                case .text(let value):
+                    last = read
+                    if watch.settled(value, at: Date()) { return read }
+                }
+                Thread.sleep(forTimeInterval: 0.02)
+            } while Date() < roundEnd
+            return last
+        }
+        while true {
+            guard let field = try? resolveElement(selectorParams) else { return .gone }
+            // A field just tapped can take a moment to report the focus: a
+            // second tap on it would select a word.
+            let focusBy = Date(timeIntervalSinceNow: 0.5)
+            var focused = isLiveFocused(field)
+            while !focused, Date() < focusBy {
+                Thread.sleep(forTimeInterval: 0.05)
+                focused = isLiveFocused(field)
+            }
+            if !focused {
+                do {
+                    try refocusForTyping(field, settleTime: 0.2)
+                } catch {
+                    return .lostFocus(left)
+                }
+                guard let now = try? resolveElement(selectorParams), isLiveFocused(now) else { return .lostFocus(left) }
+            }
+            // ⌘A and delete: the whole value in one key when the field takes
+            // select-all, else the character before the caret.
+            _ = EventSynthesizer.keyPress(key: "a", modifiers: .command)
+            _ = EventSynthesizer.typeKeys("\u{8}", charactersPerSecond: TypingCheck.maxCharactersPerSecond)
+            var read = settle()
+            if case .text(let value) = read, !value.isEmpty, Date() < deadline {
+                // Something is left: the field does not take select-all, or
+                // its caret is mid-text (a focusing tap puts it at the
+                // nearest word end), so deletes from the caret stop short.
+                // ⌘↓ puts the caret at the end of the text.
+                _ = EventSynthesizer.keyPress(key: XCUIKeyboardKey.downArrow.rawValue, modifiers: .command)
+                _ = EventSynthesizer.typeKeys(
+                    String(repeating: "\u{8}", count: min(value.count, Self.deletesPerRound)),
+                    charactersPerSecond: TypingCheck.maxCharactersPerSecond
+                )
+                read = settle()
+            }
+            switch read {
+            case .gone:
+                return .gone
+            case .unreadable:
+                left = nil
+            case .text(let value):
+                left = value
+            }
+            switch emptying.after(left: left?.count ?? Int.max) {
+            case .done:
+                return .empty
+            case .again where Date() < deadline:
+                NSLog("[emptyField] the field still shows \(TypingCheck.describe(left ?? "", secure: secure)): another round")
+                continue
+            case .again, .stuck:
+                return .left(left)
+            }
+        }
+    }
+
     /// Send the keys after the first, `delayMs` apart: one burst of key
     /// events, or, for a delay over a second, a key at a time
     /// (`TypingCheck.burstsAtOnce`).
@@ -1867,8 +1964,12 @@ class CommandHandler {
     /// The field as read when it showed the key, and what it held before the
     /// key: `before`, or nothing when the key replaced it (a selection,
     /// `TypingCheck.replacedSelection`).
+    /// `lenient` (typing with no delay, PILOT-1545): the key is sent once
+    /// and waited for, and whatever the field then shows, typing goes on:
+    /// the read-back after the rest judges it, and a field that formats
+    /// what is typed is left to, as it always was with no delay.
     private func typeFirstKey(
-        _ key: String, before: String, secure: Bool, selectorParams: [String: Any]
+        _ key: String, before: String, secure: Bool, selectorParams: [String: Any], lenient: Bool = false
     ) throws -> (field: ElementInfo, before: String) {
         var shown = before
         var field: ElementInfo?
@@ -1883,6 +1984,8 @@ class CommandHandler {
             case .changed where TypingCheck.replacedSelection(shown, before: before, key: key, secure: secure):
                 NSLog("[typeText] the first key replaced the field's text (it was selected): typing on as into an empty field")
                 base = ""
+                return true
+            case .changed where lenient:
                 return true
             case .changed where secure && shown.count < before.count:
                 throw AgentError.actionFailed(
@@ -1907,6 +2010,10 @@ class CommandHandler {
                 if try landed(), let field { return (field, base) }
                 Thread.sleep(forTimeInterval: 0.02)
             } while Date() < deadline
+            if lenient {
+                guard let field else { throw AgentError.actionFailed("typeText could not read the field after the first key") }
+                return (field, base)
+            }
             guard TypingCheck.resendsFirstKey(before: before, key: key, secure: secure) else {
                 guard secure else {
                     throw AgentError.actionFailed(
@@ -2172,48 +2279,46 @@ class CommandHandler {
     }
 
     /// Empty the field and type `value` into it a key at a time, each key
-    /// sent once the one before shows. Select-all and delete, so it does not
-    /// matter where the caret is (scrambled keys can leave it mid-text); a
-    /// field that does not take select-all is emptied a delete at a time.
+    /// sent once the one before shows. Emptied by `emptyField`, so it does
+    /// not matter where the caret is (scrambled keys can leave it mid-text).
     /// Keys go at least `delayMs` apart.
     private func retypeKeyByKey(_ value: String, secure: Bool, delayMs: Int, selectorParams: [String: Any]) throws {
-        let field = try resolveElement(selectorParams)
-        // ⌘A and delete go to whichever input has focus.
-        if !isLiveFocused(field) {
-            do {
-                try refocusForTyping(field, settleTime: 0.25)
-            } catch let error as AgentError {
-                throw AgentError.actionFailed("typeText could not refocus the field to type into it again (\(error.type))")
-            }
+        let emptied = emptyField(selectorParams, secure: secure)
+        guard case .empty = emptied else {
+            throw AgentError.actionFailed(
+                "typeText could not empty the field to type into it again: " + emptied.describe(secure: secure)
+            )
         }
+        try typeKeyByKey(value, secure: secure, delayMs: delayMs, selectorParams: selectorParams)
+    }
+
+    /// Type `value` into the focused, empty field a key at a time, each key
+    /// sent once the one before shows (or `TypingCheck.keyWait` passed).
+    /// Keys go at least `delayMs` apart. Stops, failing the action, when the
+    /// command's read deadline comes close: the daemon stops waiting then.
+    private func typeKeyByKey(_ value: String, secure: Bool, delayMs: Int, selectorParams: [String: Any]) throws {
+        let deadline = TypingCheck.deadline(now: Date(), budget: TypingCheck.keyByKeyBudget, readDeadline: commandReadDeadline)
         func shown() throws -> String { try resolveElement(selectorParams).text ?? "" }
         func waitUntilShown(_ expected: String) throws -> String {
-            let deadline = Date(timeIntervalSinceNow: TypingCheck.keyWait)
+            let until = min(deadline, Date(timeIntervalSinceNow: TypingCheck.keyWait))
             var current = try shown()
             while TypingCheck.read(current, before: "", typed: expected, secure: secure) != .complete,
-                  Date() < deadline {
+                  Date() < until {
                 Thread.sleep(forTimeInterval: 0.01)
                 current = try shown()
             }
             return current
         }
-        _ = EventSynthesizer.keyPress(key: "a", modifiers: .command)
-        _ = EventSynthesizer.typeKeys("\u{8}", charactersPerSecond: TypingCheck.maxCharactersPerSecond)
-        var left = try waitUntilShown("")
-        if !left.isEmpty {
-            _ = EventSynthesizer.typeKeys(String(repeating: "\u{8}", count: left.count),
-                                          charactersPerSecond: TypingCheck.maxCharactersPerSecond)
-            left = try waitUntilShown("")
-        }
-        guard left.isEmpty else {
-            throw AgentError.actionFailed(
-                "typeText could not empty the field to type into it again: it still shows " +
-                    TypingCheck.describe(left, secure: secure)
-            )
-        }
         var typed = ""
         var lastSentAt: Date?
         for key in value {
+            if Date() >= deadline {
+                throw AgentError.actionFailed(
+                    "typeText ran out of time typing the text again a key at a time: the field shows " +
+                        "\(TypingCheck.describe((try? shown()) ?? typed, secure: secure)) of " +
+                        TypingCheck.describe(value, secure: secure)
+                )
+            }
             Thread.sleep(forTimeInterval: TypingCheck.waitBeforeKey(lastSentAt: lastSentAt, delayMs: delayMs, now: Date()))
             _ = EventSynthesizer.typeKeys(String(key), charactersPerSecond: TypingCheck.maxCharactersPerSecond)
             lastSentAt = Date()
@@ -2568,22 +2673,33 @@ class CommandHandler {
                         initialElement: focused,
                         delayMs: delayMs
                     )
-                } else {
-                    if !actionExecutor.typeViaEventSynthesizer(text, delayMs: delayMs) {
-                        throw AgentError.actionFailed("typeText failed to synthesize input")
-                    }
-                    // Only a text input that was empty: one that held text may
-                    // have replaced it as it took the focus (select- or
-                    // clear-on-focus), which reads the same as keys lost.
-                    if TypingCheck.repairsInto(element.className), (element.text ?? "").isEmpty, TypingCheck.repairs(text) {
-                        do {
-                            try repairDroppedKeys(text, selectorParams: selectorParams)
-                        } catch let error as AgentError where TypingCheck.readsAsStale(error.message) {
-                            // The field's text, quoted, must not read as a
-                            // stale element: the SDK would type it all again.
-                            throw AgentError.actionFailed(TypingCheck.notStale(error.message))
+                } else if TypingCheck.repairsInto(element.className), (element.text ?? "").isEmpty,
+                          TypingCheck.repairs(text), let first = text.first {
+                    // Read back, and repaired: only a text input that was
+                    // empty (one that held text may have replaced it as it
+                    // took the focus, select- or clear-on-focus, which reads
+                    // the same as keys lost). The first key goes alone and
+                    // is waited for (PILOT-1545): a React Native field
+                    // re-renders as it takes its first character, and keys
+                    // arriving meanwhile came out of order ("E2E Char …" as
+                    // "EE Char …2"). The rest goes as one burst.
+                    do {
+                        // A field that cannot be read now is judged by the
+                        // read-back after the rest, as it was before.
+                        _ = try? typeFirstKey(String(first), before: "", secure: false,
+                                              selectorParams: selectorParams, lenient: true)
+                        let rest = String(text.dropFirst())
+                        if !actionExecutor.typeViaEventSynthesizer(rest, delayMs: 0) {
+                            throw AgentError.actionFailed("typeText failed to synthesize input")
                         }
+                        try repairDroppedKeys(text, selectorParams: selectorParams)
+                    } catch let error as AgentError where TypingCheck.readsAsStale(error.message) {
+                        // The field's text, quoted, must not read as a
+                        // stale element: the SDK would type it all again.
+                        throw AgentError.actionFailed(TypingCheck.notStale(error.message))
                     }
+                } else if !actionExecutor.typeViaEventSynthesizer(text, delayMs: delayMs) {
+                    throw AgentError.actionFailed("typeText failed to synthesize input")
                 }
             } else {
                 if !actionExecutor.typeTextWithoutFocus(text, delayMs: delayMs) {
@@ -2643,15 +2759,6 @@ class CommandHandler {
                 // If getXCUIElement failed, don't trust a potentially
                 // stale snapshot — fall through and attempt the clear.
             }
-            // iOS text fields don't have a reliable "select all" gesture
-            // (triple-tap selects a word; Cmd+A often misses on RN-wrapped
-            // controls). Focus the field, try Cmd+A+Delete as a fast path,
-            // then fall through to per-character backspaces if the field
-            // isn't yet empty (common on RN wrappers that intercept Cmd+A).
-            // We loop the backspace path because autocorrect / suggestion
-            // bar / RN bridge updates can grow or shrink the value between
-            // batches, so a single batch sized off the initial snapshot is
-            // brittle.
             // Half the budget at most for a cover (see typeText). Every refocus
             // below is planned afresh (refocusForTyping): this first tap can
             // move the field and bring up a keyboard over its old spot.
@@ -2678,119 +2785,20 @@ class CommandHandler {
                 )
             }
 
-            // Fast path: Cmd+A then a single backspace, both as key events
-            // (PILOT-1012). The backspace used to go through
-            // `_XCT_sendString`, after which a React Native field kept its
-            // text (the select-all seemed not to take, so every clear fell to
-            // the loop below); as a key event it deletes the selection there
-            // too.
-            //
-            // We deliberately use `\u{8}` (backspace) instead of
-            // `XCUIKeyboardKey.delete` because:
-            //   - if Cmd+A took, the keyboard backspace deletes the
-            //     entire selection — fast clear in one event
-            //   - if Cmd+A didn't take, the cursor is at the end and
-            //     backspace deletes one trailing character. That's
-            //     still progress; the loop below handles the rest.
-            // Sending Delete after a failed selection would either
-            // forward-delete (data loss past the cursor) or no-op
-            // depending on the IME, hence the safer backspace.
-            if EventSynthesizer.keyPress(key: "a", modifiers: .command) {
-                _ = EventSynthesizer.typeKeys("\u{8}", charactersPerSecond: TypingCheck.maxCharactersPerSecond)
-                // The field shows the change a moment after the key is played.
-                var afterSelectAll = (try? resolveElement(params)) ?? element
-                let emptyBy = Date(timeIntervalSinceNow: Self.clearShowsWait)
-                while !(afterSelectAll.text ?? "").isEmpty, Date() < emptyBy {
-                    Thread.sleep(forTimeInterval: 0.03)
-                    afterSelectAll = (try? resolveElement(params)) ?? afterSelectAll
-                }
-                if (afterSelectAll.text ?? "").isEmpty {
-                    refocusUnlessFocused(afterSelectAll)
-                    return ["success": true]
-                }
-                // Cmd+A didn't take (or deleted only one char). Fall
-                // through to the per-character backspace loop, which
-                // re-reads the value before each batch.
-            }
-
-            // Cap iterations so a misbehaving field can't hang the agent. The
-            // per-iteration cap of 256 keystrokes covers any realistic field
-            // length; multiple iterations let us mop up post-autocorrect
-            // residue.
-            //
-            // We re-resolve via the snapshot finder rather than reading
-            // `XCUIElement.value` directly: the snapshot path applies the
-            // selector's role/type filter during its tree walk, so it
-            // matches the right textfield. The cached XCUIElement query
-            // is built with `descendants(matching: .any).firstMatch` (no
-            // type constraint, to support RN's `.other`-typed buttons),
-            // and `firstMatch` can resolve to the wrong element when
-            // multiple nodes share a label — e.g. an "Email" header label
-            // sitting above the email textfield will be picked instead of
-            // the textfield, and its missing `.value` then makes the loop
-            // think the field is already empty.
-            let maxIterations = 16
-            let perIterationCap = 256
-            var lastLength: Int = .max
-            var finalLength: Int = .max
-            var iterationsRun = 0
-            var stalled = false
-            for _ in 0..<maxIterations {
-                iterationsRun += 1
-                let refreshed = (try? resolveElement(params)) ?? element
-                let displayed = refreshed.text ?? ""
-                finalLength = displayed.count
-                if displayed.isEmpty { break }
-                // Exit only if the value isn't *shrinking*. Comparing whole
-                // strings would prematurely stop on attributed-string /
-                // autocorrect compositions where the visible text changes
-                // but length still drops between batches; comparing length
-                // tolerates that as progress.
-                if displayed.count >= lastLength {
-                    try? refocusForTyping(refreshed, settleTime: 0.2)
-                    let settled = (try? resolveElement(params)) ?? refreshed
-                    let settledText = settled.text ?? ""
-                    finalLength = settledText.count
-                    if settledText.isEmpty { break }
-                    if settledText.count < lastLength {
-                        lastLength = settledText.count
-                        continue
-                    }
-                    stalled = true
-                    break
-                }
-                lastLength = displayed.count
-                // String.count counts grapheme clusters — matches keyboard
-                // backspace granularity for ASCII and composed emoji.
-                let count = min(displayed.count, perIterationCap)
-                _ = EventSynthesizer.typeKeys(
-                    String(repeating: "\u{8}", count: count),
-                    charactersPerSecond: TypingCheck.maxCharactersPerSecond
-                )
-                // EventSynthesizer returns when events are queued, not when
-                // RN has committed the resulting text update. Without a short
-                // settle, CI can read the pre-backspace snapshot and report a
-                // false stall while the field is already clearing.
-                Thread.sleep(forTimeInterval: 0.15)
-            }
-            // If we didn't fully clear, surface the failure rather than
-            // silently returning success with residual text in the field.
-            // Distinguish "stalled" (backspaces aren't shrinking the value —
-            // the field is rejecting input or the snapshot is stale) from
-            // "hit the iteration cap" (the field is genuinely larger than
-            // maxIterations × perIterationCap can clear) so the operator
-            // knows whether to investigate the field or raise the cap.
-            if finalLength > 0 {
-                let reason = stalled
-                    ? "backspace stopped shrinking the value " +
-                        "(field rejected input or snapshot is stale)"
-                    : "exhausted the \(maxIterations)-iteration cap " +
-                        "(\(maxIterations * perIterationCap) keystrokes); " +
-                        "field is larger than expected"
+            // Empty it as typing's repairs do (PILOT-1545): select all and
+            // delete, both as key events (PILOT-1012: as `_XCT_sendString`
+            // the delete left a React Native field's text); then, while
+            // anything is left, the caret to the end and a delete per
+            // character left (the focusing tap above can put the caret
+            // mid-text, which left a long two-word value half cleared), a
+            // round at a time while each round leaves fewer characters. A
+            // value counts as empty only once it holds empty, so a field
+            // that puts a stale value back is emptied again.
+            let secure = element.className == "XCUIElementTypeSecureTextField"
+            let emptied = emptyField(params, secure: secure)
+            guard case .empty = emptied else {
                 throw AgentError.actionFailed(
-                    "clearText could not empty element \(element.elementId): " +
-                        "\(finalLength) grapheme cluster(s) remain after " +
-                        "\(iterationsRun) iteration\(iterationsRun == 1 ? "" : "s") — \(reason)"
+                    "clearText could not empty element \(element.elementId): " + emptied.describe(secure: secure)
                 )
             }
             // As it is now: the first focusing tap can have moved it.

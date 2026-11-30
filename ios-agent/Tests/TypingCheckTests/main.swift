@@ -177,8 +177,8 @@ do {
            !TypingCheck.replacedSelection("•", before: "•••", key: "n", secure: true))
 }
 
-// With no delay, typing is read back once and repaired only when a few keys
-// were lost or came out of order (PILOT-1281).
+// With no delay, typing is read back once and repaired when keys were lost
+// or came out of order (PILOT-1281, PILOT-1545).
 do {
     expect("plain text is read back", TypingCheck.repairs("test@example.com"))
     expect("text with a newline is not", !TypingCheck.repairs("user\npass"))
@@ -192,8 +192,25 @@ do {
     let lost = TypingCheck.read("tst@example.com", before: "", typed: "test@example.com", secure: false)
     expect("a lost key is repaired", TypingCheck.repairs(lost, shown: "tst@example.com", before: "", typed: "test@example.com"))
     let scrambled = TypingCheck.read("sakerne", before: "", typed: "sneaker", secure: false)
-    expect("keys out of order are not repaired: sent again at the same rate they would scramble again",
-           !TypingCheck.repairs(scrambled, shown: "sakerne", before: "", typed: "sneaker"))
+    expect("keys out of order are repaired: they are typed again a key at a time",
+           TypingCheck.repairs(scrambled, shown: "sakerne", before: "", typed: "sneaker"))
+    // PILOT-1545: DreamSpinner's name field moved the second key to the end.
+    let movedKey = TypingCheck.read("EE Char 17960401111122", before: "", typed: "E2E Char 1796040111112", secure: false)
+    expect("a key moved to the end reads as scrambled", movedKey == .scrambled)
+    expect("and is repaired",
+           TypingCheck.repairs(movedKey, shown: "EE Char 17960401111122", before: "", typed: "E2E Char 1796040111112"))
+    let lostAndMoved = TypingCheck.read("E Char 1796040146994E", before: "", typed: "E2E Char 1796040146994", secure: false)
+    expect("a key lost and one moved to the end is repaired",
+           TypingCheck.repairs(lostAndMoved, shown: "E Char 1796040146994E", before: "", typed: "E2E Char 1796040146994"))
+    let manyLost = TypingCheck.read("tstxampl.com", before: "", typed: "test@example.com", secure: false)
+    expect("more than three lost keys are repaired, fewer than half",
+           TypingCheck.repairs(manyLost, shown: "tstxampl.com", before: "", typed: "test@example.com"))
+    let halfLost = TypingCheck.read("ac", before: "", typed: "abcd", secure: false)
+    expect("half the keys lost is not repaired: the rest went elsewhere",
+           !TypingCheck.repairs(halfLost, shown: "ac", before: "", typed: "abcd"))
+    let lastLost = TypingCheck.read("hell", before: "", typed: "hello", secure: false)
+    expect("a field showing the start of the text stopped taking keys (maxLength): not repaired",
+           !TypingCheck.repairs(lastLost, shown: "hell", before: "", typed: "hello"))
     let limited = TypingCheck.read("1234", before: "", typed: "12345678", secure: false)
     expect("a field that keeps only some of the text is left as it is",
            !TypingCheck.repairs(limited, shown: "1234", before: "", typed: "12345678"))
@@ -218,8 +235,91 @@ do {
     expect("a field that shows nothing is not repaired", !TypingCheck.repairs(nothing, shown: "", before: "", typed: "abc"))
     let filtered = TypingCheck.read("123", before: "", typed: "12a3", secure: false)
     expect("one key short of four is repaired", TypingCheck.repairs(filtered, shown: "123", before: "", typed: "12a3"))
+    let scrambledAppend = TypingCheck.read("abdc", before: "ab", typed: "cd", secure: false)
+    expect("keys out of order after text the field held are not repaired",
+           !TypingCheck.repairs(scrambledAppend, shown: "abdc", before: "ab", typed: "cd"))
     let complete = TypingCheck.read("abc", before: "", typed: "abc", secure: false)
     expect("a complete field is left as it is", !TypingCheck.repairs(complete, shown: "abc", before: "", typed: "abc"))
+}
+
+// After typing it again (PILOT-1545): done, left as the field makes it, again,
+// or failed.
+do {
+    expect("the text is in: done",
+           TypingCheck.afterRetype("12a3", typed: "12a3", firstShown: "123", tries: 1) == .done)
+    expect("the field ended where the first typing did: it filters a key, left as it is",
+           TypingCheck.afterRetype("123", typed: "12a3", firstShown: "123", tries: 1) == .leave)
+    expect("something else after the first retype: again",
+           TypingCheck.afterRetype("E2EChar", typed: "E2E Char", firstShown: "EE Char2", tries: 1) == .again)
+    expect("something else after the last retype: fail",
+           TypingCheck.afterRetype("E2EChar", typed: "E2E Char", firstShown: "EE Char2", tries: TypingCheck.retypeTries) == .fail)
+    expect("done wins on the last try",
+           TypingCheck.afterRetype("abc", typed: "abc", firstShown: "acb", tries: TypingCheck.retypeTries) == .done)
+}
+
+// Emptying a field holds out for a value that holds still, and an empty one
+// for longer: a lagging React Native input can put a stale value back
+// (PILOT-1545).
+do {
+    let t0 = Date(timeIntervalSinceReferenceDate: 0)
+    var watch = TypingCheck.StillWatch()
+    expect("a first read is not settled", !watch.settled("abc", at: t0))
+    expect("the same value before the hold is not settled", !watch.settled("abc", at: t0.addingTimeInterval(0.1)))
+    expect("the same value for the hold is settled", watch.settled("abc", at: t0.addingTimeInterval(0.16)))
+    var echo = TypingCheck.StillWatch()
+    expect("empty at first is not settled", !echo.settled("", at: t0))
+    expect("empty for the non-empty hold is not yet settled", !echo.settled("", at: t0.addingTimeInterval(0.16)))
+    expect("a stale value put back after reading empty is not settled",
+           !echo.settled("E", at: t0.addingTimeInterval(0.2)))
+    expect("emptied again, it must hold empty afresh", !echo.settled("", at: t0.addingTimeInterval(0.3)))
+    expect("still not settled just short of the empty hold", !echo.settled("", at: t0.addingTimeInterval(0.54)))
+    expect("empty for the empty hold is settled", echo.settled("", at: t0.addingTimeInterval(0.56)))
+    expect("the empty hold is longer than the other", TypingCheck.emptyHoldWait > TypingCheck.emptyStillWait)
+}
+
+do {
+    var emptying = TypingCheck.Emptying()
+    expect("a round that leaves nothing is done", emptying.after(left: 0) == .done)
+    var shrinking = TypingCheck.Emptying()
+    expect("a round that leaves text goes again", shrinking.after(left: 11) == .again)
+    expect("fewer left: again", shrinking.after(left: 3) == .again)
+    expect("then empty: done", shrinking.after(left: 0) == .done)
+    var stuck = TypingCheck.Emptying()
+    _ = stuck.after(left: 5)
+    expect("one round without progress still goes again", stuck.after(left: 5) == .again)
+    expect("two rounds without progress give up", stuck.after(left: 6) == .stuck)
+    var echoing = TypingCheck.Emptying()
+    _ = echoing.after(left: 4)
+    _ = echoing.after(left: 2)
+    expect("a stale value coming back counts as no progress", echoing.after(left: 4) == .again)
+    expect("progress resets the count", echoing.after(left: 1) == .again)
+    expect("a round with no progress after progress goes again", echoing.after(left: 1) == .again)
+    var endless = TypingCheck.Emptying()
+    var last: TypingCheck.Emptying.Step = .again
+    for left in stride(from: 1000, to: 0, by: -1) {
+        last = endless.after(left: left)
+        if last != .again { break }
+    }
+    expect("progress every round still stops at the round cap",
+           last == .stuck && endless.rounds == TypingCheck.emptyMaxRounds)
+}
+
+// Work in the typing paths stops before the daemon stops waiting (PILOT-1308).
+do {
+    let now = Date(timeIntervalSinceReferenceDate: 100)
+    expect("no read deadline: the budget",
+           TypingCheck.deadline(now: now, budget: 8, readDeadline: nil) == now.addingTimeInterval(8))
+    expect("a far read deadline: the budget",
+           TypingCheck.deadline(now: now, budget: 8, readDeadline: now.addingTimeInterval(30)) == now.addingTimeInterval(8))
+    expect("a near read deadline: the margin before it",
+           TypingCheck.deadline(now: now, budget: 8, readDeadline: now.addingTimeInterval(4)) == now.addingTimeInterval(3))
+    expect("a read deadline already past: before now",
+           TypingCheck.deadline(now: now, budget: 8, readDeadline: now) < now)
+    expect("no read deadline: time left", TypingCheck.hasTimeLeft(now: now, readDeadline: nil))
+    expect("more than the margin to go: time left",
+           TypingCheck.hasTimeLeft(now: now, readDeadline: now.addingTimeInterval(1.5)))
+    expect("within the margin: no time left",
+           !TypingCheck.hasTimeLeft(now: now, readDeadline: now.addingTimeInterval(0.5)))
 }
 
 if failures > 0 {
