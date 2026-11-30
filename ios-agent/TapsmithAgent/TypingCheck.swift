@@ -95,15 +95,6 @@ enum TypingCheck {
         (!secure || before.isEmpty) && before != key
     }
 
-    /// Whether the no-delay first key, whose key-event send reported failure,
-    /// is sent again through the XCTest string path. A failed send can still
-    /// have played (its confirmation timed out), so only once the wait for
-    /// it has ended with the field still showing what it held: a key that
-    /// arrived late is never typed twice.
-    static func sendsFirstKeyAsString(sendFailed: Bool, shown: String, before: String) -> Bool {
-        sendFailed && shown == before
-    }
-
     /// Whether the first key replaced what the field held, rather than going
     /// after it: the field shows that key alone. Its text was selected as it
     /// took the focus (a React Native field with `selectTextOnFocus`, or text

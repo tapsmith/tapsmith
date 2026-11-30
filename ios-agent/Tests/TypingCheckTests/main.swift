@@ -115,12 +115,6 @@ do {
            !TypingCheck.resendsFirstKey(before: "1", key: "1", secure: false))
     expect("into a field holding another single character",
            TypingCheck.resendsFirstKey(before: "1", key: "2", secure: false))
-    expect("a failed no-delay first key that never showed goes by the string path",
-           TypingCheck.sendsFirstKeyAsString(sendFailed: true, shown: "", before: ""))
-    expect("not once it has shown: a send reported failed may still have played",
-           !TypingCheck.sendsFirstKeyAsString(sendFailed: true, shown: "a", before: ""))
-    expect("nor when the send went",
-           !TypingCheck.sendsFirstKeyAsString(sendFailed: false, shown: "", before: ""))
     expect("an empty secure field is typed again", TypingCheck.retypes(.short, before: "", secure: true))
     expect("a secure field with content is not (it cannot be read back)",
            !TypingCheck.retypes(.short, before: "••", secure: true))

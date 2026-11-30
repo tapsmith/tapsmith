@@ -2030,8 +2030,8 @@ class CommandHandler {
     /// and waited for, and whatever the field then shows, typing goes on:
     /// the read-back after the rest judges it, and a field that formats
     /// what is typed is left to, as it always was with no delay. A send
-    /// that reported failure goes once more by the XCTest string path, only
-    /// if the field still shows nothing new once the wait has ended.
+    /// that reported failure is never sent again (it may still play): unless
+    /// a readable field shows it within the wait, the command fails.
     private func typeFirstKey(
         _ key: String, before: String, secure: Bool, selectorParams: [String: Any], lenient: Bool = false
     ) throws -> (field: ElementInfo, before: String) {
@@ -2066,23 +2066,22 @@ class CommandHandler {
             }
         }
         for attempt in 1...TypingCheck.firstKeyTries {
-            var sendFailed = !EventSynthesizer.typeKeys(key, charactersPerSecond: TypingCheck.maxCharactersPerSecond)
+            let sendFailed = !EventSynthesizer.typeKeys(key, charactersPerSecond: TypingCheck.maxCharactersPerSecond)
             if sendFailed { NSLog("[typeText] the first key could not be synthesized") }
-            var deadline = Date(timeIntervalSinceNow: TypingCheck.firstKeyWait)
-            while true {
+            let deadline = Date(timeIntervalSinceNow: TypingCheck.firstKeyWait)
+            do {
                 repeat {
-                    if try landed(), let field { return (field, base) }
+                    if try landed(), let field, !(lenient && sendFailed && field.className.isEmpty) { return (field, base) }
                     Thread.sleep(forTimeInterval: 0.02)
                 } while Date() < deadline
-                // Lenient (no delay): the whole-string path the call used to
-                // take (it tries the XCTest string path first), once, and
-                // only when the failed send did not play after all. A failure
-                // of that too is the error it always was.
-                guard lenient, TypingCheck.sendsFirstKeyAsString(sendFailed: sendFailed, shown: shown, before: before) else { break }
-                sendFailed = false
-                if !EventSynthesizer.typeText(key) { throw Self.firstKeyNotSynthesized }
-                deadline = Date(timeIntervalSinceNow: TypingCheck.firstKeyWait)
+            } catch where lenient && sendFailed {
+                throw Self.firstKeyNotSynthesized
             }
+            // Lenient (no delay): a send reported failed may still play (its
+            // confirmation timed out), so it is never sent again, by any path:
+            // it shows in a readable field within the wait, or the command
+            // fails as it always did when the input could not be synthesized.
+            if lenient, sendFailed { throw Self.firstKeyNotSynthesized }
             if lenient {
                 guard let field else { throw AgentError.actionFailed("typeText could not read the field after the first key") }
                 return (field, base)
