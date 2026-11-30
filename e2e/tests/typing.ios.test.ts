@@ -104,8 +104,8 @@ describe("type() with a typing delay checks what arrived (iOS)", () => {
 // unchecked, and an iPad field just focused lost the second key while its
 // keyboard came up ("test@example.com" came out "tst@example.com") with the
 // action reporting success. The field is now read back once, and lost keys make
-// it empty the field and type the text again a key at a time (keys out of
-// order too, since PILOT-1545); anything else the field shows (a mask, a
+// it empty the field and type the text again, checked (keys out of order too,
+// since PILOT-1545); anything else the field shows (a mask, a
 // filter, a replaced selection, a field the app removed) is left as it is, as
 // before. Each call passes `delay: 0`, so this runs whatever the config's
 // typingDelay is.
@@ -171,7 +171,7 @@ describe("type() with no typing delay types lost keys again (iOS)", () => {
 // its first characters came out "EE Char 17960401111122" for
 // "E2E Char 1796040111112" and type() reported success; when the read-back
 // did catch it, the repair could not empty the field ("E" was left) and
-// failed. Keys out of order are now typed again a key at a time and read back,
+// failed. Keys out of order are now typed again and read back,
 // and typing's repairs and clear() empty a field a round at a time until it
 // holds empty.
 describe("type() and clear() empty a field reliably and type it again (iOS)", () => {

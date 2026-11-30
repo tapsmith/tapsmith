@@ -104,7 +104,7 @@ On iOS, any delay above `0` also makes typing check what arrived:
 
 With no delay, the first key is sent alone and waited for (a React Native field can re-render as it takes its first character, and keys arriving meanwhile come out of order), the rest goes at once, and the field is read back once:
 
-- If the field was empty and still has the focus, and its keys came out of order, or fewer than half are missing and what it shows is not the start of the text, it is emptied and typed again a key at a time, then read back. It is typed up to two more times, and the action fails if the text still does not go in. A field that ends up exactly as it did the first time (it filters out a character it does not take) is left as it is.
+- If the field was empty and still has the focus, and its keys came out of order, or fewer than half are missing and what it shows is not the start of the text, it is emptied and typed again, then read back: first as a typing delay types (the first key alone, then the rest), then, if that comes out wrong too, a key at a time, each waited for. The action fails if the text still does not go in. A field that ends up exactly as it did the first time (it filters out a character it does not take) is left as it is.
 - Anything else the field shows is left as it is. A field can format, filter or limit what is typed (an input mask, a digits-only filter, `maxLength`: a field showing the start of the text stopped taking keys), the app can move the focus on or remove the field, and a read-back cannot tell those from lost keys.
 - Secure fields, `device.inputText()` and text with a control character (a tab, a newline) are not read back.
 
