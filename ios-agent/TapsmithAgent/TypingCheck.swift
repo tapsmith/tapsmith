@@ -169,9 +169,11 @@ enum TypingCheck {
     enum AfterRetype: Equatable {
         /// The field holds the text.
         case done
-        /// The field ended where the first typing left it: that is what the
-        /// field makes of these keys (it filters one out), not keys lost on
-        /// the way, so it is left as it is, as unchecked typing left it.
+        /// The field ended where the first typing left it, short of the text:
+        /// that is what the field makes of these keys (it filters one out),
+        /// not keys lost on the way, so it is left as it is, as unchecked
+        /// typing left it. Never for keys out of order: a filter drops
+        /// characters, it does not reorder them.
         case leave
         /// Something else: type it again.
         case again
@@ -183,7 +185,7 @@ enum TypingCheck {
     /// first typing left `firstShown`.
     static func afterRetype(_ shown: String, typed: String, firstShown: String, tries: Int) -> AfterRetype {
         if shown == typed { return .done }
-        if shown == firstShown { return .leave }
+        if shown == firstShown, read(firstShown, before: "", typed: typed, secure: false) == .short { return .leave }
         return tries < retypeTries ? .again : .fail
     }
 

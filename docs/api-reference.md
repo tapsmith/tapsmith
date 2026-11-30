@@ -1265,8 +1265,9 @@ await device.locator({ id: "search_box" }).clear();
 > deletes what is left, a round at a time (at most 256 deletes a round),
 > for as long as each round leaves fewer characters, up to 16 rounds and
 > 15 seconds within the call's timeout. A field that cannot be emptied
-> (one that does not take select-all and holds more than ~4000 characters,
-> or puts its text back) throws `actionFailed` naming what is left,
+> in that time (one that does not take select-all and holds more than
+> about a thousand characters, or keeps putting its text back) throws
+> `actionFailed` naming what is left,
 > rather than reporting success. Android uses the native
 > `UiObject2.clear()` API and isn't subject to this limit.
 

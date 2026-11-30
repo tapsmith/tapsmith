@@ -1847,6 +1847,8 @@ class CommandHandler {
         case lostFocus(String?)
         /// No element matches any more.
         case gone
+        /// It read empty, but did not stay empty.
+        case unsettled
 
         /// What the field was left showing, for an error: "it still shows …".
         func describe(secure: Bool) -> String {
@@ -1859,6 +1861,7 @@ class CommandHandler {
                 return "it lost the keyboard focus" +
                     (value.map { " still showing " + TypingCheck.describe($0, secure: secure) } ?? "")
             case .gone: return "it is gone"
+            case .unsettled: return "it does not stay empty (it puts its text back)"
             }
         }
     }
@@ -1882,24 +1885,31 @@ class CommandHandler {
         // shows then, or the last value read at the round's end. `from` is
         // what it showed before the keys: still showing that, it may not
         // have taken them yet.
-        func settle(from: String?) -> FieldRead {
+        // An empty read at the round's end still gets its whole hold (it fits
+        // in `TypingCheck.readDeadlineMargin`); an empty value that has not
+        // held is returned as unsettled, never taken for emptied.
+        func settle(from: String?) -> (read: FieldRead, settled: Bool) {
             let roundEnd = min(deadline, Date(timeIntervalSinceNow: TypingCheck.emptyRoundWait))
+            let emptyEnd = roundEnd.addingTimeInterval(TypingCheck.emptyHoldWait)
             var watch = TypingCheck.StillWatch(unchanged: from)
             var last: FieldRead = .unreadable
-            repeat {
+            while true {
                 let read = readField(selectorParams)
                 switch read {
                 case .gone:
-                    return .gone
+                    return (.gone, true)
                 case .unreadable:
                     break
                 case .text(let value):
                     last = read
-                    if watch.settled(value, at: Date()) { return read }
+                    if watch.settled(value, at: Date()) { return (read, true) }
+                }
+                let now = Date()
+                if now >= roundEnd {
+                    guard case .text("") = last, now < emptyEnd else { return (last, false) }
                 }
                 Thread.sleep(forTimeInterval: 0.02)
-            } while Date() < roundEnd
-            return last
+            }
         }
         var known = shows
         while true {
@@ -1931,7 +1941,7 @@ class CommandHandler {
             // select-all, else the character before the caret.
             _ = EventSynthesizer.keyPress(key: "a", modifiers: .command)
             _ = EventSynthesizer.typeKeys("\u{8}", charactersPerSecond: TypingCheck.maxCharactersPerSecond)
-            var read = settle(from: from)
+            var (read, settled) = settle(from: from)
             if case .text(let value) = read, !value.isEmpty, Date() < deadline {
                 // Something is left: the field does not take select-all, or
                 // its caret is mid-text (a focusing tap puts it at the
@@ -1942,7 +1952,7 @@ class CommandHandler {
                     String(repeating: "\u{8}", count: min(value.count, Self.deletesPerRound)),
                     charactersPerSecond: TypingCheck.maxCharactersPerSecond
                 )
-                read = settle(from: value)
+                (read, settled) = settle(from: value)
             }
             switch read {
             case .gone:
@@ -1951,6 +1961,14 @@ class CommandHandler {
                 left = nil
             case .text(let value):
                 left = value
+            }
+            if left?.isEmpty == true, !settled {
+                // Empty, but not for long enough to count (it put a value
+                // back, or flickers): no progress this round.
+                NSLog("[emptyField] the field read empty but did not stay empty")
+                if case .stuck = emptying.after(left: Int.max) { return .unsettled }
+                if Date() < deadline { continue }
+                return .unsettled
             }
             switch emptying.after(left: left?.count ?? Int.max) {
             case .done:
@@ -2818,9 +2836,12 @@ class CommandHandler {
             // round at a time while each round leaves fewer characters. A
             // value counts as empty only once it holds empty, so a field
             // that puts a stale value back is emptied again.
-            // Just focused (or already), showing what it showed when found.
+            // A field that had the focus already (no tap) is emptied as it was
+            // found. After a focusing tap, emptyField checks the field took
+            // the focus before its select-all: one that missed would send it
+            // to whichever input still has the focus, and empty that one.
             let secure = element.className == "XCUIElementTypeSecureTextField"
-            let emptied = emptyField(params, secure: secure, focusedShowing: element.text ?? "")
+            let emptied = emptyField(params, secure: secure, focusedShowing: target == nil ? element.text ?? "" : nil)
             guard case .empty = emptied else {
                 throw AgentError.actionFailed(
                     "clearText could not empty element \(element.elementId): " + emptied.describe(secure: secure)

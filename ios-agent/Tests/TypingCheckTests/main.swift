@@ -253,6 +253,11 @@ do {
            TypingCheck.afterRetype("E2EChar", typed: "E2E Char", firstShown: "EE Char2", tries: 1) == .again)
     expect("something else after the last retype: fail",
            TypingCheck.afterRetype("E2EChar", typed: "E2E Char", firstShown: "EE Char2", tries: TypingCheck.retypeTries) == .fail)
+    expect("keys out of order the same way again are not left: a filter does not reorder keys",
+           TypingCheck.afterRetype("EE Char2", typed: "E2E Char", firstShown: "EE Char2", tries: 1) == .again)
+    expect("and fail on the last try",
+           TypingCheck.afterRetype("EE Char2", typed: "E2E Char", firstShown: "EE Char2",
+                                   tries: TypingCheck.retypeTries) == .fail)
     expect("done wins on the last try",
            TypingCheck.afterRetype("abc", typed: "abc", firstShown: "acb", tries: TypingCheck.retypeTries) == .done)
 }
