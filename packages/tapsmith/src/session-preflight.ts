@@ -1945,30 +1945,39 @@ async function leaveDevScreens(
   const look = devLooker(ctx, pkg);
   let seen = await look();
   if (seen?.rendered) return false;
+  // A launch returns before the dev launcher has drawn (a test's own
+  // `launchApp()` comes here straight from the launch), so a screen with
+  // nothing on it yet is read again, bounded: an app still blank after that
+  // is left to the tests' own waiting. After a launch, that is not before
+  // DEV_BLANK_SCREEN_MS from it (`launchedAt`): a bundle request that
+  // hangs keeps the splash up until it fails into the red screen.
+  // A read that failed saw nothing, so it does not count towards the bound.
+  // Its own progress step: an app let through blank was not loaded.
+  if (!seen?.screen) {
+    const onDevScreen = await withActionProgress('awaitFirstScreen', pkg, async (progress) => {
+      let settleBy: number | undefined;
+      while (!seen?.screen) {
+        if (seen?.rendered) return false;
+        if (seen) {
+          settleBy ??= Math.max(
+            Date.now() + (deps.settleMs ?? APP_RENDER_READY_TIMEOUT_MS),
+            deps.launchedAt === undefined ? 0 : deps.launchedAt + DEV_BLANK_SCREEN_MS,
+          );
+          if (Date.now() >= settleBy) {
+            progress.setDetail('nothing drawn yet: left to the tests');
+            return false;
+          }
+        }
+        await delay(HIERARCHY_POLL_INTERVAL_MS);
+        seen = await look();
+      }
+      return true;
+    });
+    if (!onDevScreen) return false;
+  }
   let links = 0;
   let menuLinks = 0;
   await withActionProgress('loadDevBundle', pkg, async (progress) => {
-    // A launch returns before the dev launcher has drawn (a test's own
-    // `launchApp()` comes here straight from the launch), so a screen with
-    // nothing on it yet is read again, bounded: an app still blank after that
-    // is left to the tests' own waiting. After a launch, that is not before
-    // DEV_BLANK_SCREEN_MS from it (`launchedAt`): a bundle request that
-    // hangs keeps the splash up until it fails into the red screen.
-    // A read that failed saw nothing, so it does not count towards the bound.
-    let settleBy: number | undefined;
-    while (!seen?.screen) {
-      if (seen?.rendered) return;
-      if (seen) {
-        settleBy ??= Math.max(
-          Date.now() + (deps.settleMs ?? APP_RENDER_READY_TIMEOUT_MS),
-          deps.launchedAt === undefined ? 0 : deps.launchedAt + DEV_BLANK_SCREEN_MS,
-        );
-        if (Date.now() >= settleBy) return;
-      }
-      await delay(HIERARCHY_POLL_INTERVAL_MS);
-      seen = await look();
-    }
-
     const start = Date.now();
     let target: { link: string; serverUrl: string } | undefined;
     let linkedAt = 0;

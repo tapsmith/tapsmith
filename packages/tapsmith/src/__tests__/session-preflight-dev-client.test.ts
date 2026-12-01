@@ -5,6 +5,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { connectDevClient, devBundleAllowanceMs, connectDevClientForTool, ensureSessionReady, executeAppReset, launchConfiguredApp, type SessionPreflightContext } from '../session-preflight.js';
 import { TestAbortedError } from '../abort.js';
+import { onActionProgress, type ActionProgressEvent } from '../action-progress.js';
 import type { DevServerFetch } from '../dev-client.js';
 
 const fixture = (name: string): string => fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf-8');
@@ -561,6 +562,23 @@ describe('a Debug build that has drawn nothing yet after a launch (PILOT-1547)',
     await vi.advanceTimersByTimeAsync(10_000);
     await reset;
     expect(done).toBe(true);
+  });
+
+  it('does not report a build it let through still blank as loaded from Metro', async () => {
+    vi.useFakeTimers();
+    const events: ActionProgressEvent[] = [];
+    const unsubscribe = onActionProgress((ev) => events.push(ev));
+    try {
+      const { ctx, start } = splashThen(0, undefined);
+      start();
+      const reset = executeAppReset(ctx, { mode: 'clear', scope: 'test' }, { phase: 'test reset', hooksProbeMs: 0 });
+      await vi.advanceTimersByTimeAsync(35_000);
+      await reset;
+    } finally {
+      unsubscribe();
+    }
+    expect(events.filter((e) => e.kind === 'end' && e.action === 'loadDevBundle')).toEqual([]);
+    expect(events.find((e) => e.kind === 'end' && e.action === 'awaitFirstScreen')?.detail).toMatch(/nothing drawn/);
   });
 
   it('costs a build that carries its JavaScript nothing more', async () => {

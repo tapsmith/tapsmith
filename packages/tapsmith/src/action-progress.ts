@@ -25,7 +25,8 @@ export type SlowActionName =
   | 'openDeepLink'
   | 'resetApp'
   | 'sessionReady'
-  | 'loadDevBundle';
+  | 'loadDevBundle'
+  | 'awaitFirstScreen';
 
 export interface ActionProgressEvent {
   kind: 'start' | 'end'
@@ -87,6 +88,7 @@ export const ACTION_PROGRESS_LABELS: Record<SlowActionName, ActionProgressLabels
   resetApp: { active: 'Resetting app', done: 'Reset app', failed: 'App reset failed' },
   sessionReady: { active: 'Waiting for app to be ready', done: 'App ready', failed: 'App readiness check failed' },
   loadDevBundle: { active: 'Loading the app from Metro', done: 'Loaded the app from Metro', failed: 'Loading the app from Metro failed' },
+  awaitFirstScreen: { active: 'Waiting for the app to draw', done: 'Waited for the app to draw', failed: 'Waiting for the app to draw failed' },
 };
 
 // ─── Channel ───
