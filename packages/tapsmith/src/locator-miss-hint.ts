@@ -27,9 +27,10 @@ export const LOCATOR_PICKER_HINT =
   'To find a locator that matches, pick the element in UI mode (npx tapsmith test --ui) ' +
   'or check one with the MCP tool tapsmith_test_locator.';
 
+// PILOT-1549.
 /**
  * What a named `getByRole("heading")` miss on Android adds when `getByText()`
- * finds plain text showing the words on screen (PILOT-1549). A native screen header's title —
+ * finds plain text showing the words on screen. A native screen header's title —
  * the Toolbar a React Navigation or expo-router native stack shows — is a
  * plain TextView that Android's accessibility doesn't mark as a heading,
  * while iOS reports a navigation bar's title as one, so the same query

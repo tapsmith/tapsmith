@@ -466,7 +466,7 @@ describe("a heading miss on Android explains native header titles (PILOT-1549)",
       : []));
     vitestExpect(await err(new Device(tab.client, { platform: "android", timeout: 50 }).getByRole("heading", { name: "Fruit details" }).find()))
       .not.toContain("native header");
-    // Text that only contains the words, or a control that shows them, is no header title.
+    // Text that only contains the words, or a control that publishes a role, gets no header-title sentence.
     for (const hit of [element("t", "Open Fruit details"), { ...element("b", "Fruit details"), className: "android.widget.Button", role: "button" }]) {
       const other = missingClient((s) => (s.kind.type === "textContains" ? [hit] : []));
       vitestExpect(await err(new Device(other.client, { platform: "android", timeout: 50 }).getByRole("heading", { name: "Fruit details" }).tap()))
