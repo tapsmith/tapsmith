@@ -6,13 +6,13 @@ import { zipSync, strToU8 } from 'fflate';
 import {
   devClientLaunchUrl,
   devClientScheme,
-  devClientScreen,
   devServerPorts,
   devServerUrlForDevice,
   findDevServer,
   inspectDevBuild,
   type DevServerFetch,
 } from '../dev-client.js';
+import { devClientScreen } from '../dev-screen.js';
 
 const fixture = (name: string): string => fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf-8');
 

@@ -512,6 +512,63 @@ describe("a not-found error names a system alert covering the app (iOS)", () => 
   });
 });
 
+describe("a not-found error names React Native's red screen standing in for the app (PILOT-1547)", () => {
+  const PKG = "com.anonymous.myapp";
+  const RED = `<hierarchy><node package="${PKG}" text='Unable to load script.&#10;&#10;Make sure you&apos;re running Metro or that your bundle &apos;index.android.bundle&apos; is packaged correctly for release.' /><node package="${PKG}" text="loadJSBundleFromAssets" /></hierarchy>`;
+  const COMPILE_ERROR = `<hierarchy><node package="${PKG}" text="There was a problem loading the project." /></hierarchy>`;
+  const APP = `<hierarchy><node package="${PKG}" text="Welcome" /></hierarchy>`;
+
+  function screenClient(xml: () => Promise<string>) {
+    const { client, evaluateSelectors } = missingClient();
+    const getUiHierarchy = vi.fn(async () => ({ requestId: "h", hierarchyXml: await xml(), errorMessage: "" }));
+    (client as unknown as { getUiHierarchy: typeof getUiHierarchy }).getUiHierarchy = getUiHierarchy;
+    return { client, evaluateSelectors, getUiHierarchy };
+  }
+
+  it("instead of suggesting a scroll, for a tap and in an assertion, on both platforms", async () => {
+    for (const platform of ["android", "ios"] as const) {
+      const { client, evaluateSelectors } = screenClient(async () => RED);
+      const d = new Device(client, { platform, timeout: 50 });
+      const message = await err(d.getByRole("tab", { name: "Fruits" }).tap());
+      vitestExpect(message).toMatch(/^Element getByRole\("tab", \{ name: "Fruits" \}\) was not found after waiting 50ms\. The app is on React Native's red "Unable to load script" screen/);
+      vitestExpect(message).toContain("could not load its JavaScript from Metro");
+      vitestExpect(message).toContain("npx expo start");
+      vitestExpect(message).not.toContain("off-screen");
+      vitestExpect(message).not.toContain(LOCATOR_PICKER_HINT);
+      // The screen is the cause, whatever the locator: no near misses to look for.
+      vitestExpect(evaluateSelectors).not.toHaveBeenCalled();
+      vitestExpect(await err(tapsmithExpect(d.getByText("Banana")).toBeVisible({ timeout: 50 }))).toContain("Unable to load script");
+    }
+  });
+
+  it("names a load error the same way", async () => {
+    const { client } = screenClient(async () => COMPILE_ERROR);
+    const d = new Device(client, { platform: "android", timeout: 50 });
+    const message = await err(d.getByText("Go").find());
+    vitestExpect(message).toContain("The app is showing a load error instead of its own screens");
+    vitestExpect(message).toContain("Metro terminal");
+  });
+
+  it("says nothing more when the app is drawn, the read fails, hangs, or the read is a no-wait one", async () => {
+    for (const xml of [async () => APP, async () => { throw new Error("agent disconnected"); }]) {
+      const { client } = screenClient(xml);
+      const d = new Device(client, { platform: "android", timeout: 50 });
+      vitestExpect(await err(d.getByText("Nope", { exact: true }).find())).toBe(
+        `Element getByText("Nope", { exact: true }) was not found after waiting 50ms. ${LOCATOR_PICKER_HINT}`,
+      );
+    }
+    const hung = screenClient(() => new Promise<string>(() => {}));
+    const started = Date.now();
+    vitestExpect(await err(new Device(hung.client, { platform: "android", timeout: 50 }).getByText("Go").find()))
+      .toContain(LOCATOR_PICKER_HINT);
+    vitestExpect(Date.now() - started).toBeLessThan(1000);
+
+    const noWait = screenClient(async () => RED);
+    await err(new Device(noWait.client, { platform: "android", timeout: 0 }).getByText("Go").find());
+    vitestExpect(noWait.getUiHierarchy).not.toHaveBeenCalled();
+  });
+});
+
 describe("nearMissHint() never gets in the way of the error", () => {
   const sel = _role("button", { name: "Go" });
 

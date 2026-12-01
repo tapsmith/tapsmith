@@ -9,7 +9,8 @@ import { isAbortError } from './abort.js';
 import { isTestEndedError } from './attempt-fence.js';
 import { withActionProgress, type ActionProgressHandle } from './action-progress.js';
 import { appDependsOn, appDependsOnTapsmithHooks } from './init-detect.js';
-import { devClientLaunchUrl, devClientScheme, devClientScreen, devServerUrlForDevice, findDevServer, inspectDevBuild, type DevClientScreen, type DevServerFetch } from './dev-client.js';
+import { devClientLaunchUrl, devClientScheme, devServerUrlForDevice, findDevServer, inspectDevBuild, type DevServerFetch } from './dev-client.js';
+import { devClientScreen, GETTING_STARTED_DEV_CLIENT, type DevClientScreen } from './dev-screen.js';
 
 type SessionDevice = Pick<Device, '_sessionLaunches' | 'startAgent' | 'terminateApp' | 'launchApp' | 'restartApp' | 'waitForIdle' | 'currentPackage' | 'getByText' | 'locator' | 'pressBack' | 'clearAppData' | 'restoreAppState' | 'openDeepLink' | 'getAppState' | '_resetApp'>
 type SessionClient = Pick<TapsmithGrpcClient, 'ping' | 'getUiHierarchy' | 'takeSystemDialogEvents' | 'waitForAppReady'>
@@ -678,13 +679,15 @@ export async function ensureSessionReady(
   // put a development build on its dev launcher: connect it once the session
   // is ready, as every other launch the session layer makes does.
   let relaunched = false;
+  let launchedAt = 0;
   const onRelaunch = (): void => {
     relaunched = true;
+    launchedAt = Date.now();
     ctx.relaunches.count++;
     options.onRelaunch?.();
   };
   await ensureSessionReadyInner(ctx, phase, maxAttempts, options, onRelaunch);
-  if (relaunched) await connectDevClient(ctx);
+  if (relaunched) await connectDevClient(ctx, { launchedAt });
 }
 
 async function ensureSessionReadyInner(
@@ -807,8 +810,9 @@ export async function launchConfiguredApp(
       await sessionLaunch(ctx, () => ctx.device.launchApp(ctx.config.package!, launchOptions(ctx.config)));
     }
     await ensureSessionReady(ctx, phase, readinessAttempts);
+    const launchedAt = Date.now();
     await waitForAppReady(ctx);
-    await checkReactNativeDevServer(ctx);
+    await checkReactNativeDevServer(ctx, launchedAt);
     await probeResetCapabilities(ctx, probe);
     await checkMissingResetHooks(ctx, probe.pollMs);
     checkExpoGo(ctx);
@@ -817,8 +821,9 @@ export async function launchConfiguredApp(
 
   if (!options.appLaunched) await hardClearAndLaunch(ctx);
   await ensureSessionReady(ctx, phase, readinessAttempts);
+  const launchedAt = Date.now();
   await waitForAppReady(ctx);
-  await checkReactNativeDevServer(ctx);
+  await checkReactNativeDevServer(ctx, launchedAt);
   await probeResetCapabilities(ctx, probe);
   await checkMissingResetHooks(ctx, probe.pollMs);
   checkExpoGo(ctx);
@@ -1702,12 +1707,13 @@ async function waitForAppReady(
   options: { rendered?: boolean; onRelaunch?: () => void; launched?: boolean } = {},
 ): Promise<void> {
   let relaunched = false;
+  const launchedAt = Date.now();
   if (ctx.config.platform === 'ios') relaunched = await waitForIosAppReady(ctx, options);
   else await waitForAndroidAppReady(ctx);
   // After a launch (`launched`, the default), not an in-app warm reset: a
   // development build may be on its dev launcher or dev menu, not the app.
   // The wait above is for the first content, whichever screen draws it.
-  if (options.launched !== false || relaunched) await connectDevClient(ctx, { settleMs: LINK_SETTLE_MS });
+  if (options.launched !== false || relaunched) await connectDevClient(ctx, { settleMs: LINK_SETTLE_MS, launchedAt });
 }
 
 // ─── Expo development builds ───
@@ -1718,7 +1724,11 @@ async function waitForAppReady(
 const DEV_BUNDLE_LOAD_TIMEOUT_MS = 180_000;
 
 /** How long a screen that is neither a development screen nor readable app
- *  content is waited on after the link, before it is taken for the app. */
+ *  content is waited on after the link, or after a launch of a build that
+ *  loads its JavaScript from Metro, before it is taken for the app. A bundle
+ *  request that hangs (a proxy that never answers) leaves such a build on its
+ *  splash until the request fails, and only then does React Native's red
+ *  screen come up. */
 const DEV_BLANK_SCREEN_MS = 30_000;
 
 /** How long after the link a development screen may still be the one the link
@@ -1737,11 +1747,18 @@ export const LINK_SETTLE_MS = 2_000;
 interface DevClientDeps {
   fetch?: DevServerFetch
   settleMs?: number
+  /**
+   * When the launch this look follows returned. A build that loads from Metro
+   * and has drawn nothing yet is then looked at again until
+   * {@link DEV_BLANK_SCREEN_MS} after it, at least `settleMs`: its bundle may
+   * still be on its way, and a request for it that fails ends on React
+   * Native's red screen only then.
+   */
+  launchedAt?: number
   /** Only when the app is the one in front. */
   ifInFront?: boolean
 }
 
-const GETTING_STARTED_DEV_CLIENT = 'https://tapsmith.dev/getting-started/#debug-and-dev-client-builds-with-metro';
 
 /**
  * What the dev-client checks need of a session: the MCP server's own tools
@@ -1863,10 +1880,10 @@ export async function connectDevClient(ctx: DevClientContext, deps: DevClientDep
  * read (nothing to install, say): the same look, for the loading banner and
  * the red screen, that {@link connectDevClient} gives a known Debug build.
  */
-async function checkReactNativeDevServer(ctx: SessionPreflightContext): Promise<void> {
+async function checkReactNativeDevServer(ctx: SessionPreflightContext, launchedAt: number): Promise<void> {
   const pkg = ctx.config.package;
   if (!pkg || devBuildKind(ctx).kind !== 'unknown') return;
-  await leaveDevScreens(ctx, pkg, { kind: 'metro' }, { settleMs: LINK_SETTLE_MS });
+  await leaveDevScreens(ctx, pkg, { kind: 'metro' }, { settleMs: LINK_SETTLE_MS, launchedAt });
 }
 
 /** What one look at the app found: the development screen it shows, or whether its own UI is drawn. */
@@ -1925,12 +1942,20 @@ async function leaveDevScreens(
     // A launch returns before the dev launcher has drawn (a test's own
     // `launchApp()` comes here straight from the launch), so a screen with
     // nothing on it yet is read again, bounded: an app still blank after that
-    // is left to the tests' own waiting.
+    // is left to the tests' own waiting. After a launch, that is not before
+    // DEV_BLANK_SCREEN_MS from it (`launchedAt`): a bundle request that
+    // hangs keeps the splash up until it fails into the red screen.
     // A read that failed saw nothing, so it does not count towards the bound.
     let settleBy: number | undefined;
     while (!seen?.screen) {
       if (seen?.rendered) return;
-      if (seen && Date.now() >= (settleBy ??= Date.now() + (deps.settleMs ?? APP_RENDER_READY_TIMEOUT_MS))) return;
+      if (seen) {
+        settleBy ??= Math.max(
+          Date.now() + (deps.settleMs ?? APP_RENDER_READY_TIMEOUT_MS),
+          deps.launchedAt === undefined ? 0 : deps.launchedAt + DEV_BLANK_SCREEN_MS,
+        );
+        if (Date.now() >= settleBy) return;
+      }
       await delay(HIERARCHY_POLL_INTERVAL_MS);
       seen = await look();
     }

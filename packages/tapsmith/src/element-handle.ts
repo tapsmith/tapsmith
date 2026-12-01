@@ -44,6 +44,7 @@ import {
   NEAR_MISS_BUDGET_MS,
   nearMissCheck,
   type NearMissEvaluator,
+  devScreenHint,
   SYSTEM_ALERT_BUDGET_MS,
   systemAlertHint,
   withinBudget,
@@ -1826,7 +1827,9 @@ export class ElementHandle {
    * unmodified native locator), then `offScreen` unless one of them shows
    * the locator's own words (the element is probably on screen, so scrolling
    * is not the fix), then `hints` (by default the platform hint, {@link _missHint}),
-   * then where to find a locator that matches.
+   * then where to find a locator that matches. When the app is on an error
+   * screen of a build that loads from Metro (React Native's red screen), that
+   * is said instead of all of it ({@link devScreenHint}).
    *
    * '' after a `positionalDetail`, or for an `nth(i)` past the first or last
    * (which every reader reports as a positional miss, matched or not): the
@@ -1850,6 +1853,11 @@ export class ElementHandle {
     const alert = this._options.platform === 'ios' && budgetMs > 0
       ? await systemAlertHint(this._client, signal, Math.min(SYSTEM_ALERT_BUDGET_MS, budgetMs))
       : '';
+    // A Debug build on React Native's red screen (or a load error) has none
+    // of its own screens drawn: that is the miss's cause, whatever the
+    // locator, so it is said alone.
+    const devScreen = !alert && budgetMs > 0 ? await devScreenHint(this._client, signal, budgetMs) : '';
+    if (devScreen) return `. ${devScreen}`;
     const near = this._hasModifiers() || budgetMs <= 0
       ? { hint: '', wordsOnScreen: false }
       : await nearMissCheck(this._client, this._selector, signal, budgetMs);

@@ -277,7 +277,8 @@ describe('openDeviceSession', () => {
     await session.device._afterAppLaunch!('com.android.settings');
     expect(mocks.preflight.connectDevClient).not.toHaveBeenCalled();
     await session.device._afterAppLaunch!(session.config.package!);
-    expect(mocks.preflight.connectDevClient).toHaveBeenCalledExactlyOnceWith(session.context);
+    // From the launch: a Debug build still on its splash is looked at as long as after the session's own launches.
+    expect(mocks.preflight.connectDevClient).toHaveBeenCalledExactlyOnceWith(session.context, { launchedAt: expect.any(Number) });
     // A link can start the app, or open another one.
     await session.device._afterOpenLink!();
     expect(mocks.preflight.connectDevClient).toHaveBeenLastCalledWith(session.context, expect.objectContaining({ ifInFront: true }));

@@ -489,6 +489,92 @@ describe('dev clients through the launch and reset paths', () => {
   });
 });
 
+describe('a Debug build that has drawn nothing yet after a launch (PILOT-1547)', () => {
+  // Expo's splash: the app's window, nothing readable in it. A Debug build
+  // whose request for its bundle hangs (a proxy that never answers, say) stays
+  // on it until the request fails, and only then shows the red screen.
+  const SPLASH = `<hierarchy><node package="${PKG}" class="android.widget.FrameLayout" text="" content-desc="" /></hierarchy>`;
+
+  /** A plain Debug build that shows the splash for `blankMs` after `start()`, then `after` (if any). */
+  function splashThen(blankMs: number, after: string | undefined, options: { readyWaitMs?: number } = {}) {
+    const made = makeContext([SPLASH], { rootDir: fs.mkdtempSync(path.join(os.tmpdir(), 'tapsmith-e2e-')) });
+    made.ctx.config.apk = buildApk([], PLAIN_RN_PROJECT);
+    let t0 = Date.now();
+    const start = (): void => { t0 = Date.now(); };
+    made.client.getUiHierarchy.mockImplementation(async () => ({
+      requestId: '1', errorMessage: '',
+      hierarchyXml: after !== undefined && Date.now() - t0 >= blankMs ? after : SPLASH,
+    }));
+    // The daemon's wait for first content: it watches the whole budget and answers "not ready".
+    made.client.waitForAppReady.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, options.readyWaitMs ?? 10_000));
+      return { requestId: '1', ready: after !== undefined && Date.now() - t0 >= blankMs && after !== RED, supported: true };
+    });
+    return { ...made, start };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('a clear reset names the red screen that comes up after the content wait gave up', async () => {
+    vi.useFakeTimers();
+    const { ctx, start } = splashThen(18_000, RED);
+    start();
+    const failed = expect(executeAppReset(ctx, { mode: 'clear', scope: 'test' }, { phase: 'test reset', hooksProbeMs: 0 }))
+      .rejects.toThrow(/React Native Debug build and could not load its JavaScript from Metro/);
+    await vi.advanceTimersByTimeAsync(40_000);
+    await failed;
+  });
+
+  it('the startup launch names it too', async () => {
+    vi.useFakeTimers();
+    const { ctx, start } = splashThen(25_000, RED);
+    start();
+    const failed = expect(launchConfiguredApp(ctx, 'startup', { hooksProbeMs: 0 }))
+      .rejects.toThrow(/React Native Debug build and could not load its JavaScript from Metro/);
+    await vi.advanceTimersByTimeAsync(40_000);
+    await failed;
+  });
+
+  it('the per-test readiness check names it after a relaunch', async () => {
+    vi.useFakeTimers();
+    const home = '<hierarchy><node package="com.google.android.apps.nexuslauncher" text="Phone" /></hierarchy>';
+    const { ctx, client, device, start } = splashThen(15_000, RED);
+    client.getUiHierarchy.mockResolvedValueOnce({ requestId: '1', errorMessage: '', hierarchyXml: home });
+    device.currentPackage.mockResolvedValueOnce('com.google.android.apps.nexuslauncher');
+    device.launchApp.mockImplementation(async () => { start(); });
+    const failed = expect(ensureSessionReady(ctx, 'before test'))
+      .rejects.toThrow(/React Native Debug build and could not load its JavaScript from Metro/);
+    await vi.advanceTimersByTimeAsync(40_000);
+    await failed;
+  });
+
+  it('leaves a build whose first screen stays blank to the tests, 30 s after the launch', async () => {
+    vi.useFakeTimers();
+    const { ctx, start } = splashThen(0, undefined);
+    start();
+    let done = false;
+    const reset = executeAppReset(ctx, { mode: 'clear', scope: 'test' }, { phase: 'test reset', hooksProbeMs: 0 }).then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(25_000);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await reset;
+    expect(done).toBe(true);
+  });
+
+  it('costs a build that carries its JavaScript nothing more', async () => {
+    vi.useFakeTimers();
+    const { ctx, client, start } = splashThen(0, undefined);
+    ctx.config.apk = buildApk(['assets/index.android.bundle'], PLAIN_RN_PROJECT);
+    start();
+    const reset = executeAppReset(ctx, { mode: 'clear', scope: 'test' }, { phase: 'test reset', hooksProbeMs: 0 });
+    await vi.advanceTimersByTimeAsync(12_000);
+    await reset;
+    expect(client.getUiHierarchy.mock.calls.length).toBeLessThanOrEqual(2);
+  });
+});
+
 describe('connectDevClientForTool (the MCP server\'s own launches)', () => {
   it('connects a dev client in the project the server runs in', async () => {
     const { ctx, device, client } = makeContext([LAUNCHER, APP]);

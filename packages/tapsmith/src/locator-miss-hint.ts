@@ -16,6 +16,7 @@
  */
 
 import { ANDROID_EDIT_TEXT_CLASSES } from './accessible-name.js';
+import { devClientScreen, devScreenMissHint } from './dev-screen.js';
 import type { ElementInfo, EvaluateSelectorsResponse, GetSystemAlertResponse } from './grpc-client.js';
 import { collapseSameTargetDuplicates } from './element-handle.js';
 import { isIosTextInput } from './ios-text-content.js';
@@ -346,6 +347,31 @@ export async function systemAlertHint(
   return `A system alert is covering the app: ${name} (${buttons}). `
     + 'Locators only see the app under test, so nothing behind the alert can be found, tapped or typed into '
     + 'until it is closed: close it on the device, or tap one of its buttons with device.tapXY().';
+}
+
+/** The read {@link devScreenHint} needs (a TapsmithGrpcClient in production). */
+export interface HierarchyReader {
+  getUiHierarchy?(deadlineMs?: number): Promise<{ hierarchyXml: string }>;
+}
+
+/**
+ * The sentence a not-found message says instead of its locator hints when
+ * the app is on an error screen of a build that loads from Metro: React
+ * Native's red "Unable to load script" screen, or a load error.
+ * A Debug build whose bundle request fails late lands there after the
+ * session's launch checks have let it through, and every locator then misses.
+ * '' when the app shows anything else, or the read fails or runs past
+ * `budgetMs`.
+ */
+export async function devScreenHint(
+  client: HierarchyReader,
+  signal?: AbortSignal,
+  budgetMs = NEAR_MISS_BUDGET_MS,
+): Promise<string> {
+  if (typeof client.getUiHierarchy !== 'function') return '';
+  const read = client.getUiHierarchy.bind(client);
+  const response = await withinBudget(() => read(budgetMs), signal, budgetMs);
+  return response?.hierarchyXml ? devScreenMissHint(devClientScreen(response.hierarchyXml)) : '';
 }
 
 /** `call`'s result, or undefined when it rejects, `budgetMs` passes first, or `signal` aborts. @internal */

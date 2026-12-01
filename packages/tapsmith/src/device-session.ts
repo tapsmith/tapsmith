@@ -908,7 +908,7 @@ export async function openDeviceSession(
 
   // A test's own launches of the app land where the session's do: on the app,
   // not on an Expo development build's dev launcher or dev menu.
-  device._afterAppLaunch = (pkg) => (pkg === config.package ? connectDevClient(session.context) : Promise.resolve(false));
+  device._afterAppLaunch = (pkg) => (pkg === config.package ? connectDevClient(session.context, { launchedAt: Date.now() }) : Promise.resolve(false));
   device._afterOpenLink = () => connectDevClient(session.context, {
     // Android reports a link delivered once the app is in front, drawn or not.
     ...(config.platform === 'ios' ? { settleMs: LINK_SETTLE_MS } : {}),
