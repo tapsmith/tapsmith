@@ -62,9 +62,10 @@ export interface SessionPreflightContext {
    * session. One object per device session, shared by reference like
    * `notices`: the runner reads it around an embedder's own readiness check
    * (`beforeEachTest`), which knows nothing of the start route, to see whether
-   * that check took the app off the route the reset just delivered.
+   * that check took the app off the route the reset just delivered. `at` is
+   * when the last of them was.
    */
-  relaunches: { count: number }
+  relaunches: { count: number; at?: number }
 }
 
 /** A system dialog the preflight or the agent dealt with (an Android ANR/crash
@@ -678,16 +679,31 @@ export async function ensureSessionReady(
   // A relaunch here (the app was found in the background, or recovered) can
   // put a development build on its dev launcher: connect it once the session
   // is ready, as every other launch the session layer makes does.
-  let relaunched = false;
-  let launchedAt = 0;
+  let launchedAt: number | undefined;
   const onRelaunch = (): void => {
-    relaunched = true;
     launchedAt = Date.now();
     ctx.relaunches.count++;
+    ctx.relaunches.at = launchedAt;
     options.onRelaunch?.();
   };
   await ensureSessionReadyInner(ctx, phase, maxAttempts, options, onRelaunch);
-  if (relaunched) await connectDevClient(ctx, { launchedAt });
+  if (launchedAt !== undefined) await connectDevClient(ctx, { launchedAt });
+}
+
+/**
+ * {@link ensureSessionReady}, resolving to when it relaunched the app, if it
+ * did: a look at the screen after it then measures its wait for a blank build
+ * from that launch, not from now.
+ */
+async function ensureSessionReadyRelaunchedAt(
+  ctx: SessionPreflightContext,
+  phase: string,
+  maxAttempts?: number,
+  options?: EnsureSessionReadyOptions,
+): Promise<number | undefined> {
+  const before = ctx.relaunches.count;
+  await ensureSessionReady(ctx, phase, maxAttempts, options);
+  return ctx.relaunches.count === before ? undefined : ctx.relaunches.at;
 }
 
 async function ensureSessionReadyInner(
@@ -809,9 +825,8 @@ export async function launchConfiguredApp(
     if (ctx.config.platform !== 'ios' && !options.appLaunched) {
       await sessionLaunch(ctx, () => ctx.device.launchApp(ctx.config.package!, launchOptions(ctx.config)));
     }
-    await ensureSessionReady(ctx, phase, readinessAttempts);
-    const launchedAt = Date.now();
-    await waitForAppReady(ctx);
+    const relaunchedAt = await ensureSessionReadyRelaunchedAt(ctx, phase, readinessAttempts);
+    const launchedAt = await waitForAppReady(ctx, { launchedAt: relaunchedAt });
     await checkReactNativeDevServer(ctx, launchedAt);
     await probeResetCapabilities(ctx, probe);
     await checkMissingResetHooks(ctx, probe.pollMs);
@@ -820,9 +835,8 @@ export async function launchConfiguredApp(
   }
 
   if (!options.appLaunched) await hardClearAndLaunch(ctx);
-  await ensureSessionReady(ctx, phase, readinessAttempts);
-  const launchedAt = Date.now();
-  await waitForAppReady(ctx);
+  const relaunchedAt = await ensureSessionReadyRelaunchedAt(ctx, phase, readinessAttempts);
+  const launchedAt = await waitForAppReady(ctx, { launchedAt: relaunchedAt });
   await checkReactNativeDevServer(ctx, launchedAt);
   await probeResetCapabilities(ctx, probe);
   await checkMissingResetHooks(ctx, probe.pollMs);
@@ -939,20 +953,23 @@ export async function executeAppReset(
 
   if (options.prepared && satisfies(options.prepared.policy, policy)) {
     let relaunched = false;
+    let relaunchedAt: number | undefined;
     // A run that starts on an app prepared earlier sends the iOS agent no
     // launch and no link, the points where it cancels a leftover "Open in"
     // prompt (one `npx expo run:ios` raised while UI mode sat between runs):
     // the leftover-alert check above answered it.
-    await step('ensureSessionReady', () => ensureSessionReady(ctx, options.phase, undefined, {
-      onRelaunch: () => { relaunched = true; },
-    }));
+    await step('ensureSessionReady', async () => {
+      relaunchedAt = await ensureSessionReadyRelaunchedAt(ctx, options.phase, undefined, {
+        onRelaunch: () => { relaunched = true; },
+      });
+    });
     // The prepared state stands, but not necessarily on this scope's start
     // route: one navigation instead of a whole reset. An app the readiness
     // check had to relaunch is on its launch screen, whatever was prepared.
     if (policy.route !== undefined && action.kind !== 'none'
       && (relaunched || options.prepared.policy.route !== policy.route)) {
       // A link sent into a still-booting app is lost.
-      if (relaunched) await step('waitForAppReady', () => waitForAppReady(ctx));
+      if (relaunched) await step('waitForAppReady', async () => { await waitForAppReady(ctx, { launchedAt: relaunchedAt }); });
       await openStartRoute(ctx, policy.route, step, options.hooksProbeMs);
     }
     const when = new Date(options.prepared.preparedAt).toLocaleTimeString();
@@ -1165,7 +1182,10 @@ export async function executeAppReset(
   // screen, so a reset that landed on the start route no longer stands there.
   let relaunched = false;
   const relaunchedAfterReset = (): void => { relaunched = true; };
-  await step('ensureSessionReady', () => ensureSessionReady(ctx, options.phase, undefined, { onRelaunch: relaunchedAfterReset }));
+  let relaunchedAt: number | undefined;
+  await step('ensureSessionReady', async () => {
+    relaunchedAt = await ensureSessionReadyRelaunchedAt(ctx, options.phase, undefined, { onRelaunch: relaunchedAfterReset });
+  });
   // A relaunched process is "ready" only once the app has drawn something:
   // the session check above is satisfied by a bare Activity/splash window,
   // and a deep link or hooks probe fired into a still-booting React Native
@@ -1184,7 +1204,9 @@ export async function executeAppReset(
     && ctx.capabilities?.daemonWaitsForRender === true;
   const rendered = (processRecreated && !daemonRendered) || relaunched;
   if (rendered || ctx.config.platform === 'ios') {
-    await step('waitForAppReady', () => waitForAppReady(ctx, { rendered, onRelaunch: relaunchedAfterReset, launched: processRecreated || relaunched }));
+    await step('waitForAppReady', async () => {
+      await waitForAppReady(ctx, { rendered, onRelaunch: relaunchedAfterReset, launched: processRecreated || relaunched, launchedAt: relaunchedAt });
+    });
   }
   if (
     action.kind !== 'warm'
@@ -1434,7 +1456,9 @@ const runDirect: StepRunner = (_name, fn) => fn();
  * the relaunched app first: a link sent into a still-booting app is lost.
  */
 export async function reopenStartRoute(ctx: SessionPreflightContext, route: string, hooksProbeMs?: number): Promise<void> {
-  await waitForAppReady(ctx);
+  // That check already looked at the relaunched app: its wait for a blank
+  // build is not started again here.
+  await waitForAppReady(ctx, { launchedAt: ctx.relaunches.at });
   await openStartRoute(ctx, route, runDirect, hooksProbeMs);
 }
 
@@ -1701,19 +1725,28 @@ async function verifySession(
  * Wait for a (re)launched app to have rendered its first content. Platform
  * dispatch: iOS first needs a non-empty hierarchy ({@link waitForIosAppReady});
  * both then wait, bounded, for rendered content ({@link waitForRenderedContent}).
+ * `launchedAt` is when the app was last launched, when a check before this one
+ * relaunched it (now, otherwise). Resolves to when it was last launched, a
+ * relaunch here included: the look for a blank build's red screen is bounded
+ * from that launch, once, however many looks follow it.
  */
 async function waitForAppReady(
   ctx: SessionPreflightContext,
-  options: { rendered?: boolean; onRelaunch?: () => void; launched?: boolean } = {},
-): Promise<void> {
+  options: { rendered?: boolean; onRelaunch?: () => void; launched?: boolean; launchedAt?: number } = {},
+): Promise<number> {
   let relaunched = false;
-  const launchedAt = Date.now();
-  if (ctx.config.platform === 'ios') relaunched = await waitForIosAppReady(ctx, options);
+  let launchedAt = options.launchedAt ?? Date.now();
+  const onRelaunch = (): void => {
+    launchedAt = Date.now();
+    options.onRelaunch?.();
+  };
+  if (ctx.config.platform === 'ios') relaunched = await waitForIosAppReady(ctx, { ...options, onRelaunch });
   else await waitForAndroidAppReady(ctx);
   // After a launch (`launched`, the default), not an in-app warm reset: a
   // development build may be on its dev launcher or dev menu, not the app.
   // The wait above is for the first content, whichever screen draws it.
   if (options.launched !== false || relaunched) await connectDevClient(ctx, { settleMs: LINK_SETTLE_MS, launchedAt });
+  return launchedAt;
 }
 
 // ─── Expo development builds ───
