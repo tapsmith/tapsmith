@@ -27,6 +27,20 @@ describe("getByRole role matching", () => {
     await expect(device.getByRole("heading", { name: "Size: medium" })).toHaveCount(0)
   })
 
+  test("a native stack header's title is text on both platforms, a heading on iOS only (PILOT-1549)", async ({ platform, togglesScreen }) => {
+    await expect(togglesScreen.headerTitle).toBeVisible()
+    if (platform === "ios") {
+      await expect(togglesScreen.headerTitleAsHeading).toBeVisible()
+      return
+    }
+    // Android's Toolbar title is a plain TextView: the miss says why, and
+    // what finds the title on both platforms.
+    const error = await expect(togglesScreen.headerTitleAsHeading).toBeVisible({ timeout: 2_000 }).then(() => null, (e: unknown) => e)
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error).message).toContain('getByText("Toggles"')
+    expect((error as Error).message).toContain("On Android, a native screen header's title")
+  })
+
   test("a checkbox or radio button is one, not every generic view", async ({ device }) => {
     await expect(device.getByRole("checkbox")).toHaveCount(2)
     await expect(device.getByRole("radiobutton")).toHaveCount(3)
