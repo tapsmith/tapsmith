@@ -281,8 +281,8 @@ export interface NearMissCheck {
   /**
    * A `getByText()` probe found a visible element that publishes no role but
    * `text` and whose text is the locator's words (as {@link wordsOnScreen}
-   * compares them), and no role probe (the loosened role query, a tab)
-   * matched anything: the words are on screen as plain text only.
+   * compares them), outside every element a role probe (the loosened role
+   * query, a tab) found: the words are on screen as plain text of their own.
    */
   textOnly: boolean;
 }
@@ -317,9 +317,23 @@ function textOnly(selector: Selector, probes: Probe[], response: EvaluateSelecto
   const shows = wordsMatcher(selector);
   if (!shows) return false;
   const hits = (i: number) => (response.results[i].errorMessage ? [] : probeHits(probes[i], response.results[i].elements));
-  const roleHit = probes.some((probe, i) => !probe.fallback && probe.selector.kind.type === 'role' && hits(i).length > 0);
-  return !roleHit && probes.some((probe, i) => probe.selector.kind.type === 'textContains' &&
-    hits(i).some((el) => el.visible && (!el.role || el.role === 'text') && !isTextInput(el) && shows(el.text)));
+  // The elements found under a role: a heading the query missed only by
+  // exact or a state filter, a tab. Their own text is not a header title,
+  // but other text on screen still can be (a tab named like the title of the
+  // stack it holds).
+  const roleHits = probes.flatMap((probe, i) => (!probe.fallback && probe.selector.kind.type === 'role' ? hits(i) : []));
+  return probes.some((probe, i) => probe.selector.kind.type === 'textContains' &&
+    hits(i).some((el) => el.visible && (!el.role || el.role === 'text') && !isTextInput(el) && shows(el.text) &&
+      !roleHits.some((r) => within(el, r))));
+}
+
+/** Whether `el` is `container` or lies inside its bounds (either without bounds: assumed so). */
+function within(el: ElementInfo, container: ElementInfo): boolean {
+  if (el.elementId && el.elementId === container.elementId) return true;
+  const c = container.bounds;
+  const b = el.bounds;
+  if (!c || !b) return true;
+  return b.left >= c.left && b.top >= c.top && b.right <= c.right && b.bottom <= c.bottom;
 }
 
 /** The words a locator looks for, or undefined (a RegExp, an id). */

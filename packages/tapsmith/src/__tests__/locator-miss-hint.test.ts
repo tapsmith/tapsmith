@@ -434,6 +434,22 @@ describe("a heading miss on Android explains native header titles (PILOT-1549)",
     vitestExpect(await err(d.getByRole("Heading", { name: "fruit details" }).waitFor({ timeout: 50 }))).toContain(ANDROID_HEADER_TITLE_HINT.trim());
   });
 
+  it("when a tab elsewhere on screen has the title's name (a tab holding the stack)", async () => {
+    // The tab bar's "Fruits" item and its label sit at the bottom; the
+    // header's "Fruits" title is plain text at the top.
+    const tabItem = { ...element("tab", "", 2000), role: "tab", contentDescription: "Fruits" };
+    const tabLabel = element("tabLabel", "Fruits", 2000);
+    const title = element("title", "Fruits", 0);
+    const { client } = missingClient((s) => {
+      if (s.kind.type === "textContains") return [title, tabLabel];
+      return s.kind.type === "role" && s.kind.value.role === "tab" ? [tabItem] : [];
+    });
+    const d = new Device(client, { platform: "android", timeout: 50 });
+    const message = await err(tapsmithExpect(d.getByRole("heading", { name: "Fruits" })).toBeVisible({ timeout: 50 }));
+    vitestExpect(message).toContain('getByRole("tab", { name: "Fruits" }) (1 element).');
+    vitestExpect(message).toContain(ANDROID_HEADER_TITLE_HINT.trim());
+  });
+
   it("not when the element is a heading the query missed by exact or a state filter", async () => {
     // The RN header "Fruit details" is a heading: the loosened role query
     // finds it, and so does the case-insensitive text probe.
