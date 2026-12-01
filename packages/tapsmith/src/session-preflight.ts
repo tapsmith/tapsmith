@@ -70,7 +70,7 @@ export interface SessionPreflightContext {
    * Set when an in-app reset the hooks acknowledged has just left the app on
    * the screen it rendered, and nothing has acted on the app since: the next
    * {@link ensureSessionReady} skips its Android idle settle, and clears the
-   * flag whatever it does (PILOT-1554). The hooks bump the epoch in the same
+   * flag whatever it does. The hooks bump the epoch in the same
    * commit that remounts the app, so that screen is already rendered, and an
    * idle wait could only run to its cap on a screen that animates. Set just
    * before the check that should skip, never left set across other work. One

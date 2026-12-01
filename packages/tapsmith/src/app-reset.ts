@@ -190,8 +190,7 @@ export interface AppResetReport {
   /**
    * The reset ended on the screen its acknowledged in-app reset rendered:
    * nothing relaunched the app or opened a start route after it. The runner's
-   * readiness check right after a per-test reset then skips its idle settle
-   * (PILOT-1554).
+   * readiness check right after a per-test reset then skips its idle settle.
    */
   endsOnFreshRender?: boolean;
 }
