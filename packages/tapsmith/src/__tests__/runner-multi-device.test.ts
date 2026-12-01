@@ -100,6 +100,7 @@ function makeDevice(name: string) {
     client: client as unknown as SessionPreflightContext['client'],
     notices: [],
     relaunches: { count: 0 },
+    freshInAppReset: { pending: false },
   };
   const runDevice: RunDevice = {
     name,

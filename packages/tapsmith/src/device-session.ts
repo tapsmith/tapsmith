@@ -901,6 +901,7 @@ export async function openDeviceSession(
       capabilities,
       notices: [],
       relaunches: { count: 0 },
+      freshInAppReset: { pending: false },
     },
     daemonProcess: opts.daemonProcess,
     agentPort: opts.agentPort,

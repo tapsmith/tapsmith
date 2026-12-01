@@ -66,6 +66,17 @@ export interface SessionPreflightContext {
    * when the last of them was.
    */
   relaunches: { count: number; at?: number }
+  /**
+   * Set when an in-app reset the hooks acknowledged has just left the app on
+   * the screen it rendered, and nothing has acted on the app since: the next
+   * {@link ensureSessionReady} skips its Android idle settle, and clears the
+   * flag whatever it does (PILOT-1554). The hooks bump the epoch in the same
+   * commit that remounts the app, so that screen is already rendered, and an
+   * idle wait could only run to its cap on a screen that animates. Set just
+   * before the check that should skip, never left set across other work. One
+   * object per device session, shared by reference like `relaunches`.
+   */
+  freshInAppReset: { pending: boolean }
 }
 
 /** A system dialog the preflight or the agent dealt with (an Android ANR/crash
@@ -686,7 +697,10 @@ export async function ensureSessionReady(
     ctx.relaunches.at = launchedAt;
     options.onRelaunch?.();
   };
-  await ensureSessionReadyInner(ctx, phase, maxAttempts, options, onRelaunch);
+  // Taken now, so a check that fails part-way never leaves it set.
+  const skipIdleSettle = ctx.freshInAppReset.pending;
+  ctx.freshInAppReset.pending = false;
+  await ensureSessionReadyInner(ctx, phase, maxAttempts, options, onRelaunch, skipIdleSettle);
   if (launchedAt !== undefined) await connectDevClient(ctx, { launchedAt });
 }
 
@@ -712,6 +726,7 @@ async function ensureSessionReadyInner(
   maxAttempts: number,
   options: EnsureSessionReadyOptions,
   onRelaunch: () => void,
+  skipIdleSettle: boolean,
 ): Promise<void> {
   return withActionProgress('sessionReady', ctx.config.package, async (progress) => {
     let lastError: unknown;
@@ -734,7 +749,8 @@ async function ensureSessionReadyInner(
         // agent), and a stale detail would then describe the wrong attempt on
         // the end event.
         progress.setDetail(undefined);
-        await verifySession(ctx, progress, probeTimingForAttempt(recovered && budgetSpent, options.iosForegroundProbe), tally, dialogs, onRelaunch);
+        // Only the first attempt: a recovery relaunched the app.
+        await verifySession(ctx, progress, probeTimingForAttempt(recovered && budgetSpent, options.iosForegroundProbe), tally, dialogs, onRelaunch, skipIdleSettle && attempt === 1);
         return;
       } catch (err) {
         lastError = err;
@@ -1183,6 +1199,8 @@ export async function executeAppReset(
   let relaunched = false;
   const relaunchedAfterReset = (): void => { relaunched = true; };
   let relaunchedAt: number | undefined;
+  // The hooks acknowledged the reset with the app on its fresh screen.
+  if (inApp) ctx.freshInAppReset.pending = true;
   await step('ensureSessionReady', async () => {
     relaunchedAt = await ensureSessionReadyRelaunchedAt(ctx, options.phase, undefined, { onRelaunch: relaunchedAfterReset });
   });
@@ -1242,11 +1260,18 @@ export async function executeAppReset(
   }
   // Last, on a ready app (a link sent into a still-booting app is lost), and
   // after the hooks re-read above, which may have just learnt the URL prefix.
-  if (policy.route !== undefined && (!routeReached || relaunched)) {
-    await openStartRoute(ctx, policy.route, step, options.hooksProbeMs);
+  const route = policy.route;
+  const opensRoute = route !== undefined && (!routeReached || relaunched);
+  if (opensRoute) {
+    await openStartRoute(ctx, route, step, options.hooksProbeMs);
   }
   // A relaunch by the readiness checks gave the app a fresh process after all.
-  return finish({ origin: 'inline', modeUsed, fellBack, ...(reason ? { reason } : {}), ...(inApp && !relaunched ? { inAppReset: true } : {}) });
+  return finish({
+    origin: 'inline', modeUsed, fellBack,
+    ...(reason ? { reason } : {}),
+    ...(inApp && !relaunched ? { inAppReset: true } : {}),
+    ...(inApp && !relaunched && !opensRoute ? { endsOnFreshRender: true } : {}),
+  });
 }
 
 // ─── Keeping a restored appState between tests ───
@@ -1641,6 +1666,7 @@ async function verifySession(
   tally?: ProbeLatencyTally,
   dialogs: BlockingDialogTally = { dismissals: 0, seen: new Map() },
   onRelaunch?: () => void,
+  skipIdleSettle = false,
 ): Promise<void> {
   const pong = await ctx.client.ping();
   if (!pong.agentConnected) {
@@ -1684,7 +1710,8 @@ async function verifySession(
     return;
   }
 
-  await ctx.device.waitForIdle(READY_SETTLE_IDLE_MS);
+  // Not right after an acknowledged in-app reset: see `freshInAppReset`.
+  if (!skipIdleSettle) await ctx.device.waitForIdle(READY_SETTLE_IDLE_MS);
 
   let hierarchy = await waitForHierarchy(ctx.client);
   while (await clearBlockingDialog(ctx, hierarchy.hierarchyXml, dialogs)) {
