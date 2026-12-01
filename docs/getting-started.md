@@ -242,7 +242,14 @@ checked on hardware yet.
 
 If Metro is not running, the run stops with an error that names the screen the app is
 stuck on (the dev launcher, or React Native's "Unable to load script" red screen) and
-how to start Metro.
+how to start Metro. When the device's request for the bundle hangs instead of failing (a
+proxy or firewall that never answers), the app stays on its splash screen until the request
+gives up, and only then shows the red screen. So after each launch of the app in a test run
+(at startup, by a reset, by the check before each test, or by a test's own `launchApp()`)
+Tapsmith keeps looking at a Debug build that has drawn nothing for up to 30 seconds from that
+launch. After a deep link, and after a launch by an MCP tool, it looks for at most 10 seconds.
+If the red screen comes up later, a locator that then finds nothing names the red screen
+instead of suggesting a scroll.
 
 What to expect while you iterate:
 

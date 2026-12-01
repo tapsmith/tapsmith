@@ -23,6 +23,7 @@ const mocks = vi.hoisted(() => ({
     checkExpoGo: vi.fn(),
     isExpoGo: (pkg: string | undefined) => /^host\.exp\.exponent$/i.test(pkg ?? ''),
     connectDevClient: vi.fn(async (_ctx: unknown) => false),
+    loadsJsFromMetro: vi.fn((_ctx: unknown) => true),
     LINK_SETTLE_MS: 0,
     startAndroidLaunchEarly: vi.fn(async (): Promise<{ launched: Promise<boolean> } | undefined> => ({ launched: Promise.resolve(true) })),
   },
@@ -165,6 +166,7 @@ vi.mock('../agent-resolve.js', async (importOriginal) => ({
 vi.mock('../session-preflight.js', () => mocks.preflight);
 
 const { openDeviceGroup, openDeviceSession, closeDeviceSession, recoverDeviceSessions, sessionsForRun, sessionsToPrepare, runDeviceCount, reinstallChangedBuild } = await import('../device-session.js');
+const { devScreenHint } = await import('../locator-miss-hint.js');
 const { knownInstalledBuilds, rememberInstalledBuilds, verifiedBuilds } = await import('../installed-builds.js');
 const { CLAIMS_DIR_ENV, claimDevice } = await import('../device-claims.js');
 
@@ -277,10 +279,33 @@ describe('openDeviceSession', () => {
     await session.device._afterAppLaunch!('com.android.settings');
     expect(mocks.preflight.connectDevClient).not.toHaveBeenCalled();
     await session.device._afterAppLaunch!(session.config.package!);
-    expect(mocks.preflight.connectDevClient).toHaveBeenCalledExactlyOnceWith(session.context);
+    // From the launch: a Debug build still on its splash is looked at as long as after the session's own launches.
+    expect(mocks.preflight.connectDevClient).toHaveBeenCalledExactlyOnceWith(session.context, { launchedAt: expect.any(Number) });
     // A link can start the app, or open another one.
     await session.device._afterOpenLink!();
     expect(mocks.preflight.connectDevClient).toHaveBeenLastCalledWith(session.context, expect.objectContaining({ ifInFront: true }));
+  });
+
+  it('has a locator miss look for React Native\'s red screen only while its build loads from Metro', async () => {
+    const session = await openDeviceSession({ name: 'device-1', serial: 'emulator-5554', daemonAddress: 'localhost:50052' }, makeConfig(), { claimSession: SESSION, startNetworkProxy: false, label: 'Device' });
+    const red = '<hierarchy><node text="Unable to load script. Make sure you\'re running Metro." /></hierarchy>';
+    const client = { getUiHierarchy: vi.fn(async () => ({ hierarchyXml: red })) };
+    // The session registers its check on its own client: read it through that client's registration.
+    const sessionClient = session.context.client as unknown as typeof client;
+    const original = sessionClient.getUiHierarchy;
+    sessionClient.getUiHierarchy = client.getUiHierarchy;
+    try {
+      mocks.preflight.loadsJsFromMetro.mockReturnValue(true);
+      expect(await devScreenHint(sessionClient)).toContain('Unable to load script');
+      expect(mocks.preflight.loadsJsFromMetro).toHaveBeenLastCalledWith(session.context);
+      mocks.preflight.loadsJsFromMetro.mockReturnValue(false);
+      client.getUiHierarchy.mockClear();
+      expect(await devScreenHint(sessionClient)).toBe('');
+      expect(client.getUiHierarchy).not.toHaveBeenCalled();
+    } finally {
+      sessionClient.getUiHierarchy = original;
+      mocks.preflight.loadsJsFromMetro.mockReturnValue(true);
+    }
   });
 
   it('installs onto a device that lacks the app and vouches for the fresh install', async () => {

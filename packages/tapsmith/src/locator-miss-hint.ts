@@ -16,6 +16,7 @@
  */
 
 import { ANDROID_EDIT_TEXT_CLASSES } from './accessible-name.js';
+import { devClientScreen, devScreenMissHint } from './dev-screen.js';
 import type { ElementInfo, EvaluateSelectorsResponse, GetSystemAlertResponse } from './grpc-client.js';
 import { collapseSameTargetDuplicates } from './element-handle.js';
 import { isIosTextInput } from './ios-text-content.js';
@@ -404,6 +405,52 @@ export async function systemAlertHint(
   return `A system alert is covering the app: ${name} (${buttons}). `
     + 'Locators only see the app under test, so nothing behind the alert can be found, tapped or typed into '
     + 'until it is closed: close it on the device, or tap one of its buttons with device.tapXY().';
+}
+
+/** Per device client: whether its session's build loads its JavaScript from Metro (see {@link watchForDevScreens}). */
+const devScreenChecks = new WeakMap<object, () => boolean>();
+
+/**
+ * Have locator misses on `client` look for a development error screen
+ * ({@link devScreenHint}) while `applies()` says the session's build loads
+ * its JavaScript from Metro. A build that carries its JavaScript, a native
+ * app, or a client no session registered pays no extra read.
+ */
+export function watchForDevScreens(client: object, applies: () => boolean): void {
+  devScreenChecks.set(client, applies);
+}
+
+/** The read {@link devScreenHint} needs (a TapsmithGrpcClient in production). */
+export interface HierarchyReader {
+  getUiHierarchy?(deadlineMs?: number): Promise<{ hierarchyXml: string }>;
+}
+
+/**
+ * The sentence a not-found message says instead of its locator hints when
+ * the app is on an error screen of a build that loads from Metro: React
+ * Native's red "Unable to load script" screen, or a load error.
+ * A Debug build whose bundle request fails late lands there after the
+ * session's launch checks have let it through, and every locator then misses.
+ * '' when the app shows anything else, the read fails or runs past
+ * `budgetMs`, or the session's build does not load from Metro
+ * ({@link watchForDevScreens}), which costs no read at all.
+ */
+export async function devScreenHint(
+  client: HierarchyReader,
+  signal?: AbortSignal,
+  budgetMs = NEAR_MISS_BUDGET_MS,
+): Promise<string> {
+  if (typeof client.getUiHierarchy !== 'function') return '';
+  let applies = false;
+  try {
+    applies = devScreenChecks.get(client)?.() ?? false;
+  } catch {
+    // An unreadable build or project: no look, as for a build that carries its JavaScript.
+  }
+  if (!applies) return '';
+  const read = client.getUiHierarchy.bind(client);
+  const response = await withinBudget(() => read(budgetMs), signal, budgetMs);
+  return response?.hierarchyXml ? devScreenMissHint(devClientScreen(response.hierarchyXml)) : '';
 }
 
 /** `call`'s result, or undefined when it rejects, `budgetMs` passes first, or `signal` aborts. @internal */

@@ -9,7 +9,8 @@ import { isAbortError } from './abort.js';
 import { isTestEndedError } from './attempt-fence.js';
 import { withActionProgress, type ActionProgressHandle } from './action-progress.js';
 import { appDependsOn, appDependsOnTapsmithHooks } from './init-detect.js';
-import { devClientLaunchUrl, devClientScheme, devClientScreen, devServerUrlForDevice, findDevServer, inspectDevBuild, type DevClientScreen, type DevServerFetch } from './dev-client.js';
+import { devClientLaunchUrl, devClientScheme, devServerUrlForDevice, findDevServer, inspectDevBuild, type DevServerFetch } from './dev-client.js';
+import { devClientScreen, GETTING_STARTED_DEV_CLIENT, type DevClientScreen } from './dev-screen.js';
 
 type SessionDevice = Pick<Device, '_sessionLaunches' | 'startAgent' | 'terminateApp' | 'launchApp' | 'restartApp' | 'waitForIdle' | 'currentPackage' | 'getByText' | 'locator' | 'pressBack' | 'clearAppData' | 'restoreAppState' | 'openDeepLink' | 'getAppState' | '_resetApp'>
 type SessionClient = Pick<TapsmithGrpcClient, 'ping' | 'getUiHierarchy' | 'takeSystemDialogEvents' | 'waitForAppReady'>
@@ -61,9 +62,10 @@ export interface SessionPreflightContext {
    * session. One object per device session, shared by reference like
    * `notices`: the runner reads it around an embedder's own readiness check
    * (`beforeEachTest`), which knows nothing of the start route, to see whether
-   * that check took the app off the route the reset just delivered.
+   * that check took the app off the route the reset just delivered. `at` is
+   * when the last of them was.
    */
-  relaunches: { count: number }
+  relaunches: { count: number; at?: number }
 }
 
 /** A system dialog the preflight or the agent dealt with (an Android ANR/crash
@@ -677,14 +679,31 @@ export async function ensureSessionReady(
   // A relaunch here (the app was found in the background, or recovered) can
   // put a development build on its dev launcher: connect it once the session
   // is ready, as every other launch the session layer makes does.
-  let relaunched = false;
+  let launchedAt: number | undefined;
   const onRelaunch = (): void => {
-    relaunched = true;
+    launchedAt = Date.now();
     ctx.relaunches.count++;
+    ctx.relaunches.at = launchedAt;
     options.onRelaunch?.();
   };
   await ensureSessionReadyInner(ctx, phase, maxAttempts, options, onRelaunch);
-  if (relaunched) await connectDevClient(ctx);
+  if (launchedAt !== undefined) await connectDevClient(ctx, { launchedAt });
+}
+
+/**
+ * {@link ensureSessionReady}, resolving to when it relaunched the app, if it
+ * did: a look at the screen after it then measures its wait for a blank build
+ * from that launch, not from now.
+ */
+async function ensureSessionReadyRelaunchedAt(
+  ctx: SessionPreflightContext,
+  phase: string,
+  maxAttempts?: number,
+  options?: EnsureSessionReadyOptions,
+): Promise<number | undefined> {
+  const before = ctx.relaunches.count;
+  await ensureSessionReady(ctx, phase, maxAttempts, options);
+  return ctx.relaunches.count === before ? undefined : ctx.relaunches.at;
 }
 
 async function ensureSessionReadyInner(
@@ -806,9 +825,9 @@ export async function launchConfiguredApp(
     if (ctx.config.platform !== 'ios' && !options.appLaunched) {
       await sessionLaunch(ctx, () => ctx.device.launchApp(ctx.config.package!, launchOptions(ctx.config)));
     }
-    await ensureSessionReady(ctx, phase, readinessAttempts);
-    await waitForAppReady(ctx);
-    await checkReactNativeDevServer(ctx);
+    const relaunchedAt = await ensureSessionReadyRelaunchedAt(ctx, phase, readinessAttempts);
+    const launchedAt = await waitForAppReady(ctx, { launchedAt: relaunchedAt });
+    await checkReactNativeDevServer(ctx, launchedAt);
     await probeResetCapabilities(ctx, probe);
     await checkMissingResetHooks(ctx, probe.pollMs);
     checkExpoGo(ctx);
@@ -816,9 +835,9 @@ export async function launchConfiguredApp(
   }
 
   if (!options.appLaunched) await hardClearAndLaunch(ctx);
-  await ensureSessionReady(ctx, phase, readinessAttempts);
-  await waitForAppReady(ctx);
-  await checkReactNativeDevServer(ctx);
+  const relaunchedAt = await ensureSessionReadyRelaunchedAt(ctx, phase, readinessAttempts);
+  const launchedAt = await waitForAppReady(ctx, { launchedAt: relaunchedAt });
+  await checkReactNativeDevServer(ctx, launchedAt);
   await probeResetCapabilities(ctx, probe);
   await checkMissingResetHooks(ctx, probe.pollMs);
   checkExpoGo(ctx);
@@ -934,20 +953,23 @@ export async function executeAppReset(
 
   if (options.prepared && satisfies(options.prepared.policy, policy)) {
     let relaunched = false;
+    let relaunchedAt: number | undefined;
     // A run that starts on an app prepared earlier sends the iOS agent no
     // launch and no link, the points where it cancels a leftover "Open in"
     // prompt (one `npx expo run:ios` raised while UI mode sat between runs):
     // the leftover-alert check above answered it.
-    await step('ensureSessionReady', () => ensureSessionReady(ctx, options.phase, undefined, {
-      onRelaunch: () => { relaunched = true; },
-    }));
+    await step('ensureSessionReady', async () => {
+      relaunchedAt = await ensureSessionReadyRelaunchedAt(ctx, options.phase, undefined, {
+        onRelaunch: () => { relaunched = true; },
+      });
+    });
     // The prepared state stands, but not necessarily on this scope's start
     // route: one navigation instead of a whole reset. An app the readiness
     // check had to relaunch is on its launch screen, whatever was prepared.
     if (policy.route !== undefined && action.kind !== 'none'
       && (relaunched || options.prepared.policy.route !== policy.route)) {
       // A link sent into a still-booting app is lost.
-      if (relaunched) await step('waitForAppReady', () => waitForAppReady(ctx));
+      if (relaunched) await step('waitForAppReady', async () => { await waitForAppReady(ctx, { launchedAt: relaunchedAt }); });
       await openStartRoute(ctx, policy.route, step, options.hooksProbeMs);
     }
     const when = new Date(options.prepared.preparedAt).toLocaleTimeString();
@@ -1160,7 +1182,10 @@ export async function executeAppReset(
   // screen, so a reset that landed on the start route no longer stands there.
   let relaunched = false;
   const relaunchedAfterReset = (): void => { relaunched = true; };
-  await step('ensureSessionReady', () => ensureSessionReady(ctx, options.phase, undefined, { onRelaunch: relaunchedAfterReset }));
+  let relaunchedAt: number | undefined;
+  await step('ensureSessionReady', async () => {
+    relaunchedAt = await ensureSessionReadyRelaunchedAt(ctx, options.phase, undefined, { onRelaunch: relaunchedAfterReset });
+  });
   // A relaunched process is "ready" only once the app has drawn something:
   // the session check above is satisfied by a bare Activity/splash window,
   // and a deep link or hooks probe fired into a still-booting React Native
@@ -1179,7 +1204,9 @@ export async function executeAppReset(
     && ctx.capabilities?.daemonWaitsForRender === true;
   const rendered = (processRecreated && !daemonRendered) || relaunched;
   if (rendered || ctx.config.platform === 'ios') {
-    await step('waitForAppReady', () => waitForAppReady(ctx, { rendered, onRelaunch: relaunchedAfterReset, launched: processRecreated || relaunched }));
+    await step('waitForAppReady', async () => {
+      await waitForAppReady(ctx, { rendered, onRelaunch: relaunchedAfterReset, launched: processRecreated || relaunched, launchedAt: relaunchedAt });
+    });
   }
   if (
     action.kind !== 'warm'
@@ -1429,7 +1456,9 @@ const runDirect: StepRunner = (_name, fn) => fn();
  * the relaunched app first: a link sent into a still-booting app is lost.
  */
 export async function reopenStartRoute(ctx: SessionPreflightContext, route: string, hooksProbeMs?: number): Promise<void> {
-  await waitForAppReady(ctx);
+  // That check already looked at the relaunched app: its wait for a blank
+  // build is not started again here.
+  await waitForAppReady(ctx, { launchedAt: ctx.relaunches.at });
   await openStartRoute(ctx, route, runDirect, hooksProbeMs);
 }
 
@@ -1696,18 +1725,28 @@ async function verifySession(
  * Wait for a (re)launched app to have rendered its first content. Platform
  * dispatch: iOS first needs a non-empty hierarchy ({@link waitForIosAppReady});
  * both then wait, bounded, for rendered content ({@link waitForRenderedContent}).
+ * `launchedAt` is when the app was last launched, when a check before this one
+ * relaunched it (now, otherwise). Resolves to when it was last launched, a
+ * relaunch here included: the look for a blank build's red screen is bounded
+ * from that launch, once, however many looks follow it.
  */
 async function waitForAppReady(
   ctx: SessionPreflightContext,
-  options: { rendered?: boolean; onRelaunch?: () => void; launched?: boolean } = {},
-): Promise<void> {
+  options: { rendered?: boolean; onRelaunch?: () => void; launched?: boolean; launchedAt?: number } = {},
+): Promise<number> {
   let relaunched = false;
-  if (ctx.config.platform === 'ios') relaunched = await waitForIosAppReady(ctx, options);
+  let launchedAt = options.launchedAt ?? Date.now();
+  const onRelaunch = (): void => {
+    launchedAt = Date.now();
+    options.onRelaunch?.();
+  };
+  if (ctx.config.platform === 'ios') relaunched = await waitForIosAppReady(ctx, { ...options, onRelaunch });
   else await waitForAndroidAppReady(ctx);
   // After a launch (`launched`, the default), not an in-app warm reset: a
   // development build may be on its dev launcher or dev menu, not the app.
   // The wait above is for the first content, whichever screen draws it.
-  if (options.launched !== false || relaunched) await connectDevClient(ctx, { settleMs: LINK_SETTLE_MS });
+  if (options.launched !== false || relaunched) await connectDevClient(ctx, { settleMs: LINK_SETTLE_MS, launchedAt });
+  return launchedAt;
 }
 
 // ─── Expo development builds ───
@@ -1718,7 +1757,11 @@ async function waitForAppReady(
 const DEV_BUNDLE_LOAD_TIMEOUT_MS = 180_000;
 
 /** How long a screen that is neither a development screen nor readable app
- *  content is waited on after the link, before it is taken for the app. */
+ *  content is waited on after the link, or after a launch of a build that
+ *  loads its JavaScript from Metro, before it is taken for the app. A bundle
+ *  request that hangs (a proxy that never answers) leaves such a build on its
+ *  splash until the request fails, and only then does React Native's red
+ *  screen come up. */
 const DEV_BLANK_SCREEN_MS = 30_000;
 
 /** How long after the link a development screen may still be the one the link
@@ -1737,11 +1780,18 @@ export const LINK_SETTLE_MS = 2_000;
 interface DevClientDeps {
   fetch?: DevServerFetch
   settleMs?: number
+  /**
+   * When the launch this look follows returned. A build that loads from Metro
+   * and has drawn nothing yet is then looked at again until
+   * {@link DEV_BLANK_SCREEN_MS} after it, at least `settleMs`: its bundle may
+   * still be on its way, and a request for it that fails ends on React
+   * Native's red screen only then.
+   */
+  launchedAt?: number
   /** Only when the app is the one in front. */
   ifInFront?: boolean
 }
 
-const GETTING_STARTED_DEV_CLIENT = 'https://tapsmith.dev/getting-started/#debug-and-dev-client-builds-with-metro';
 
 /**
  * What the dev-client checks need of a session: the MCP server's own tools
@@ -1789,6 +1839,15 @@ function devBuildKind(ctx: Pick<DevClientContext, 'config' | 'capabilities'>): {
 export function devBundleAllowanceMs(config: Pick<TapsmithConfig, 'package' | 'platform' | 'apk' | 'app' | 'rootDir'>): number {
   const { kind } = devBuildKind({ config: config as SessionPreflightContext['config'], capabilities: undefined });
   return kind === 'none' ? 0 : DEV_BUNDLE_LOAD_TIMEOUT_MS;
+}
+
+/**
+ * Whether the session's build loads its JavaScript from Metro (a React Native
+ * Debug build or an Expo development build), so that it can stand on a
+ * development error screen instead of the app.
+ */
+export function loadsJsFromMetro(ctx: Pick<DevClientContext, 'config' | 'capabilities'>): boolean {
+  return devBuildKind(ctx).kind !== 'none';
 }
 
 /**
@@ -1863,10 +1922,10 @@ export async function connectDevClient(ctx: DevClientContext, deps: DevClientDep
  * read (nothing to install, say): the same look, for the loading banner and
  * the red screen, that {@link connectDevClient} gives a known Debug build.
  */
-async function checkReactNativeDevServer(ctx: SessionPreflightContext): Promise<void> {
+async function checkReactNativeDevServer(ctx: SessionPreflightContext, launchedAt: number): Promise<void> {
   const pkg = ctx.config.package;
   if (!pkg || devBuildKind(ctx).kind !== 'unknown') return;
-  await leaveDevScreens(ctx, pkg, { kind: 'metro' }, { settleMs: LINK_SETTLE_MS });
+  await leaveDevScreens(ctx, pkg, { kind: 'metro' }, { settleMs: LINK_SETTLE_MS, launchedAt });
 }
 
 /** What one look at the app found: the development screen it shows, or whether its own UI is drawn. */
@@ -1919,22 +1978,39 @@ async function leaveDevScreens(
   const look = devLooker(ctx, pkg);
   let seen = await look();
   if (seen?.rendered) return false;
+  // A launch returns before the dev launcher has drawn (a test's own
+  // `launchApp()` comes here straight from the launch), so a screen with
+  // nothing on it yet is read again, bounded: an app still blank after that
+  // is left to the tests' own waiting. After a launch, that is not before
+  // DEV_BLANK_SCREEN_MS from it (`launchedAt`): a bundle request that
+  // hangs keeps the splash up until it fails into the red screen.
+  // A read that failed saw nothing, so it does not count towards the bound.
+  // Its own progress step: an app let through blank was not loaded.
+  if (!seen?.screen) {
+    const onDevScreen = await withActionProgress('awaitFirstScreen', pkg, async (progress) => {
+      let settleBy: number | undefined;
+      while (!seen?.screen) {
+        if (seen?.rendered) return false;
+        if (seen) {
+          settleBy ??= Math.max(
+            Date.now() + (deps.settleMs ?? APP_RENDER_READY_TIMEOUT_MS),
+            deps.launchedAt === undefined ? 0 : deps.launchedAt + DEV_BLANK_SCREEN_MS,
+          );
+          if (Date.now() >= settleBy) {
+            progress.setDetail('nothing drawn yet: left to the tests');
+            return false;
+          }
+        }
+        await delay(HIERARCHY_POLL_INTERVAL_MS);
+        seen = await look();
+      }
+      return true;
+    });
+    if (!onDevScreen) return false;
+  }
   let links = 0;
   let menuLinks = 0;
   await withActionProgress('loadDevBundle', pkg, async (progress) => {
-    // A launch returns before the dev launcher has drawn (a test's own
-    // `launchApp()` comes here straight from the launch), so a screen with
-    // nothing on it yet is read again, bounded: an app still blank after that
-    // is left to the tests' own waiting.
-    // A read that failed saw nothing, so it does not count towards the bound.
-    let settleBy: number | undefined;
-    while (!seen?.screen) {
-      if (seen?.rendered) return;
-      if (seen && Date.now() >= (settleBy ??= Date.now() + (deps.settleMs ?? APP_RENDER_READY_TIMEOUT_MS))) return;
-      await delay(HIERARCHY_POLL_INTERVAL_MS);
-      seen = await look();
-    }
-
     const start = Date.now();
     let target: { link: string; serverUrl: string } | undefined;
     let linkedAt = 0;
