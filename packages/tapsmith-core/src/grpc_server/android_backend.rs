@@ -370,12 +370,12 @@ impl DeviceBackend for AndroidBackend<'_> {
         &self,
         serial: &str,
         package_name: &str,
-        wait_for_idle: bool,
-        idle_timeout_ms: u64,
+        // Android hands a relaunched app back on its first rendered content,
+        // with no idle wait (see `finish_android_relaunch`).
+        _wait_for_idle: bool,
+        _idle_timeout_ms: u64,
     ) -> Result<(), String> {
-        self.svc
-            .android_clean_relaunch(serial, package_name, wait_for_idle, idle_timeout_ms)
-            .await
+        self.svc.android_clean_relaunch(serial, package_name).await
     }
 
     async fn wipe_app_data(&self, serial: &str, package_name: &str) -> Result<(), String> {

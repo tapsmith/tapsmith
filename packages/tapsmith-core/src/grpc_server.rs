@@ -1620,13 +1620,10 @@ impl TapsmithServiceImpl {
     /// state so the app starts fresh at its launcher route. When the launcher
     /// activity can't be resolved, fall back to the old force-stop + monkey
     /// path (better a stale route than no relaunch).
-    async fn android_clean_relaunch(
-        &self,
-        serial: &str,
-        package_name: &str,
-        wait_for_idle: bool,
-        idle_timeout_ms: u64,
-    ) -> Result<(), String> {
+    ///
+    /// Either way the app is handed back once it has drawn content, not once
+    /// its screen goes idle ([`Self::finish_android_relaunch`]).
+    async fn android_clean_relaunch(&self, serial: &str, package_name: &str) -> Result<(), String> {
         let activity = self.launcher_activity(serial, package_name).await;
         let mut clean_started = false;
         if let Some(activity) = activity {
@@ -1635,24 +1632,7 @@ impl TapsmithServiceImpl {
                 android_component_arg(package_name, &activity)
             );
             match android_am_start(serial, &cmd).await {
-                Ok(()) => {
-                    clean_started = true;
-                    if wait_for_idle {
-                        let timeout = if idle_timeout_ms > 0 {
-                            idle_timeout_ms
-                        } else {
-                            10_000
-                        };
-                        let _ = self
-                            .send_agent_command_with_timeout(
-                                &AgentCommand::WaitForIdle {
-                                    timeout_ms: Some(timeout),
-                                },
-                                timeout,
-                            )
-                            .await;
-                    }
-                }
+                Ok(()) => clean_started = true,
                 Err(reason) => {
                     // The config's activity is the user's to fix: say so
                     // rather than relaunch something else (PILOT-1402).
@@ -1679,14 +1659,9 @@ impl TapsmithServiceImpl {
             adb::shell(serial, &format!("am force-stop {}", package_name))
                 .await
                 .map_err(|e| format!("force-stop failed: {e}"))?;
+            // No idle wait in the launch: the render wait below hands the app back.
             let resp = self
-                .launch_package(
-                    serial,
-                    Uuid::new_v4().to_string(),
-                    package_name,
-                    wait_for_idle,
-                    idle_timeout_ms,
-                )
+                .launch_package(serial, Uuid::new_v4().to_string(), package_name, false, 0)
                 .await
                 .map_err(|e| e.message().to_string())?
                 .into_inner();
@@ -1694,9 +1669,24 @@ impl TapsmithServiceImpl {
                 return Err(resp.error_message);
             }
         }
+        self.finish_android_relaunch(package_name).await;
+        Ok(())
+    }
+
+    /// Hand a relaunched Android app back once it has drawn content, without
+    /// waiting for its screen to go idle (PILOT-1553).
+    ///
+    /// UiAutomation calls a screen idle after 500 ms with no accessibility
+    /// event. A launch screen or first screen that animates (a spinner, a
+    /// Lottie splash, the Expo template's spinning logo) never gives it that,
+    /// so the idle wait that used to run here held every restart and clear
+    /// reset for its whole 10 s cap. The render wait is the readiness that
+    /// matters for what comes next (a deep link sent into a still-booting app
+    /// is lost); the SDK's session check settles the screen briefly
+    /// afterwards, and every action and assertion waits for its own target.
+    async fn finish_android_relaunch(&self, package_name: &str) {
         self.wait_for_android_rendered_content(package_name, ANDROID_RENDER_READY_TIMEOUT)
             .await;
-        Ok(())
     }
 
     /// Wait until the app has drawn real content (a node of its own package
@@ -10079,6 +10069,20 @@ mod tests {
         req.selector = None;
         let err = svc.scroll_step(Request::new(req)).await.unwrap_err();
         assert_eq!(err.code(), tonic::Code::InvalidArgument);
+    }
+
+    #[tokio::test]
+    async fn a_relaunched_android_app_is_handed_back_on_content_without_an_idle_wait() {
+        // An animating launch screen never goes idle, so an idle wait here
+        // held every restart and clear reset for its whole 10 s cap
+        // (PILOT-1553): the first rendered content is the readiness.
+        let (svc, seen) = service_with_mock_agent(|method, _| match method {
+            "waitForAppReady" => json!({"result": {"ready": true}}),
+            _ => json!({"result": {}}),
+        })
+        .await;
+        svc.finish_android_relaunch("com.example.app").await;
+        assert_eq!(*seen.lock().unwrap(), vec!["waitForAppReady"]);
     }
 
     #[tokio::test]
