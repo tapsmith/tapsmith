@@ -196,7 +196,8 @@ describe('session-preflight', () => {
 
     await expect(ensureSessionReady(ctx, 'before test', undefined, { onRecovery })).resolves.toBeUndefined();
 
-    expect(ctx.device.launchApp).toHaveBeenCalledWith('com.example.app');
+    // Without an idle wait, which an animating screen would hold for 10 s (PILOT-1553).
+    expect(ctx.device.launchApp).toHaveBeenCalledWith('com.example.app', { waitForIdle: false });
     expect(onRecovery).not.toHaveBeenCalled();
     expect(ctx.device.startAgent).not.toHaveBeenCalled();
   });
@@ -304,6 +305,15 @@ describe('session-preflight', () => {
     });
   });
 
+  it('an iOS restore keeps the daemon\'s relaunch wait', async () => {
+    const ctx = makeContext({ config: { package: 'com.example.app', platform: 'ios' } });
+    vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(iosHierarchy);
+
+    await executeAppReset(ctx, { ...CLEAR_FILE, appState: '/abs/auth.tar.gz' }, { phase: 'file reset' });
+
+    expect(ctx.device.restartApp).toHaveBeenCalledWith('com.example.app', undefined);
+  });
+
   it('restore policy never clears app data (appState restore owns isolation)', async () => {
     // Regression: a scope that restores a non-empty appState must NOT pm-clear
     // first. On Android pm clear wipes the AndroidKeyStore keys that decrypt
@@ -315,7 +325,9 @@ describe('session-preflight', () => {
 
     expect(ctx.device.clearAppData).not.toHaveBeenCalled();
     expect(ctx.device.restoreAppState).toHaveBeenCalledWith('com.example.app', '/abs/auth.tar.gz');
-    expect(ctx.device.restartApp).toHaveBeenCalledWith('com.example.app');
+    // On Android without an idle wait, which an animating screen would hold
+    // for 10 s (PILOT-1553); the readiness check and render wait follow.
+    expect(ctx.device.restartApp).toHaveBeenCalledWith('com.example.app', { waitForIdle: false });
     expect(report).toMatchObject({ origin: 'inline', modeUsed: 'restore', fellBack: false });
     expect(report.steps.map((s) => s.name)).toEqual(['restoreAppState', 'restartApp', 'ensureSessionReady', 'waitForAppReady']);
   });

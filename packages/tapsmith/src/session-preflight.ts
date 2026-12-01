@@ -1125,7 +1125,12 @@ export async function executeAppReset(
       inApp = false;
       if (ctx.capabilities) delete ctx.capabilities.appStateBaseline;
       await step('restoreAppState', () => ctx.device.restoreAppState(pkg, action.archive));
-      await step('restartApp', () => sessionLaunch(ctx, () => ctx.device.restartApp(pkg)));
+      // No idle wait in the relaunch on Android, where a screen that animates
+      // never goes idle and held every restore for the wait's 10 s cap
+      // (PILOT-1553): the readiness check and the render wait below hand the
+      // app back, as after the startup launch.
+      const relaunch = ctx.config.platform === 'ios' ? undefined : { waitForIdle: false };
+      await step('restartApp', () => sessionLaunch(ctx, () => ctx.device.restartApp(pkg, relaunch)));
       if (plan.recordBaseline) recordBaselineFor = action.archive;
       else if (plan.recordIfHooksAppear) recordIfHooksAppearFor = action.archive;
     }
@@ -1736,7 +1741,9 @@ async function verifySession(
         // whole-file retry. A genuinely broken session fails the relaunch or
         // the readiness wait below, and THAT propagates into real recovery.
         onRelaunch?.();
-        await sessionLaunch(ctx, () => ctx.device.launchApp(ctx.config.package!));
+        // No idle wait in the launch (PILOT-1553): an animating screen never
+        // goes idle, and the app-hierarchy wait below is the readiness.
+        await sessionLaunch(ctx, () => ctx.device.launchApp(ctx.config.package!, { waitForIdle: false }));
         const relaunched = await waitForHierarchy(ctx.client);
         await waitForAndroidAppHierarchy(ctx, relaunched.hierarchyXml, ctx.config.package, dialogs);
         return;
