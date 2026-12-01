@@ -1,6 +1,6 @@
 # Warm App Reset
 
-Tapsmith resets your app to a known state before tests (see [Test isolation](writing-tests.md#test-isolation)). By default that means wiping app data and cold-launching — fully hermetic, but 7–13 seconds per file on an iOS simulator and 1–3 seconds on an Android emulator. A **warm reset** asks the running app to reset *itself*, in-process, and acknowledges completion — well under a second. It also makes isolating **every test** instead of every file affordable: the default is still one reset per file, and a scope opts in with `appResetScope: "test"`.
+Tapsmith resets your app to a known state before tests (see [Test isolation](writing-tests.md#test-isolation)). By default that means wiping app data and cold-launching — fully hermetic, but 7–13 seconds per file on an iOS simulator and 1–3 seconds on an Android emulator. A **warm reset** asks the running app to reset *itself*, in-process, and acknowledges completion — in about a second, or 2–3 s for a Debug build on an Android emulator, where React's development mode remounts the app more slowly. It also makes isolating **every test** instead of every file affordable: the default is still one reset per file, and a scope opts in with `appResetScope: "test"`.
 
 A warm reset matters most for a React Native Debug build, such as an Expo development build: every relaunch reloads its JavaScript from Metro, and a warm reset keeps the running app and skips that reload. See [Debug and dev-client builds with Metro](getting-started.md#debug-and-dev-client-builds-with-metro), and [React Native and Expo](react-native.md) for the rest of what is specific to React Native apps.
 
@@ -48,7 +48,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage"
 </TapsmithTestHooks>
 ```
 
-Together, wrapping the navigator and passing `clear` give each test what a fresh launch would: cleared stores, and every screen mounted anew. **No Tapsmith config changes**: `appReset: 'auto'` detects the hooks in the app's accessibility tree and the file-entry reset switches from clear + relaunch (7–13 s on an iOS simulator, 1–3 s on an Android emulator) to a warm in-app reset (under a second). Scopes whose tests need a fresh app before *every* test opt in with `test.use({ appResetScope: 'test' })` — each of those resets is warm too. Your existing `beforeEach` resets keep working (the lint rule `tapsmith/prefer-app-reset-option` will point out the ones that are now redundant).
+Together, wrapping the navigator and passing `clear` give each test what a fresh launch would: cleared stores, and every screen mounted anew. **No Tapsmith config changes**: `appReset: 'auto'` detects the hooks in the app's accessibility tree and the file-entry reset switches from clear + relaunch (7–13 s on an iOS simulator, 1–3 s on an Android emulator) to a warm in-app reset (about a second; 2–3 s for a Debug build on an Android emulator). Scopes whose tests need a fresh app before *every* test opt in with `test.use({ appResetScope: 'test' })` — each of those resets is warm too. Your existing `beforeEach` resets keep working (the lint rule `tapsmith/prefer-app-reset-option` will point out the ones that are now redundant).
 
 | Prop | Purpose |
 |---|---|
@@ -228,7 +228,7 @@ An app that can reset itself when it opens a link can still skip the cold launch
 
 ```typescript
 const result = await device.resetApp({ target: "/settings" })
-// result.modeUsed === 'warm', result.hooksDetected === true, result.durationMs ≈ 400
+// result.modeUsed === 'warm', result.hooksDetected === true, result.durationMs ≈ 1000
 ```
 
 See [`device.resetApp`](api-reference.md#deviceresetappoptions-promiseappresetresult).

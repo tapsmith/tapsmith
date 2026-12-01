@@ -478,7 +478,7 @@ If you'd rather keep `*.test.ts` names, set `testMatch` in `tapsmith.config.ts` 
 
 ## Make runs faster (optional)
 
-Tapsmith resets your app between test files by wiping its data and cold-launching — several seconds per file. React Native / Expo apps can do far better: wrap your root navigator in `@tapsmith/react-native`'s `<TapsmithTestHooks>` and Tapsmith resets the app **in-process, in well under a second** — no Tapsmith config changes. Files that need a fresh app before every test opt in with one more line: `test.use({ appResetScope: "test" })` — still warm, still sub-second.
+Tapsmith resets your app between test files by wiping its data and cold-launching — several seconds per file. React Native / Expo apps can do far better: wrap your root navigator in `@tapsmith/react-native`'s `<TapsmithTestHooks>` and Tapsmith resets the app **in-process, in about a second** — no Tapsmith config changes. Files that need a fresh app before every test opt in with one more line: `test.use({ appResetScope: "test" })` — still warm.
 
 ```tsx
 import * as Linking from "expo-linking"
@@ -615,7 +615,7 @@ A few things to note:
 - Tests receive a `device` fixture automatically. This is your primary interface for interacting with the app.
 - `getByText()`, `getByRole()`, and the other `getBy*` methods are Playwright-style locators that identify UI elements. See the [Locators Guide](locators.md) for the full list. Rather than guess one, pick the element in UI mode (`npx tapsmith test --ui`) and copy a locator the device has checked, or let your coding agent find one over MCP: see [Finding locators](locators.md#finding-locators).
 - `expect()` creates assertions that auto-wait. `toBeVisible()` polls until the element appears or the timeout expires.
-- **Tests in the same file share the app.** Tapsmith resets the app to a clean state once at the start of each test file, not before every test. So the second test above starts on whatever screen the first one left, with any state it created, such as a signed-in user (unless the first one failed: the test after a failure starts from a fresh app). This differs from Playwright, where every test gets a fresh browser context. If a file's tests each need a fresh app, add `test.use({ appResetScope: "test" })` to that file. Without in-app hooks, each of those resets is a full clear and relaunch, which takes a few seconds per test. React Native and Expo apps that mount the [warm reset hooks](warm-reset.md) reset in well under a second instead. [Test isolation](writing-tests.md#test-isolation) covers the other reset options.
+- **Tests in the same file share the app.** Tapsmith resets the app to a clean state once at the start of each test file, not before every test. So the second test above starts on whatever screen the first one left, with any state it created, such as a signed-in user (unless the first one failed: the test after a failure starts from a fresh app). This differs from Playwright, where every test gets a fresh browser context. If a file's tests each need a fresh app, add `test.use({ appResetScope: "test" })` to that file. Without in-app hooks, each of those resets is a full clear and relaunch, which takes a few seconds per test. React Native and Expo apps that mount the [warm reset hooks](warm-reset.md) reset in-process instead, in about a second (2–3 s for a Debug build on an Android emulator). [Test isolation](writing-tests.md#test-isolation) covers the other reset options.
 
 ## Run Your Tests
 

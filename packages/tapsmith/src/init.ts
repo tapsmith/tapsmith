@@ -1459,7 +1459,7 @@ export function missingBuilds(
   return missing;
 }
 
-const WARM_RESET_POINTER = 'For sub-second resets between tests, add @tapsmith/react-native\'s <TapsmithTestHooks>: https://tapsmith.dev/guides/warm-reset/';
+const WARM_RESET_POINTER = 'For fast in-process resets between tests, add @tapsmith/react-native\'s <TapsmithTestHooks>: https://tapsmith.dev/guides/warm-reset/';
 
 /**
  * The wizard's last lines: with a build missing, the one build step (hedged

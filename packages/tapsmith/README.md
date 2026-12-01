@@ -38,7 +38,7 @@ iOS alike.
 - **Network mocking in one line.** `device.route()` mocks, modifies or aborts HTTP/HTTPS calls on a proxy Tapsmith runs itself ([prerequisites](https://tapsmith.dev/guides/network/#prerequisites)).
 - **Trace viewer.** Replay a failure step by step: screenshots, the view hierarchy, logs and network traffic.
 - **UI and watch modes.** Pick locators on a live device, step through tests, or re-run on save.
-- **Fast, isolated tests.** A clean app for every test file, [sub-second resets](https://tapsmith.dev/guides/warm-reset/) for React Native apps, and `saveAppState` to log in once.
+- **Fast, isolated tests.** A clean app for every test file, [fast in-process resets](https://tapsmith.dev/guides/warm-reset/) for React Native apps, and `saveAppState` to log in once.
 - **Many devices at once.** Parallel workers on emulators and simulators Tapsmith boots for you, CI sharding with merged reports, and [multi-device tests](https://tapsmith.dev/guides/multi-device/).
 - **Hybrid apps.** Switch into a WebView and drive it with CSS selectors and web roles.
 - **Built for AI agents.** A built-in [MCP server](https://tapsmith.dev/guides/mcp-server/), a [plugin for Claude Code, Cursor and Codex](https://tapsmith.dev/guides/mcp-server/#install-the-plugin), the docs inside the package, and `--json` output for every setup command.

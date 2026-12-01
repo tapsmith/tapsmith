@@ -770,7 +770,7 @@ npx tapsmith test --shard=1/4
 
 ### Warm App Reset
 
-The fastest reset is one the app performs itself. React Native / Expo apps get it by wrapping their root navigator in `@tapsmith/react-native`'s `<TapsmithTestHooks>` once — Tapsmith detects the hooks automatically and `appReset: 'auto'` becomes `warm · per file` — the same isolation as before, at a fraction of the cost (a warm reset takes under a second, where clear + relaunch takes 7–13 s on an iOS simulator and 1–3 s on an Android emulator; see [Test isolation](writing-tests.md#test-isolation)). Scopes that need per-test isolation opt in with `appResetScope: 'test'`; see the [Warm app reset guide](warm-reset.md).
+The fastest reset is one the app performs itself. React Native / Expo apps get it by wrapping their root navigator in `@tapsmith/react-native`'s `<TapsmithTestHooks>` once — Tapsmith detects the hooks automatically and `appReset: 'auto'` becomes `warm · per file` — the same isolation as before, at a fraction of the cost (a warm reset takes about a second, or 2–3 s for a Debug build on an Android emulator, where clear + relaunch takes 7–13 s on an iOS simulator and 1–3 s on an Android emulator; see [Test isolation](writing-tests.md#test-isolation)). Scopes that need per-test isolation opt in with `appResetScope: 'test'`; see the [Warm app reset guide](warm-reset.md).
 
 Apps without the module can expose a deep link that resets state (much faster than a full clear + relaunch). `appReset: 'auto'` then resolves to `warm · per file`:
 
