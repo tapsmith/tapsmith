@@ -127,7 +127,7 @@ describe('wizardClosing()', () => {
     expect(wizardClosing([], '/proj', 'npx tapsmith', undefined)).toEqual(['Happy testing!']);
     expect(wizardClosing([], '/proj', 'npx tapsmith', expo({ usesTapsmithHooks: true }))).toEqual(['Happy testing!']);
     expect(wizardClosing([], '/proj', 'npx tapsmith', expo())).toEqual([
-      'For sub-second resets between tests, add @tapsmith/react-native\'s <TapsmithTestHooks>: https://tapsmith.dev/guides/warm-reset/',
+      'For fast in-process resets between tests, add @tapsmith/react-native\'s <TapsmithTestHooks>: https://tapsmith.dev/guides/warm-reset/',
       'Happy testing!',
     ]);
   });

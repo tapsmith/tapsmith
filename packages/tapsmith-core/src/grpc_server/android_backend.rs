@@ -550,14 +550,17 @@ impl DeviceBackend for AndroidBackend<'_> {
         }
 
         // Final idle wait so animations finish before the caller
-        // interacts with the new screen.
-        let idle_cmd = AgentCommand::WaitForIdle {
-            timeout_ms: Some(ANDROID_DEEP_LINK_IDLE_TIMEOUT_MS),
-        };
-        let _ = self
-            .svc
-            .send_agent_command_with_timeout(&idle_cmd, ANDROID_DEEP_LINK_IDLE_TIMEOUT_MS)
-            .await;
+        // interacts with the new screen (see `idle_settle_after_delivery`
+        // for why an acknowledged reset skips it).
+        if idle_settle_after_delivery(ack_epoch_gt) {
+            let idle_cmd = AgentCommand::WaitForIdle {
+                timeout_ms: Some(ANDROID_DEEP_LINK_IDLE_TIMEOUT_MS),
+            };
+            let _ = self
+                .svc
+                .send_agent_command_with_timeout(&idle_cmd, ANDROID_DEEP_LINK_IDLE_TIMEOUT_MS)
+                .await;
+        }
 
         Ok(TapsmithServiceImpl::success_action_response(request_id))
     }
@@ -2023,6 +2026,22 @@ fn deep_link_view_command(uri: &str, package: Option<&str>) -> String {
     format!("am start -a android.intent.action.VIEW -d '{uri}'{restrict} 2>&1 || true")
 }
 
+/// Whether a delivered deep link waits for the screen to go idle before
+/// returning.
+///
+/// A reset acknowledged by the `@tapsmith/react-native` epoch does not: the
+/// hooks bump the epoch in the same commit that remounts the app on the reset
+/// route, so the fresh screen is already rendered when the ack is read, as on
+/// iOS, whose agent returns on the ack too. The wait could only time out on
+/// a screen that animates (UiAutomation needs 500 ms with no accessibility
+/// event, which a looping animation never leaves), and that cost a fixed 2 s
+/// on every warm reset (PILOT-1548). The runner settles the app before the
+/// next test anyway, and actions wait for their own targets. A navigation
+/// link has no such proof that its screen has rendered, so it still settles.
+fn idle_settle_after_delivery(ack_epoch_gt: Option<u64>) -> bool {
+    ack_epoch_gt.is_none()
+}
+
 /// Which activity Android would pick for `uri` with no package restriction.
 fn deep_link_resolve_command(uri: &str) -> String {
     format!("cmd package resolve-activity --brief -a android.intent.action.VIEW -d '{uri}'")
@@ -2122,6 +2141,20 @@ fn reset_not_installed_message(pkg: &str, serial: &str) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_hook_acknowledged_reset_returns_without_an_idle_settle() {
+        // The epoch ack lands in the same commit that remounts the app, so the
+        // fresh screen is already there; an idle wait on top cost a fixed 2 s
+        // on any screen that animates (PILOT-1548), and iOS has none.
+        assert!(!idle_settle_after_delivery(Some(0)));
+        assert!(!idle_settle_after_delivery(Some(7)));
+    }
+
+    #[test]
+    fn a_navigation_link_still_settles_before_returning() {
+        assert!(idle_settle_after_delivery(None));
+    }
 
     #[test]
     fn a_reset_names_an_app_under_test_that_is_not_installed() {
