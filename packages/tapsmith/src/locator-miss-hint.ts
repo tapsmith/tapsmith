@@ -28,6 +28,20 @@ export const LOCATOR_PICKER_HINT =
   'To find a locator that matches, pick the element in UI mode (npx tapsmith test --ui) ' +
   'or check one with the MCP tool tapsmith_test_locator.';
 
+// PILOT-1549.
+/**
+ * What a named `getByRole("heading")` miss on Android adds when `getByText()`
+ * finds plain text showing the words on screen. A native screen header's title —
+ * the Toolbar a React Navigation or expo-router native stack shows — is a
+ * plain TextView that Android's accessibility doesn't mark as a heading,
+ * while iOS reports a navigation bar's title as one, so the same query
+ * passes on iOS only. Leads with a space.
+ */
+export const ANDROID_HEADER_TITLE_HINT =
+  ' If that text is a screen\'s title in a native header (a Toolbar, such as a React Navigation or expo-router ' +
+  'native stack\'s): on Android it is text, not a heading, though iOS reports a navigation bar\'s title as one, ' +
+  'so getByText() finds it on both platforms.';
+
 /** How long the near-miss check may add to a failure, past the action's own timeout. */
 export const NEAR_MISS_BUDGET_MS = 2000;
 
@@ -265,6 +279,13 @@ export interface NearMissCheck {
    * scrolling is what brings it up.
    */
   wordsOnScreen: boolean;
+  /**
+   * A `getByText()` probe found a visible element that publishes no role but
+   * `text` and whose text is the locator's words (as {@link wordsOnScreen}
+   * compares them), outside every element a role probe (the loosened role
+   * query, a tab) found: the words are on screen as plain text of their own.
+   */
+  textOnly: boolean;
 }
 
 /** {@link nearMissHint}, also saying whether a hit shows the locator's own words. */
@@ -274,7 +295,7 @@ export async function nearMissCheck(
   signal?: AbortSignal,
   budgetMs = NEAR_MISS_BUDGET_MS,
 ): Promise<NearMissCheck> {
-  const none = { hint: '', wordsOnScreen: false };
+  const none = { hint: '', wordsOnScreen: false, textOnly: false };
   const probes = nearMissProbes(selector);
   if (probes.length === 0 || typeof client.evaluateSelectors !== 'function') return none;
   const evaluate = client.evaluateSelectors.bind(client);
@@ -282,10 +303,38 @@ export async function nearMissCheck(
   try {
     if (!response) return none;
     const hint = formatNearMisses(selector, probes, response);
-    return { hint, wordsOnScreen: hint !== '' && showsWords(selector, probes, response) };
+    return {
+      hint,
+      wordsOnScreen: hint !== '' && showsWords(selector, probes, response),
+      textOnly: hint !== '' && textOnly(selector, probes, response),
+    };
   } catch {
     return none;
   }
+}
+
+/** {@link NearMissCheck.textOnly}. */
+function textOnly(selector: Selector, probes: Probe[], response: EvaluateSelectorsResponse): boolean {
+  const shows = wordsMatcher(selector);
+  if (!shows) return false;
+  const hits = (i: number) => (response.results[i].errorMessage ? [] : probeHits(probes[i], response.results[i].elements));
+  // The elements found under a role: a heading the query missed only by
+  // exact or a state filter, a tab. Their own text is not a header title,
+  // but other text on screen still can be (a tab named like the title of the
+  // stack it holds).
+  const roleHits = probes.flatMap((probe, i) => (!probe.fallback && probe.selector.kind.type === 'role' ? hits(i) : []));
+  return probes.some((probe, i) => probe.selector.kind.type === 'textContains' &&
+    hits(i).some((el) => el.visible && (!el.role || el.role === 'text') && !isTextInput(el) && shows(el.text) &&
+      !roleHits.some((r) => within(el, r))));
+}
+
+/** Whether `el` is `container` or lies inside its bounds (either without bounds: assumed so). */
+function within(el: ElementInfo, container: ElementInfo): boolean {
+  if (el.elementId && el.elementId === container.elementId) return true;
+  const c = container.bounds;
+  const b = el.bounds;
+  if (!c || !b) return true;
+  return b.left >= c.left && b.top >= c.top && b.right <= c.right && b.bottom <= c.bottom;
 }
 
 /** The words a locator looks for, or undefined (a RegExp, an id). */
@@ -307,13 +356,22 @@ function isTextInput(el: ElementInfo): boolean {
 /** The position Flutter appends to a tab's description ("Contact\nTab 2 of 3"). */
 const FLUTTER_TAB_POSITION = /\nTab \d+ of \d+$/;
 
-/** Whether a visible hit shows the locator's words ({@link NearMissCheck}). Fallback probes and a text field's typed value don't count. */
-function showsWords(selector: Selector, probes: Probe[], response: EvaluateSelectorsResponse): boolean {
+/**
+ * Whether a string is the locator's words, in any case, whitespace-normalized,
+ * with or without trailing punctuation; undefined when the locator has no words.
+ */
+function wordsMatcher(selector: Selector): ((s: string | undefined) => boolean) | undefined {
   const words = locatorWords(selector);
-  if (words === undefined) return false;
+  if (words === undefined) return undefined;
   const fold = (s: string) => normalizeText(s).toLowerCase();
   const wanted = new Set([fold(words), fold(words.trim().replace(TRAILING_PUNCTUATION, ''))].filter(Boolean));
-  const shows = (s: string | undefined) => wanted.has(fold(s ?? ''));
+  return (s) => wanted.has(fold(s ?? ''));
+}
+
+/** Whether a visible hit shows the locator's words ({@link NearMissCheck}). Fallback probes and a text field's typed value don't count. */
+function showsWords(selector: Selector, probes: Probe[], response: EvaluateSelectorsResponse): boolean {
+  const shows = wordsMatcher(selector);
+  if (!shows) return false;
   return probes.some((probe, i) => !probe.fallback && !response.results[i].errorMessage &&
     probeHits(probe, response.results[i].elements).some((el) => el.visible && (
       (!isTextInput(el) && shows(el.text)) || shows(el.contentDescription) || shows(el.contentDescription?.replace(FLUTTER_TAB_POSITION, '')) ||

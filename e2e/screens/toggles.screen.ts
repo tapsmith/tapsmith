@@ -3,6 +3,11 @@ import { Device } from "tapsmith"
 export class TogglesScreen {
   constructor(private device: Device) {}
 
+  // The native stack header's title: text on both platforms, a heading on
+  // iOS only (Android's Toolbar title has no heading flag, PILOT-1549).
+  get headerTitle() { return this.device.getByText("Toggles", { exact: true }) }
+  get headerTitleAsHeading() { return this.device.getByRole("heading", { name: "Toggles", exact: true }) }
+
   // Section headings
   get switchesHeading() { return this.device.getByText("Switches", { exact: true }) }
 

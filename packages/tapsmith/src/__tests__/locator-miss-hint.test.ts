@@ -6,7 +6,7 @@
 import { describe, it, expect as vitestExpect, vi } from "vitest";
 import { expect as tapsmithExpect } from "../expect.js";
 import { Device } from "../device.js";
-import { LOCATOR_PICKER_HINT, nearMissHint, nearMissProbes, watchForDevScreens } from "../locator-miss-hint.js";
+import { ANDROID_HEADER_TITLE_HINT, LOCATOR_PICKER_HINT, nearMissHint, nearMissProbes, watchForDevScreens } from "../locator-miss-hint.js";
 import { _contentDesc, _hint, _label, _role, _text, _textContains, _testId, formatSelector, withParent } from "../selectors.js";
 import type { ElementHandle } from "../element-handle.js";
 import type { ElementInfo, EvaluateSelectorsResponse, GetSystemAlertResponse, TapsmithGrpcClient } from "../grpc-client.js";
@@ -408,6 +408,93 @@ describe("a not-found error lists the near misses the agent finds", () => {
     const message = await err(tapsmithExpect(d.getByText("Hi")).not.toBeVisible({ timeout: 50 }));
     vitestExpect(message).not.toContain(LOCATOR_PICKER_HINT);
     vitestExpect(evaluateSelectors).not.toHaveBeenCalled();
+  });
+});
+
+describe("a heading miss on Android explains native header titles (PILOT-1549)", () => {
+  // The title a React Navigation / expo-router native stack shows in its
+  // Android Toolbar is a plain TextView, while iOS reports a navigation bar's
+  // title as a heading: the same getByRole("heading") passes on iOS only.
+  const textOnly = (s: Selector) => (s.kind.type === "textContains" ? [element("t", "Fruit details")] : []);
+
+  it("says why, and that getByText() finds the title on both platforms", async () => {
+    const { client } = missingClient(textOnly);
+    const d = new Device(client, { platform: "android", timeout: 50 });
+    const message = await err(tapsmithExpect(d.getByRole("heading", { name: "Fruit details" })).toBeVisible({ timeout: 50 }));
+    vitestExpect(message).toContain(
+      'Nothing matches it, but on screen now this locator matches: getByText("Fruit details") (1 element). ' +
+        ANDROID_HEADER_TITLE_HINT.trim() + " " + LOCATOR_PICKER_HINT,
+    );
+  });
+
+  it("for React Native's \"header\" spelling too, in actions and waitFor", async () => {
+    const { client } = missingClient(textOnly);
+    const d = new Device(client, { platform: "android", timeout: 50 });
+    vitestExpect(await err(d.getByRole("header", { name: "Fruit details", exact: true }).tap())).toContain(ANDROID_HEADER_TITLE_HINT.trim());
+    vitestExpect(await err(d.getByRole("Heading", { name: "fruit details" }).waitFor({ timeout: 50 }))).toContain(ANDROID_HEADER_TITLE_HINT.trim());
+  });
+
+  it("when a tab elsewhere on screen has the title's name (a tab holding the stack)", async () => {
+    // The tab bar's "Fruits" item and its label sit at the bottom; the
+    // header's "Fruits" title is plain text at the top.
+    const tabItem = { ...element("tab", "", 2000), role: "tab", contentDescription: "Fruits" };
+    const tabLabel = element("tabLabel", "Fruits", 2000);
+    const title = element("title", "Fruits", 0);
+    const { client } = missingClient((s) => {
+      if (s.kind.type === "textContains") return [title, tabLabel];
+      return s.kind.type === "role" && s.kind.value.role === "tab" ? [tabItem] : [];
+    });
+    const d = new Device(client, { platform: "android", timeout: 50 });
+    const message = await err(tapsmithExpect(d.getByRole("heading", { name: "Fruits" })).toBeVisible({ timeout: 50 }));
+    vitestExpect(message).toContain('getByRole("tab", { name: "Fruits" }) (1 element).');
+    vitestExpect(message).toContain(ANDROID_HEADER_TITLE_HINT.trim());
+  });
+
+  it("not when the element is a heading the query missed by exact or a state filter", async () => {
+    // The RN header is a <View accessibilityRole="header"> named by the Text
+    // inside it: the loosened role query finds the View, and the
+    // case-insensitive text probe finds the plain TextView within it.
+    const header = { ...element("h", ""), role: "heading", bounds: { left: 0, top: 0, right: 400, bottom: 120 } };
+    const text = { ...element("c", "Fruit details", 20), role: "text" };
+    const { client } = missingClient((s) => {
+      if (s.kind.type === "textContains") return [text];
+      return s.kind.type === "role" && s.kind.value.role === "heading" && s.kind.value.name ? [header] : [];
+    });
+    const d = new Device(client, { platform: "android", timeout: 50 });
+    for (const [locator, loosened] of [
+      [d.getByRole("heading", { name: "fruit details", exact: true }), 'getByRole("heading", { name: "fruit details" }) (1 element)'],
+      [d.getByRole("heading", { name: "Fruit details", selected: true }), 'getByRole("heading", { name: "Fruit details" }) (1 element)'],
+    ] as const) {
+      const message = await err(locator.find());
+      vitestExpect(message).toContain(loosened);
+      vitestExpect(message).not.toContain("native header");
+    }
+  });
+
+  it("not on iOS, for another role, without a getByText() match, or for one that isn't on screen", async () => {
+    const ios = missingClient(textOnly);
+    vitestExpect(await err(new Device(ios.client, { platform: "ios", timeout: 50 }).getByRole("heading", { name: "Fruit details" }).find()))
+      .not.toContain("native header");
+    const android = () => new Device(missingClient(textOnly).client, { platform: "android", timeout: 50 });
+    vitestExpect(await err(android().getByRole("button", { name: "Fruit details" }).find())).not.toContain("native header");
+    const described = missingClient((s) => (s.kind.type === "contentDesc" ? [{ ...element("d", ""), contentDescription: "Fruit details" }] : []));
+    vitestExpect(await err(new Device(described.client, { platform: "android", timeout: 50 }).getByRole("heading", { name: "Fruit details" }).find()))
+      .not.toContain("native header");
+    // A tab with the words is no header title either.
+    const tab = missingClient((s) => (s.kind.type === "textContains" || (s.kind.type === "role" && s.kind.value.role === "tab")
+      ? [element("t", "Fruit details")]
+      : []));
+    vitestExpect(await err(new Device(tab.client, { platform: "android", timeout: 50 }).getByRole("heading", { name: "Fruit details" }).find()))
+      .not.toContain("native header");
+    // Text that only contains the words, or a control that publishes a role, gets no header-title sentence.
+    for (const hit of [element("t", "Open Fruit details"), { ...element("b", "Fruit details"), className: "android.widget.Button", role: "button" }]) {
+      const other = missingClient((s) => (s.kind.type === "textContains" ? [hit] : []));
+      vitestExpect(await err(new Device(other.client, { platform: "android", timeout: 50 }).getByRole("heading", { name: "Fruit details" }).tap()))
+        .not.toContain("native header");
+    }
+    const hidden = missingClient((s) => (s.kind.type === "textContains" ? [{ ...element("t", "Fruit details"), visible: false }] : []));
+    vitestExpect(await err(new Device(hidden.client, { platform: "android", timeout: 50 }).getByRole("heading", { name: "Fruit details" }).find()))
+      .not.toContain("native header");
   });
 });
 
