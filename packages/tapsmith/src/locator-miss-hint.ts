@@ -27,6 +27,19 @@ export const LOCATOR_PICKER_HINT =
   'To find a locator that matches, pick the element in UI mode (npx tapsmith test --ui) ' +
   'or check one with the MCP tool tapsmith_test_locator.';
 
+/**
+ * What a named `getByRole("heading")` miss on Android adds when `getByText()`
+ * finds the words on screen (PILOT-1549). A native screen header's title —
+ * the Toolbar a React Navigation or expo-router native stack shows — is a
+ * plain TextView that Android's accessibility doesn't mark as a heading,
+ * while iOS reports a navigation bar's title as one, so the same query
+ * passes on iOS only. Leads with a space.
+ */
+export const ANDROID_HEADER_TITLE_HINT =
+  ' On Android, a native screen header\'s title (a Toolbar, such as a React Navigation or expo-router native stack ' +
+  'header\'s) is text, not a heading, though iOS reports a navigation bar\'s title as a heading: ' +
+  'getByText() finds the title on both platforms.';
+
 /** How long the near-miss check may add to a failure, past the action's own timeout. */
 export const NEAR_MISS_BUDGET_MS = 2000;
 
@@ -264,6 +277,8 @@ export interface NearMissCheck {
    * scrolling is what brings it up.
    */
   wordsOnScreen: boolean;
+  /** A `getByText()` probe found a visible element: the words are on screen as text. */
+  textOnScreen: boolean;
 }
 
 /** {@link nearMissHint}, also saying whether a hit shows the locator's own words. */
@@ -273,7 +288,7 @@ export async function nearMissCheck(
   signal?: AbortSignal,
   budgetMs = NEAR_MISS_BUDGET_MS,
 ): Promise<NearMissCheck> {
-  const none = { hint: '', wordsOnScreen: false };
+  const none = { hint: '', wordsOnScreen: false, textOnScreen: false };
   const probes = nearMissProbes(selector);
   if (probes.length === 0 || typeof client.evaluateSelectors !== 'function') return none;
   const evaluate = client.evaluateSelectors.bind(client);
@@ -281,7 +296,12 @@ export async function nearMissCheck(
   try {
     if (!response) return none;
     const hint = formatNearMisses(selector, probes, response);
-    return { hint, wordsOnScreen: hint !== '' && showsWords(selector, probes, response) };
+    return {
+      hint,
+      wordsOnScreen: hint !== '' && showsWords(selector, probes, response),
+      textOnScreen: hint !== '' && probes.some((probe, i) => probe.selector.kind.type === 'textContains' &&
+        !probe.fallback && !response.results[i].errorMessage && probeHits(probe, response.results[i].elements).some((el) => el.visible)),
+    };
   } catch {
     return none;
   }
