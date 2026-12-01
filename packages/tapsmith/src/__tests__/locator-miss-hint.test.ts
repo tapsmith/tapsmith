@@ -434,6 +434,23 @@ describe("a heading miss on Android explains native header titles (PILOT-1549)",
     vitestExpect(await err(d.getByRole("Heading", { name: "Fruit" }).waitFor({ timeout: 50 }))).toContain(ANDROID_HEADER_TITLE_HINT.trim());
   });
 
+  it("not when the element is a heading the query missed by exact or a state filter", async () => {
+    // The RN header "Fruit details" is a heading: the loosened role query
+    // finds it, and so does the case-insensitive text probe.
+    const header = { ...element("h", "Fruit details"), role: "heading" };
+    const { client } = missingClient((s) =>
+      s.kind.type === "textContains" || (s.kind.type === "role" && s.kind.value.role === "heading" && s.kind.value.name) ? [header] : []);
+    const d = new Device(client, { platform: "android", timeout: 50 });
+    for (const locator of [
+      d.getByRole("heading", { name: "fruit details", exact: true }),
+      d.getByRole("heading", { name: "Fruit details", selected: true }),
+    ]) {
+      const message = await err(locator.find());
+      vitestExpect(message).toContain('getByRole("heading", { name: ');
+      vitestExpect(message).not.toContain("native screen header");
+    }
+  });
+
   it("not on iOS, for another role, without a getByText() match, or for one that isn't on screen", async () => {
     const ios = missingClient(textOnly);
     vitestExpect(await err(new Device(ios.client, { platform: "ios", timeout: 50 }).getByRole("heading", { name: "Fruit details" }).find()))
@@ -442,6 +459,12 @@ describe("a heading miss on Android explains native header titles (PILOT-1549)",
     vitestExpect(await err(android().getByRole("button", { name: "Fruit details" }).find())).not.toContain("native screen header");
     const described = missingClient((s) => (s.kind.type === "contentDesc" ? [{ ...element("d", ""), contentDescription: "Fruit details" }] : []));
     vitestExpect(await err(new Device(described.client, { platform: "android", timeout: 50 }).getByRole("heading", { name: "Fruit details" }).find()))
+      .not.toContain("native screen header");
+    // A tab with the words is no header title either.
+    const tab = missingClient((s) => (s.kind.type === "textContains" || (s.kind.type === "role" && s.kind.value.role === "tab")
+      ? [element("t", "Fruit details")]
+      : []));
+    vitestExpect(await err(new Device(tab.client, { platform: "android", timeout: 50 }).getByRole("heading", { name: "Fruit details" }).find()))
       .not.toContain("native screen header");
     const hidden = missingClient((s) => (s.kind.type === "textContains" ? [{ ...element("t", "Fruit details"), visible: false }] : []));
     vitestExpect(await err(new Device(hidden.client, { platform: "android", timeout: 50 }).getByRole("heading", { name: "Fruit details" }).find()))

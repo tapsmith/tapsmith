@@ -277,8 +277,12 @@ export interface NearMissCheck {
    * scrolling is what brings it up.
    */
   wordsOnScreen: boolean;
-  /** A `getByText()` probe found a visible element: the words are on screen as text. */
-  textOnScreen: boolean;
+  /**
+   * A `getByText()` probe found a visible element and no role probe (the
+   * loosened role query, a tab) matched anything: the words are on screen as
+   * text only, under no role.
+   */
+  textOnly: boolean;
 }
 
 /** {@link nearMissHint}, also saying whether a hit shows the locator's own words. */
@@ -288,7 +292,7 @@ export async function nearMissCheck(
   signal?: AbortSignal,
   budgetMs = NEAR_MISS_BUDGET_MS,
 ): Promise<NearMissCheck> {
-  const none = { hint: '', wordsOnScreen: false, textOnScreen: false };
+  const none = { hint: '', wordsOnScreen: false, textOnly: false };
   const probes = nearMissProbes(selector);
   if (probes.length === 0 || typeof client.evaluateSelectors !== 'function') return none;
   const evaluate = client.evaluateSelectors.bind(client);
@@ -299,12 +303,18 @@ export async function nearMissCheck(
     return {
       hint,
       wordsOnScreen: hint !== '' && showsWords(selector, probes, response),
-      textOnScreen: hint !== '' && probes.some((probe, i) => probe.selector.kind.type === 'textContains' &&
-        !probe.fallback && !response.results[i].errorMessage && probeHits(probe, response.results[i].elements).some((el) => el.visible)),
+      textOnly: hint !== '' && textOnly(probes, response),
     };
   } catch {
     return none;
   }
+}
+
+/** {@link NearMissCheck.textOnly}: a visible getByText() hit, and no hit under a role. */
+function textOnly(probes: Probe[], response: EvaluateSelectorsResponse): boolean {
+  const hits = (i: number) => (response.results[i].errorMessage ? [] : probeHits(probes[i], response.results[i].elements));
+  const roleHit = probes.some((probe, i) => !probe.fallback && probe.selector.kind.type === 'role' && hits(i).length > 0);
+  return !roleHit && probes.some((probe, i) => probe.selector.kind.type === 'textContains' && hits(i).some((el) => el.visible));
 }
 
 /** The words a locator looks for, or undefined (a RegExp, an id). */

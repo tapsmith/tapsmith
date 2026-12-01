@@ -1852,22 +1852,24 @@ export class ElementHandle {
       ? await systemAlertHint(this._client, signal, Math.min(SYSTEM_ALERT_BUDGET_MS, budgetMs))
       : '';
     const near = this._hasModifiers() || budgetMs <= 0
-      ? { hint: '', wordsOnScreen: false, textOnScreen: false }
+      ? { hint: '', wordsOnScreen: false, textOnly: false }
       : await nearMissCheck(this._client, this._selector, signal, budgetMs);
     // With an alert named, the locator hints (off-screen, unnamed role)
     // would send the reader to the wrong cause.
     const offScreen = alert || near.wordsOnScreen ? '' : options.offScreen ?? '';
-    const headerTitle = this._androidHeaderTitleHint(near.textOnScreen);
+    const headerTitle = this._androidHeaderTitleHint(near.textOnly);
     return `. ${[alert, near.hint, headerTitle, offScreen, alert ? '' : hints.trim(), LOCATOR_PICKER_HINT].filter(Boolean).join(' ')}`;
   }
 
   /**
    * {@link ANDROID_HEADER_TITLE_HINT} as a bare sentence, for a named
    * `getByRole("heading")` (or `"header"`) miss on Android whose words
-   * `getByText()` finds on screen; '' otherwise.
+   * `getByText()` finds on screen and no role query does (a heading the
+   * query missed only by `exact` or a state filter is still a heading);
+   * '' otherwise.
    */
-  private _androidHeaderTitleHint(textOnScreen: boolean): string {
-    if (!textOnScreen || this._options.platform !== 'android') return '';
+  private _androidHeaderTitleHint(textOnly: boolean): string {
+    if (!textOnly || this._options.platform !== 'android') return '';
     const kind = this._selector.kind;
     if (kind.type !== 'role' || normalizeRole(kind.value.role) !== 'heading') return '';
     return ANDROID_HEADER_TITLE_HINT.trim();
