@@ -29,16 +29,16 @@ export const LOCATOR_PICKER_HINT =
 
 /**
  * What a named `getByRole("heading")` miss on Android adds when `getByText()`
- * finds the words on screen (PILOT-1549). A native screen header's title —
+ * finds plain text showing the words on screen (PILOT-1549). A native screen header's title —
  * the Toolbar a React Navigation or expo-router native stack shows — is a
  * plain TextView that Android's accessibility doesn't mark as a heading,
  * while iOS reports a navigation bar's title as one, so the same query
  * passes on iOS only. Leads with a space.
  */
 export const ANDROID_HEADER_TITLE_HINT =
-  ' On Android, a native screen header\'s title (a Toolbar, such as a React Navigation or expo-router native stack ' +
-  'header\'s) is text, not a heading, though iOS reports a navigation bar\'s title as a heading: ' +
-  'getByText() finds the title on both platforms.';
+  ' If that text is a screen\'s title in a native header (a Toolbar, such as a React Navigation or expo-router ' +
+  'native stack\'s): on Android it is text, not a heading, though iOS reports a navigation bar\'s title as one, ' +
+  'so getByText() finds it on both platforms.';
 
 /** How long the near-miss check may add to a failure, past the action's own timeout. */
 export const NEAR_MISS_BUDGET_MS = 2000;
@@ -278,9 +278,10 @@ export interface NearMissCheck {
    */
   wordsOnScreen: boolean;
   /**
-   * A `getByText()` probe found a visible element and no role probe (the
-   * loosened role query, a tab) matched anything: the words are on screen as
-   * text only, under no role.
+   * A `getByText()` probe found a visible element that publishes no role but
+   * `text` and whose text is the locator's words (as {@link wordsOnScreen}
+   * compares them), and no role probe (the loosened role query, a tab)
+   * matched anything: the words are on screen as plain text only.
    */
   textOnly: boolean;
 }
@@ -303,18 +304,21 @@ export async function nearMissCheck(
     return {
       hint,
       wordsOnScreen: hint !== '' && showsWords(selector, probes, response),
-      textOnly: hint !== '' && textOnly(probes, response),
+      textOnly: hint !== '' && textOnly(selector, probes, response),
     };
   } catch {
     return none;
   }
 }
 
-/** {@link NearMissCheck.textOnly}: a visible getByText() hit, and no hit under a role. */
-function textOnly(probes: Probe[], response: EvaluateSelectorsResponse): boolean {
+/** {@link NearMissCheck.textOnly}. */
+function textOnly(selector: Selector, probes: Probe[], response: EvaluateSelectorsResponse): boolean {
+  const shows = wordsMatcher(selector);
+  if (!shows) return false;
   const hits = (i: number) => (response.results[i].errorMessage ? [] : probeHits(probes[i], response.results[i].elements));
   const roleHit = probes.some((probe, i) => !probe.fallback && probe.selector.kind.type === 'role' && hits(i).length > 0);
-  return !roleHit && probes.some((probe, i) => probe.selector.kind.type === 'textContains' && hits(i).some((el) => el.visible));
+  return !roleHit && probes.some((probe, i) => probe.selector.kind.type === 'textContains' &&
+    hits(i).some((el) => el.visible && (!el.role || el.role === 'text') && !isTextInput(el) && shows(el.text)));
 }
 
 /** The words a locator looks for, or undefined (a RegExp, an id). */
@@ -336,13 +340,22 @@ function isTextInput(el: ElementInfo): boolean {
 /** The position Flutter appends to a tab's description ("Contact\nTab 2 of 3"). */
 const FLUTTER_TAB_POSITION = /\nTab \d+ of \d+$/;
 
-/** Whether a visible hit shows the locator's words ({@link NearMissCheck}). Fallback probes and a text field's typed value don't count. */
-function showsWords(selector: Selector, probes: Probe[], response: EvaluateSelectorsResponse): boolean {
+/**
+ * Whether a string is the locator's words, in any case, whitespace-normalized,
+ * with or without trailing punctuation; undefined when the locator has no words.
+ */
+function wordsMatcher(selector: Selector): ((s: string | undefined) => boolean) | undefined {
   const words = locatorWords(selector);
-  if (words === undefined) return false;
+  if (words === undefined) return undefined;
   const fold = (s: string) => normalizeText(s).toLowerCase();
   const wanted = new Set([fold(words), fold(words.trim().replace(TRAILING_PUNCTUATION, ''))].filter(Boolean));
-  const shows = (s: string | undefined) => wanted.has(fold(s ?? ''));
+  return (s) => wanted.has(fold(s ?? ''));
+}
+
+/** Whether a visible hit shows the locator's words ({@link NearMissCheck}). Fallback probes and a text field's typed value don't count. */
+function showsWords(selector: Selector, probes: Probe[], response: EvaluateSelectorsResponse): boolean {
+  const shows = wordsMatcher(selector);
+  if (!shows) return false;
   return probes.some((probe, i) => !probe.fallback && !response.results[i].errorMessage &&
     probeHits(probe, response.results[i].elements).some((el) => el.visible && (
       (!isTextInput(el) && shows(el.text)) || shows(el.contentDescription) || shows(el.contentDescription?.replace(FLUTTER_TAB_POSITION, '')) ||

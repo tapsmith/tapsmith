@@ -38,7 +38,7 @@ describe("getByRole role matching", () => {
     const error = await expect(togglesScreen.headerTitleAsHeading).toBeVisible({ timeout: 2_000 }).then(() => null, (e: unknown) => e)
     expect(error).toBeInstanceOf(Error)
     expect((error as Error).message).toContain('getByText("Toggles"')
-    expect((error as Error).message).toContain("On Android, a native screen header's title")
+    expect((error as Error).message).toContain("If that text is a screen's title in a native header")
   })
 
   test("a checkbox or radio button is one, not every generic view", async ({ device }) => {
