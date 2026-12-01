@@ -451,18 +451,22 @@ describe("a heading miss on Android explains native header titles (PILOT-1549)",
   });
 
   it("not when the element is a heading the query missed by exact or a state filter", async () => {
-    // The RN header "Fruit details" is a heading: the loosened role query
-    // finds it, and so does the case-insensitive text probe.
-    const header = { ...element("h", "Fruit details"), role: "heading" };
-    const { client } = missingClient((s) =>
-      s.kind.type === "textContains" || (s.kind.type === "role" && s.kind.value.role === "heading" && s.kind.value.name) ? [header] : []);
+    // The RN header is a <View accessibilityRole="header"> named by the Text
+    // inside it: the loosened role query finds the View, and the
+    // case-insensitive text probe finds the plain TextView within it.
+    const header = { ...element("h", ""), role: "heading", bounds: { left: 0, top: 0, right: 400, bottom: 120 } };
+    const text = { ...element("c", "Fruit details", 20), role: "text" };
+    const { client } = missingClient((s) => {
+      if (s.kind.type === "textContains") return [text];
+      return s.kind.type === "role" && s.kind.value.role === "heading" && s.kind.value.name ? [header] : [];
+    });
     const d = new Device(client, { platform: "android", timeout: 50 });
-    for (const locator of [
-      d.getByRole("heading", { name: "fruit details", exact: true }),
-      d.getByRole("heading", { name: "Fruit details", selected: true }),
-    ]) {
+    for (const [locator, loosened] of [
+      [d.getByRole("heading", { name: "fruit details", exact: true }), 'getByRole("heading", { name: "fruit details" }) (1 element)'],
+      [d.getByRole("heading", { name: "Fruit details", selected: true }), 'getByRole("heading", { name: "Fruit details" }) (1 element)'],
+    ] as const) {
       const message = await err(locator.find());
-      vitestExpect(message).toContain('getByRole("heading", { name: ');
+      vitestExpect(message).toContain(loosened);
       vitestExpect(message).not.toContain("native header");
     }
   });
