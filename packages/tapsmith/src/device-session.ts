@@ -28,6 +28,7 @@ import {
 } from './worker-protocol.js';
 import {
   connectDevClient,
+  loadsJsFromMetro,
   LINK_SETTLE_MS,
   ensureSessionReady,
   launchConfiguredApp,
@@ -39,6 +40,7 @@ import {
   probeResetCapabilities,
   type SessionPreflightContext,
 } from './session-preflight.js';
+import { watchForDevScreens } from './locator-miss-hint.js';
 import { forgetBuildCapabilities, satisfies, type AppResetPolicy, type PreparedState, type ResetCapabilities } from './app-reset.js';
 import { findDaemonBin } from './daemon-bin.js';
 import { timingLog } from './timing-log.js';
@@ -909,6 +911,9 @@ export async function openDeviceSession(
   // A test's own launches of the app land where the session's do: on the app,
   // not on an Expo development build's dev launcher or dev menu.
   device._afterAppLaunch = (pkg) => (pkg === config.package ? connectDevClient(session.context, { launchedAt: Date.now() }) : Promise.resolve(false));
+  // A locator that misses on such a build says so when the app is on React
+  // Native's red screen (or a load error) rather than suggesting a scroll.
+  watchForDevScreens(client, () => loadsJsFromMetro(session.context));
   device._afterOpenLink = () => connectDevClient(session.context, {
     // Android reports a link delivered once the app is in front, drawn or not.
     ...(config.platform === 'ios' ? { settleMs: LINK_SETTLE_MS } : {}),

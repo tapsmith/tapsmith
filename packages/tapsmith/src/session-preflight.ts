@@ -1809,6 +1809,15 @@ export function devBundleAllowanceMs(config: Pick<TapsmithConfig, 'package' | 'p
 }
 
 /**
+ * Whether the session's build loads its JavaScript from Metro (a React Native
+ * Debug build or an Expo development build), so that it can stand on a
+ * development error screen instead of the app.
+ */
+export function loadsJsFromMetro(ctx: Pick<DevClientContext, 'config' | 'capabilities'>): boolean {
+  return devBuildKind(ctx).kind !== 'none';
+}
+
+/**
  * Connect a dev client after a launch made outside any test session (the MCP
  * server's own tools), the way a session's launches do. `rootDir` and the
  * build come from the server's config; with no build to read, the check runs

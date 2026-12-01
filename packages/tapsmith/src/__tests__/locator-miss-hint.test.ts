@@ -6,7 +6,7 @@
 import { describe, it, expect as vitestExpect, vi } from "vitest";
 import { expect as tapsmithExpect } from "../expect.js";
 import { Device } from "../device.js";
-import { LOCATOR_PICKER_HINT, nearMissHint, nearMissProbes } from "../locator-miss-hint.js";
+import { LOCATOR_PICKER_HINT, nearMissHint, nearMissProbes, watchForDevScreens } from "../locator-miss-hint.js";
 import { _contentDesc, _hint, _label, _role, _text, _textContains, _testId, formatSelector, withParent } from "../selectors.js";
 import type { ElementHandle } from "../element-handle.js";
 import type { ElementInfo, EvaluateSelectorsResponse, GetSystemAlertResponse, TapsmithGrpcClient } from "../grpc-client.js";
@@ -518,10 +518,12 @@ describe("a not-found error names React Native's red screen standing in for the 
   const COMPILE_ERROR = `<hierarchy><node package="${PKG}" text="There was a problem loading the project." /></hierarchy>`;
   const APP = `<hierarchy><node package="${PKG}" text="Welcome" /></hierarchy>`;
 
-  function screenClient(xml: () => Promise<string>) {
+  /** A client whose hierarchy reads answer `xml()`, in a session whose build loads from Metro unless `loadsFromMetro` is false. */
+  function screenClient(xml: () => Promise<string>, loadsFromMetro = true) {
     const { client, evaluateSelectors } = missingClient();
     const getUiHierarchy = vi.fn(async () => ({ requestId: "h", hierarchyXml: await xml(), errorMessage: "" }));
     (client as unknown as { getUiHierarchy: typeof getUiHierarchy }).getUiHierarchy = getUiHierarchy;
+    watchForDevScreens(client, () => loadsFromMetro);
     return { client, evaluateSelectors, getUiHierarchy };
   }
 
@@ -539,6 +541,18 @@ describe("a not-found error names React Native's red screen standing in for the 
       vitestExpect(evaluateSelectors).not.toHaveBeenCalled();
       vitestExpect(await err(tapsmithExpect(d.getByText("Banana")).toBeVisible({ timeout: 50 }))).toContain("Unable to load script");
     }
+  });
+
+  it("costs a build that carries its JavaScript, a native app, or a client outside a session no read", async () => {
+    const release = screenClient(async () => RED, false);
+    vitestExpect(await err(new Device(release.client, { platform: "android", timeout: 50 }).getByText("Go").find()))
+      .toContain(LOCATOR_PICKER_HINT);
+    vitestExpect(release.getUiHierarchy).not.toHaveBeenCalled();
+    const { client } = missingClient();
+    const getUiHierarchy = vi.fn(async () => ({ requestId: "h", hierarchyXml: RED, errorMessage: "" }));
+    (client as unknown as { getUiHierarchy: typeof getUiHierarchy }).getUiHierarchy = getUiHierarchy;
+    await err(new Device(client, { platform: "android", timeout: 50 }).getByText("Go").find());
+    vitestExpect(getUiHierarchy).not.toHaveBeenCalled();
   });
 
   it("names a load error the same way", async () => {

@@ -349,6 +349,19 @@ export async function systemAlertHint(
     + 'until it is closed: close it on the device, or tap one of its buttons with device.tapXY().';
 }
 
+/** Per device client: whether its session's build loads its JavaScript from Metro (see {@link watchForDevScreens}). */
+const devScreenChecks = new WeakMap<object, () => boolean>();
+
+/**
+ * Have locator misses on `client` look for a development error screen
+ * ({@link devScreenHint}) while `applies()` says the session's build loads
+ * its JavaScript from Metro. A build that carries its JavaScript, a native
+ * app, or a client no session registered pays no extra read.
+ */
+export function watchForDevScreens(client: object, applies: () => boolean): void {
+  devScreenChecks.set(client, applies);
+}
+
 /** The read {@link devScreenHint} needs (a TapsmithGrpcClient in production). */
 export interface HierarchyReader {
   getUiHierarchy?(deadlineMs?: number): Promise<{ hierarchyXml: string }>;
@@ -360,8 +373,9 @@ export interface HierarchyReader {
  * Native's red "Unable to load script" screen, or a load error.
  * A Debug build whose bundle request fails late lands there after the
  * session's launch checks have let it through, and every locator then misses.
- * '' when the app shows anything else, or the read fails or runs past
- * `budgetMs`.
+ * '' when the app shows anything else, the read fails or runs past
+ * `budgetMs`, or the session's build does not load from Metro
+ * ({@link watchForDevScreens}), which costs no read at all.
  */
 export async function devScreenHint(
   client: HierarchyReader,
@@ -369,6 +383,13 @@ export async function devScreenHint(
   budgetMs = NEAR_MISS_BUDGET_MS,
 ): Promise<string> {
   if (typeof client.getUiHierarchy !== 'function') return '';
+  let applies = false;
+  try {
+    applies = devScreenChecks.get(client)?.() ?? false;
+  } catch {
+    // An unreadable build or project: no look, as for a build that carries its JavaScript.
+  }
+  if (!applies) return '';
   const read = client.getUiHierarchy.bind(client);
   const response = await withinBudget(() => read(budgetMs), signal, budgetMs);
   return response?.hierarchyXml ? devScreenMissHint(devClientScreen(response.hierarchyXml)) : '';
