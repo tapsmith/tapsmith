@@ -210,6 +210,8 @@ The whole ladder — warm → restart → clear — runs in the daemon (`ResetAp
 
 Long all-warm sessions on a simulator can drift from a fresh launch (accessibility trees stop being flattened, element ids go stale). Tapsmith therefore relaunches cold every `appResetColdEvery` warm resets (default 10), on every retry attempt, and after two warm resets in a row fail to verify. The trace says so: *"cold relaunch: warm-window bound reached (10 resets)"*. Set `appResetColdEvery: 0` to disable the valve.
 
+Android cannot deliver a link cold, so there the valve relaunches the app another way: a declared warm policy clears it, and `device.resetApp()` restarts it, with the same reason in the trace. A retry attempt on Android is delivered warm, and the trace records it as warm.
+
 ### Landing on the test's screen
 
 The reset link already carries a route, so a scope whose tests all start on one screen can have the reset land there instead of on `/` and then pay a second deep link: `test.use({ appResetScope: 'test', appResetRoute: '/settings' })`. The screen stays mounted when the previous test left the app on it, so reset its own state on the epoch, as in [What a warm reset does not clear](#what-a-warm-reset-does-not-clear). See [Starting on a screen](writing-tests.md#starting-on-a-screen).

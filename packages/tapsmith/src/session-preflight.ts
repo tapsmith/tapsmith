@@ -574,7 +574,8 @@ const DEFAULT_READY_TIMEOUT_MS = 5_000;
  * before every test, and on a screen that never goes idle (a looping
  * animation, a spinner) the agent's idle wait holds for the whole budget — so
  * this is per-test overhead, not a ceiling that is rarely reached (PILOT-509).
- * Readiness itself is established by the hierarchy polls that follow.
+ * Readiness itself is established by the hierarchy polls that follow. Skipped
+ * right after an acknowledged in-app reset (`freshInAppReset`, PILOT-1554).
  */
 const READY_SETTLE_IDLE_MS = 1_000;
 const DEFAULT_MAX_ATTEMPTS = 3;
