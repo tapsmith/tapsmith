@@ -392,7 +392,7 @@ export interface UIPreferences {
   prepareDelayMs: number
 }
 
-// No grace by default: warm resets are sub-second, and the trace already holds
+// No grace by default: warm resets take about a second, and the trace already holds
 // the post-action screenshots, so waiting only delays the next run. The mirror
 // interaction hold (ui-server.ts) still applies when the user is poking the device.
 export const DEFAULT_UI_PREFERENCES: UIPreferences = { prepareBetweenRuns: true, prepareDelayMs: 0 };
