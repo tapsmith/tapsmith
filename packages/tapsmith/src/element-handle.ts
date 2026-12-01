@@ -24,7 +24,7 @@ import {
   _xpath,
   _label,
 } from './selectors.js';
-import { iosUnnamedRoleMissHint, unknownRoleMessage, type Role } from './roles.js';
+import { iosUnnamedRoleMissHint, normalizeRole, unknownRoleMessage, type Role } from './roles.js';
 import type { SwipeDirection } from './input-names.js';
 import { onScreenSignature } from './screen-signature.js';
 import { hasScrollableContent, outsideRegion, pickScrollRegion, visibleRegionOf, type Rect } from './scroll-container.js';
@@ -40,6 +40,7 @@ import { escapeJsString } from './js-string-escape.js';
 import { checkNoArguments, checkOptions, checkSelectOption, checkTimeout, type TimeoutOptions } from './action-options.js';
 import { IOS_NAME_ONLY_TYPES, IOS_VALUE_TEXT_TYPES, isIosTextInput } from './ios-text-content.js';
 import {
+  ANDROID_HEADER_TITLE_HINT,
   LOCATOR_PICKER_HINT,
   NEAR_MISS_BUDGET_MS,
   nearMissCheck,
@@ -1851,12 +1852,27 @@ export class ElementHandle {
       ? await systemAlertHint(this._client, signal, Math.min(SYSTEM_ALERT_BUDGET_MS, budgetMs))
       : '';
     const near = this._hasModifiers() || budgetMs <= 0
-      ? { hint: '', wordsOnScreen: false }
+      ? { hint: '', wordsOnScreen: false, textOnly: false }
       : await nearMissCheck(this._client, this._selector, signal, budgetMs);
     // With an alert named, the locator hints (off-screen, unnamed role)
     // would send the reader to the wrong cause.
     const offScreen = alert || near.wordsOnScreen ? '' : options.offScreen ?? '';
-    return `. ${[alert, near.hint, offScreen, alert ? '' : hints.trim(), LOCATOR_PICKER_HINT].filter(Boolean).join(' ')}`;
+    const headerTitle = this._androidHeaderTitleHint(near.textOnly);
+    return `. ${[alert, near.hint, headerTitle, offScreen, alert ? '' : hints.trim(), LOCATOR_PICKER_HINT].filter(Boolean).join(' ')}`;
+  }
+
+  /**
+   * {@link ANDROID_HEADER_TITLE_HINT} as a bare sentence, for a named
+   * `getByRole("heading")` (or `"header"`) miss on Android whose words
+   * `getByText()` finds on screen and no role query does (a heading the
+   * query missed only by `exact` or a state filter is still a heading);
+   * '' otherwise.
+   */
+  private _androidHeaderTitleHint(textOnly: boolean): string {
+    if (!textOnly || this._options.platform !== 'android') return '';
+    const kind = this._selector.kind;
+    if (kind.type !== 'role' || normalizeRole(kind.value.role) !== 'heading') return '';
+    return ANDROID_HEADER_TITLE_HINT.trim();
   }
 
   /** {@link _missHint} as a bare sentence (with its leading space), to follow one that ends in a full stop. */
