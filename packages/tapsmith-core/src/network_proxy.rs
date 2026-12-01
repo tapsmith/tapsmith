@@ -3622,6 +3622,102 @@ fn response_complete(buf: &[u8]) -> bool {
     matches!(status_code, 204 | 304 | 100..=199)
 }
 
+/// Android emulators reach the host machine at this alias; it means nothing
+/// on the host itself, where the proxy runs.
+const ANDROID_EMULATOR_HOST_ALIAS: &str = "10.0.2.2";
+
+/// How the forward proxy serves an absolute-form request.
+#[derive(Debug, PartialEq, Eq)]
+enum ForwardTarget {
+    /// Capture it, dialling this `host:port`.
+    Capture(String),
+    /// Relay it uncaptured to this port on host loopback (PILOT-1546).
+    Relay(u16),
+}
+
+/// Decide how [`handle_http`] serves `target_url` (PILOT-1546).
+///
+/// The forward proxy is Android's system-proxy fallback, used when iptables
+/// is unavailable (Google Play and other production emulator images). It then
+/// sees requests the transparent route never redirects, notably a Debug
+/// React Native build's Metro traffic at `http://10.0.2.2:8081`. On an
+/// emulator the host alias is dialled at host loopback, and only port 80 is
+/// captured, as on the transparent route (`networkHttpPorts` needs iptables).
+/// Every other alias port is relayed uncaptured: Metro streams bundles larger
+/// than the capturing path buffers, and they are not the app's traffic.
+fn forward_target(android_emulator: bool, target_url: &str) -> ForwardTarget {
+    let host = parse_http_url(target_url)
+        .map(|(host, _)| host)
+        .unwrap_or_default();
+    if android_emulator && target_url.starts_with("http://") {
+        if let Some((hostname, port)) = parse_host_header(&host) {
+            if hostname == ANDROID_EMULATOR_HOST_ALIAS {
+                return if port == 80 {
+                    ForwardTarget::Capture("127.0.0.1:80".to_string())
+                } else {
+                    ForwardTarget::Relay(port)
+                };
+            }
+        }
+    }
+    ForwardTarget::Capture(if host.contains(':') {
+        host
+    } else {
+        format!("{host}:80")
+    })
+}
+
+/// Relay a forward-proxy request to `port` on host loopback without capturing
+/// it (PILOT-1546): the request head goes upstream in origin form, then bytes
+/// flow both ways as they arrive, so streamed responses and WebSocket
+/// upgrades pass whole. A plain request is sent with `Connection: close`, so
+/// the connection carries this one exchange and never a later request in
+/// proxy form.
+async fn relay_to_host_loopback(
+    mut client: TcpStream,
+    method: &str,
+    path: &str,
+    initial_data: &[u8],
+    port: u16,
+) {
+    let (headers, header_end) = parse_headers(initial_data);
+    let upgrade = is_upgrade_request(&headers);
+    let mut head = format!("{method} {path} HTTP/1.1\r\n");
+    for (key, value) in &headers {
+        if key.eq_ignore_ascii_case("proxy-connection")
+            || (!upgrade && key.eq_ignore_ascii_case("connection"))
+        {
+            continue;
+        }
+        head.push_str(&format!("{key}: {value}\r\n"));
+    }
+    if !upgrade {
+        head.push_str("Connection: close\r\n");
+    }
+    head.push_str("\r\n");
+
+    let Some(mut upstream) = dial_upstream_once("127.0.0.1", port, "Host-alias relay").await else {
+        let _ = client
+            .write_all(
+                b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .await;
+        return;
+    };
+    if upstream.write_all(head.as_bytes()).await.is_err()
+        || upstream
+            .write_all(&initial_data[header_end.min(initial_data.len())..])
+            .await
+            .is_err()
+    {
+        return;
+    }
+    match tokio::io::copy_bidirectional(&mut client, &mut upstream).await {
+        Ok((tx, rx)) => debug!(port, tx, rx, "host-alias relay closed"),
+        Err(e) => debug!(port, "host-alias relay ended: {e}"),
+    }
+}
+
 /// Handle a plain HTTP request (forward proxy).
 async fn handle_http(
     mut client: TcpStream,
@@ -3640,6 +3736,14 @@ async fn handle_http(
             let _ = client.write_all(b"HTTP/1.1 400 Bad Request\r\n\r\n").await;
             return;
         }
+    };
+    let android_emulator = state.lock().await.android_emulator;
+    let connect_target = match forward_target(android_emulator, target_url) {
+        ForwardTarget::Relay(port) => {
+            relay_to_host_loopback(client, method, &path, initial_data, port).await;
+            return;
+        }
+        ForwardTarget::Capture(address) => address,
     };
 
     // Parse request headers from initial data
@@ -3825,13 +3929,7 @@ async fn handle_http(
     }
     upstream_request.push_str("\r\n");
 
-    // Connect to upstream
-    let connect_target = if host.contains(':') {
-        host.clone()
-    } else {
-        format!("{host}:80")
-    };
-
+    // Connect to upstream (`connect_target`, from `forward_target` above).
     let connect_result = tokio::time::timeout(
         UPSTREAM_CONNECT_TIMEOUT,
         TcpStream::connect(&connect_target),
@@ -9163,5 +9261,246 @@ Connection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\
             ("Connection", "upgraded"),
             ("Upgrade", "websocket")
         ])));
+    }
+
+    /// PILOT-1546: an emulator-alias state for the forward-proxy tests below.
+    fn emulator_forward_state() -> (Arc<CountingAbortHandler>, Arc<Mutex<ProxyState>>) {
+        let handler = Arc::new(CountingAbortHandler::default());
+        let state = proxy_state_with_handler(handler.clone());
+        state.try_lock().unwrap().android_emulator = true;
+        (handler, state)
+    }
+
+    /// Accept one forward-proxy connection and hand it to `handle_http`, the
+    /// way `handle_connection` does for an absolute-form request line.
+    fn spawn_forward_proxy(
+        listener: TcpListener,
+        state: Arc<Mutex<ProxyState>>,
+        method: &'static str,
+        target: String,
+        head: Vec<u8>,
+    ) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            handle_http(tcp, method, &target, &head, state).await;
+        })
+    }
+
+    async fn read_head<R: AsyncRead + Unpin>(r: &mut R) -> String {
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            let mut byte = [0u8; 1];
+            r.read_exact(&mut byte).await.unwrap();
+            head.push(byte[0]);
+        }
+        String::from_utf8(head).unwrap()
+    }
+
+    /// PILOT-1546: with the Android system-proxy fallback, a Debug React
+    /// Native build fetches its bundle from Metro as
+    /// `GET http://10.0.2.2:8081/…` through the proxy. The alias names the
+    /// host only from inside the emulator, so the proxy must dial host
+    /// loopback — and relay the response as it streams, whole and
+    /// uncaptured, as the transparent route leaves Metro's port alone. A
+    /// Debug bundle can pass the 10 MB the capturing path buffers.
+    #[tokio::test]
+    async fn forward_proxy_relays_the_emulator_host_alias_to_host_loopback_uncaptured() {
+        const BODY_LEN: usize = MAX_PROXY_BODY + 1024 * 1024;
+        let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = origin.local_addr().unwrap().port();
+        let origin_task = tokio::spawn(async move {
+            let (mut tcp, _) = origin.accept().await.unwrap();
+            let head = read_head(&mut tcp).await;
+            let body = read_exactly(&mut tcp, 5, "request body").await;
+            tcp.write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {BODY_LEN}\r\nConnection: close\r\n\r\n"
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+            let chunk = vec![b'x'; 64 * 1024];
+            let mut sent = 0;
+            while sent < BODY_LEN {
+                let n = chunk.len().min(BODY_LEN - sent);
+                tcp.write_all(&chunk[..n]).await.unwrap();
+                sent += n;
+            }
+            (head, body)
+        });
+
+        let (handler, state) = emulator_forward_state();
+        let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_addr = proxy_listener.local_addr().unwrap();
+        let target = format!("http://10.0.2.2:{port}/symbolicate");
+        // The body's first bytes arrive in the same read as the head.
+        let head = format!(
+            "POST {target} HTTP/1.1\r\nHost: 10.0.2.2:{port}\r\nContent-Length: 5\r\n\
+             Proxy-Connection: keep-alive\r\nConnection: keep-alive\r\n\r\nab"
+        );
+        let proxy = spawn_forward_proxy(
+            proxy_listener,
+            state.clone(),
+            "POST",
+            target,
+            head.into_bytes(),
+        );
+
+        tokio::time::timeout(Duration::from_secs(20), async {
+            let mut client = TcpStream::connect(proxy_addr).await.unwrap();
+            client.write_all(b"cde").await.unwrap();
+            let mut response = Vec::new();
+            client.read_to_end(&mut response).await.unwrap();
+            let header_end = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+            assert!(response.starts_with(b"HTTP/1.1 200 OK\r\n"));
+            assert_eq!(
+                response.len() - header_end,
+                BODY_LEN,
+                "the whole body is relayed"
+            );
+
+            let (origin_head, origin_body) = origin_task.await.unwrap();
+            assert!(
+                origin_head.starts_with("POST /symbolicate HTTP/1.1\r\n"),
+                "origin-form request line: {origin_head}"
+            );
+            assert!(origin_head.contains(&format!("Host: 10.0.2.2:{port}\r\n")));
+            assert!(!origin_head
+                .to_ascii_lowercase()
+                .contains("proxy-connection"));
+            assert!(
+                origin_head.contains("Connection: close\r\n"),
+                "{origin_head}"
+            );
+            assert_eq!(origin_body, b"abcde");
+            drop(client);
+            proxy.await.unwrap();
+        })
+        .await
+        .expect("the alias must be dialled at host loopback and relayed");
+
+        assert!(
+            state.lock().await.drain_entries().is_empty(),
+            "not captured"
+        );
+        assert_eq!(handler.calls.load(Ordering::SeqCst), 0, "routes do not run");
+    }
+
+    /// PILOT-1546: Metro's dev WebSockets (`/hot`, `/message`) go through the
+    /// same relay, both ways, with their `Connection: Upgrade` intact.
+    #[tokio::test]
+    async fn forward_proxy_relays_an_emulator_host_alias_websocket() {
+        let origin = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = origin.local_addr().unwrap().port();
+        let origin_task = tokio::spawn(async move {
+            let (mut tcp, _) = origin.accept().await.unwrap();
+            let head = read_head(&mut tcp).await;
+            tcp.write_all(WS_101).await.unwrap();
+            let frame = read_exactly(&mut tcp, WS_CLIENT_FRAME.len(), "origin frame").await;
+            assert_eq!(frame, WS_CLIENT_FRAME);
+            tcp.write_all(WS_SERVER_FRAME).await.unwrap();
+            head
+        });
+
+        let (_handler, state) = emulator_forward_state();
+        let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_addr = proxy_listener.local_addr().unwrap();
+        let target = format!("http://10.0.2.2:{port}/hot");
+        let head = format!(
+            "GET {target} HTTP/1.1\r\nHost: 10.0.2.2:{port}\r\n\
+             Upgrade: websocket\r\nConnection: Upgrade\r\nProxy-Connection: keep-alive\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+        );
+        let proxy = spawn_forward_proxy(
+            proxy_listener,
+            state.clone(),
+            "GET",
+            target,
+            head.into_bytes(),
+        );
+
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut client = TcpStream::connect(proxy_addr).await.unwrap();
+            assert_eq!(read_exactly(&mut client, WS_101.len(), "101").await, WS_101);
+            client.write_all(WS_CLIENT_FRAME).await.unwrap();
+            assert_eq!(
+                read_exactly(&mut client, WS_SERVER_FRAME.len(), "server frame").await,
+                WS_SERVER_FRAME
+            );
+            let head = origin_task.await.unwrap();
+            assert!(head.starts_with("GET /hot HTTP/1.1\r\n"), "{head}");
+            assert!(
+                head.contains("Connection: Upgrade\r\n") && !head.contains("Connection: close")
+            );
+            drop(client);
+            proxy.await.unwrap();
+        })
+        .await
+        .expect("the WebSocket must be relayed");
+        assert!(state.lock().await.drain_entries().is_empty());
+    }
+
+    /// PILOT-1546: nothing listening on the host port (Metro not started)
+    /// answers 502 at once, like any upstream the proxy cannot reach.
+    #[tokio::test]
+    async fn forward_proxy_answers_502_when_nothing_listens_behind_the_host_alias() {
+        let port = {
+            let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let (_handler, state) = emulator_forward_state();
+        let proxy_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_addr = proxy_listener.local_addr().unwrap();
+        let target = format!("http://10.0.2.2:{port}/status");
+        let head = format!("GET {target} HTTP/1.1\r\nHost: 10.0.2.2:{port}\r\n\r\n");
+        let proxy = spawn_forward_proxy(proxy_listener, state, "GET", target, head.into_bytes());
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let mut client = TcpStream::connect(proxy_addr).await.unwrap();
+            let mut response = Vec::new();
+            client.read_to_end(&mut response).await.unwrap();
+            assert!(response.starts_with(b"HTTP/1.1 502 Bad Gateway\r\n"));
+            proxy.await.unwrap();
+        })
+        .await
+        .unwrap();
+    }
+
+    /// PILOT-1546: which forward-proxy requests are relayed to host loopback
+    /// uncaptured. Port 80 stays on the capturing path (the transparent route
+    /// captures it too), dialled at loopback; nothing changes off an emulator,
+    /// where 10.0.2.2 is an ordinary address.
+    #[test]
+    fn forward_target_for_the_emulator_host_alias() {
+        use ForwardTarget::*;
+        assert_eq!(
+            forward_target(true, "http://10.0.2.2:8081/index.bundle"),
+            Relay(8081)
+        );
+        assert_eq!(forward_target(true, "http://10.0.2.2:19000/"), Relay(19000));
+        assert_eq!(
+            forward_target(true, "http://10.0.2.2/api"),
+            Capture("127.0.0.1:80".to_string())
+        );
+        assert_eq!(
+            forward_target(true, "http://10.0.2.2:80/api"),
+            Capture("127.0.0.1:80".to_string())
+        );
+        assert_eq!(
+            forward_target(false, "http://10.0.2.2:8081/index.bundle"),
+            Capture("10.0.2.2:8081".to_string())
+        );
+        assert_eq!(
+            forward_target(true, "http://example.com:8081/x"),
+            Capture("example.com:8081".to_string())
+        );
+        assert_eq!(
+            forward_target(true, "http://example.com/x"),
+            Capture("example.com:80".to_string())
+        );
+        assert_eq!(
+            forward_target(true, "http://10.0.2.20:8081/x"),
+            Capture("10.0.2.20:8081".to_string())
+        );
     }
 }
