@@ -976,7 +976,7 @@ HTTPS decryption on Android emulators requires `adb root`, which only works on *
 - each HTTPS connection appears in the trace only as a `passthrough` entry naming the host, with no request or response detail;
 - `device.route()`, `waitForRequest()` and `waitForResponse()` cannot see HTTPS requests;
 - plain-HTTP traffic is still captured, through the global proxy fallback;
-- plain HTTP to the host alias `10.0.2.2` on any port but 80 is passed to the host uncaptured, as on a rootable image, so a Debug React Native build still loads its JavaScript from Metro at `10.0.2.2:8081`.
+- plain HTTP to the host alias `10.0.2.2` on any port but 80 is passed to the host uncaptured (`networkHttpPorts` needs iptables, so it is not applied), so a Debug React Native build still loads its JavaScript from Metro at `10.0.2.2:8081`.
 
 Tapsmith prints this at startup:
 
