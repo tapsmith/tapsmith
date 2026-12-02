@@ -33,7 +33,7 @@ export interface SimulatorInfo {
  * List all available iOS simulators.
  * Returns only simulators marked as available by Xcode.
  */
-export function listSimulators(): SimulatorInfo[] {
+export function listSimulatorsChecked(): SimulatorInfo[] | undefined {
   try {
     const output = execFileSync('xcrun', ['simctl', 'list', 'devices', '--json'], {
       encoding: 'utf-8',
@@ -71,8 +71,13 @@ export function listSimulators(): SimulatorInfo[] {
 
     return simulators;
   } catch {
-    return [];
+    return undefined;
   }
+}
+
+/** {@link listSimulatorsChecked}, with a failed listing read as no simulators. */
+export function listSimulators(): SimulatorInfo[] {
+  return listSimulatorsChecked() ?? [];
 }
 
 /**
