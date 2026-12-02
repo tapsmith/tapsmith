@@ -1783,9 +1783,13 @@ impl TapsmithServiceImpl {
         let params = Self::agent_params(&*self.agent.read().await).ok()?;
         match agent_comms::ping_agent_port(params.host_port).await {
             Ok(()) => None,
-            Err(ping) => Some(format!(
-                "The Tapsmith agent stopped answering: {message} (ping: {ping})"
-            )),
+            Err(ping) => {
+                debug!(error = %ping, "agent did not answer a ping after a failed render wait");
+                Some(format!(
+                    "The Tapsmith agent on the device stopped answering ({message}). It may have \
+                     crashed or been stopped; a test run restarts it before the next test."
+                ))
+            }
         }
     }
 
@@ -10263,7 +10267,8 @@ mod tests {
             assert!(!resp.success, "listening={listening}");
             assert_eq!(resp.error_type, "AGENT_CONNECTION_FAILED");
             assert!(
-                resp.error_message.contains("agent"),
+                resp.error_message
+                    .contains("agent on the device stopped answering"),
                 "{}",
                 resp.error_message
             );
