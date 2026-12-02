@@ -7379,6 +7379,13 @@ fn classify_agent_ready_answer(result: &Result<AgentResponse, Status>) -> AgentR
     }
 }
 
+/// Packages of Android's runtime-permission prompt. Over a launching app it
+/// hides the app's own nodes, so its presence counts as the app being up.
+const ANDROID_PERMISSION_PROMPT_PACKAGES: [&str; 2] = [
+    "com.android.permissioncontroller",
+    "com.google.android.permissioncontroller",
+];
+
 /// True when the UIAutomator hierarchy has at least one node belonging to
 /// `package_name` that carries text or a content description — i.e. the app
 /// has drawn real UI, not just its bare Activity/splash window.
@@ -7386,6 +7393,14 @@ fn android_hierarchy_has_rendered_content(xml: &str, package_name: &str) -> bool
     let needle = format!("package=\"{package_name}\"");
     for node in xml.split("<node").skip(1) {
         let end = node.find('>').map(|i| &node[..i]).unwrap_or(node);
+        // The system permission prompt hides the app's own nodes from
+        // accessibility: the app is up (as the agent's `AppReadiness`).
+        if ANDROID_PERMISSION_PROMPT_PACKAGES
+            .iter()
+            .any(|p| end.contains(&format!("package=\"{p}\"")))
+        {
+            return true;
+        }
         if !end.contains(&needle) {
             continue;
         }
@@ -10584,6 +10599,19 @@ mod tests {
             system_only,
             "com.example.app"
         ));
+        // The system permission prompt hides the app's own nodes: the app is up.
+        for prompter in [
+            "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller",
+        ] {
+            let prompt = format!(
+                r#"<hierarchy><node package="{prompter}" text="Allow Example to send you notifications?"/></hierarchy>"#
+            );
+            assert!(
+                android_hierarchy_has_rendered_content(&prompt, "com.example.app"),
+                "{prompter}"
+            );
+        }
     }
 
     #[test]

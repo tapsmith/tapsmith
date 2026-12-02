@@ -20,6 +20,10 @@ package dev.tapsmith.agent
  * (UIAutomator's dumper leaves those out), and reads a window root whatever
  * its visibility. The hooks marker is a description, so it counts, as it did.
  *
+ * A node of the system permission prompt also counts: the touch-modal prompt
+ * hides the app's own windows from accessibility, and an app that asks for a
+ * permission as it starts is up (the daemon's dump check does the same).
+ *
  * Plain Kotlin over [Node], for the JVM unit tests; [AppReadinessProbe]
  * adapts the accessibility tree.
  */
@@ -30,6 +34,10 @@ object AppReadiness {
     /** Nodes one check may read before it reports "not yet", so a huge tree
      *  without text cannot turn a check into a long accessibility walk. */
     const val MAX_NODES_PER_CHECK = 5_000
+
+    /** Packages of Android's runtime-permission prompt. */
+    private val PERMISSION_PROMPT_PACKAGES =
+        setOf("com.android.permissioncontroller", "com.google.android.permissioncontroller")
 
     /** The parts of an accessibility node the check reads. */
     interface Node {
@@ -55,7 +63,9 @@ object AppReadiness {
             if (visited >= maxNodes) return false
             val node = stack.removeLast()
             visited++
-            if (node.packageName?.toString() == packageName &&
+            val nodePackage = node.packageName?.toString()
+            if (nodePackage in PERMISSION_PROMPT_PACKAGES) return true
+            if (nodePackage == packageName &&
                 (!node.text.isNullOrEmpty() || !node.contentDescription.isNullOrEmpty())
             ) {
                 return true

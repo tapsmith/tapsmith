@@ -391,7 +391,7 @@ await device.launchApp("com.example.myapp", { waitForIdle: false }); // return i
 **Options:**
 - `activity?` — specific Activity to launch (e.g., `".settings.ProfileActivity"`). Android only
 - `clearData?` — clear all app data before launching (default: `false`). On an iOS simulator this clears the data container and `UserDefaults` but, unlike [`clearAppData`](#deviceclearappdatapackagename-string-promisevoid), keeps the keychain and privacy permissions
-- `waitForIdle?` — wait for the app to draw its first screen after launch (default: `true`), up to 10 seconds; an app that draws nothing in that time is handed back as it is, without an error. Like `page.goto()` waiting for `load` rather than for the network to go quiet: a screen that keeps animating (a spinner, a looping splash) doesn't hold the launch. Assert on what the test needs next; actions and assertions wait for their own targets
+- `waitForIdle?` — wait for the app to draw its first screen after launch (default: `true`), up to 10 seconds; a system permission prompt over the app counts as drawn, and an app that draws nothing in that time is handed back as it is, without an error. Like `page.goto()` waiting for `load` rather than for the network to go quiet: a screen that keeps animating (a spinner, a looping splash) doesn't hold the launch. Assert on what the test needs next; actions and assertions wait for their own targets
 
 For [an Expo development build](getting-started.md#debug-and-dev-client-builds-with-metro), the launch also connects the app to Metro when it opens on the dev launcher or the dev menu, and throws if it cannot. `waitForIdle: false` skips this.
 
