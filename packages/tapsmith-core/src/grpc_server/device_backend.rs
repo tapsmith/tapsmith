@@ -165,8 +165,13 @@ pub(super) trait DeviceBackend: Send + Sync {
     // ─── App lifecycle ───
     async fn app_is_running(&self, package: &str) -> Option<bool>;
     /// Wait up to `timeout` for a just-(re)launched app to draw real content.
-    /// `None` when the platform has no such wait (the caller uses its own).
-    async fn wait_for_app_ready(&self, package: &str, timeout: Duration) -> Option<bool>;
+    /// `None` when the platform has no such wait (the caller uses its own);
+    /// an error when the agent is gone and there is nothing to wait for.
+    async fn wait_for_app_ready(
+        &self,
+        package: &str,
+        timeout: Duration,
+    ) -> Result<Option<bool>, String>;
     /// Relaunch the app after a reset rung. `wait_for_idle` and
     /// `idle_timeout_ms` are honoured on iOS only; Android ignores them and
     /// hands the app back on its first rendered content.
