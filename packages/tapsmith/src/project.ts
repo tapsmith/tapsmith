@@ -997,25 +997,28 @@ export function deviceFlagPlatformRefusal(
   const running = projects.filter((p) => p.testFiles.length > 0);
   if (running.length === 0 || running.some((p) => (p.effectiveConfig.platform ?? 'android') === platform)) return undefined;
   const other = platform === 'ios' ? 'Android' : 'iOS';
+  const own = platform === 'ios' ? 'iOS' : 'Android';
   const names = running.map((p) => p.name).join(', ');
-  return `--device ${serial} is ${platform === 'ios' ? 'an iOS' : 'an Android'} device, but the project${running.length === 1 ? '' : 's'} to run `
-    + `(${names}) ${running.length === 1 ? 'targets' : 'target'} ${other}. Pass a ${other} device, or select a ${platform === 'ios' ? 'iOS' : 'Android'} project with --project.`;
+  return `--device ${serial} is an ${own} device, but the project${running.length === 1 ? '' : 's'} to run `
+    + `(${names}) ${running.length === 1 ? 'targets' : 'target'} ${other}. Pass an ${other} device instead.`;
 }
 
 /**
  * Why an iOS `--device <udid>` cannot run: the Mac knows no simulator or
  * physical device with it. The daemon answers the same question with "not
  * found. Run ListDevices first" only after minutes of selection retries.
- * `undefined` for an Android serial, a known device, or when neither list
- * came back with anything (a failed `simctl`/`devicectl` listing reads as
- * empty, which is not evidence the device is missing).
+ * Each list is `undefined` when its listing failed (a timed-out `simctl` or
+ * `devicectl`): that is no evidence about the device, so any failed listing
+ * leaves the question to the daemon. `undefined` also for an Android serial,
+ * a known device, or when both lists are empty (no simulators or devices at
+ * all, where the daemon's own answer is the better one).
  */
 export function unknownIosDeviceRefusal(
   serial: string,
-  simulators: ReadonlyArray<{ udid: string, name: string }>,
-  physical: ReadonlyArray<{ udid: string, name: string }>,
+  simulators: ReadonlyArray<{ udid: string, name: string }> | undefined,
+  physical: ReadonlyArray<{ udid: string, name: string }> | undefined,
 ): string | undefined {
-  if (platformOfSerial(serial) !== 'ios') return undefined;
+  if (platformOfSerial(serial) !== 'ios' || !simulators || !physical) return undefined;
   const known = [...simulators, ...physical];
   if (known.length === 0) return undefined;
   const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();

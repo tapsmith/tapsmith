@@ -90,16 +90,19 @@ async function listPhysicalDevicesAsync(): Promise<PhysicalDeviceInfo[]> {
   return readDeviceListScratch(scratch);
 }
 
-/** Parse and remove a `devicectl list devices` JSON file; never throws. */
-function readDeviceListScratch(scratch: string): PhysicalDeviceInfo[] {
-  if (!fs.existsSync(scratch)) return [];
+/**
+ * Parse and remove a `devicectl list devices` JSON file; never throws.
+ * `undefined` when there is no readable list at all (devicectl failed or timed
+ * out before writing one), as opposed to a list that is empty.
+ */
+function readDeviceListScratchChecked(scratch: string): PhysicalDeviceInfo[] | undefined {
+  if (!fs.existsSync(scratch)) return undefined;
   let raw: string;
   try {
     raw = fs.readFileSync(scratch, 'utf-8');
   } catch {
-    // Scratch file vanished or unreadable — treat as no devices rather
-    // than throwing; callers rely on this function never throwing.
-    return [];
+    // Scratch file vanished or unreadable.
+    return undefined;
   } finally {
     try { fs.unlinkSync(scratch); } catch {}
   }
@@ -107,8 +110,31 @@ function readDeviceListScratch(scratch: string): PhysicalDeviceInfo[] {
   try {
     return parseDevicectlDeviceList(raw);
   } catch {
-    return [];
+    return undefined;
   }
+}
+
+/** {@link readDeviceListScratchChecked}, with a missing list read as no devices. */
+function readDeviceListScratch(scratch: string): PhysicalDeviceInfo[] {
+  return readDeviceListScratchChecked(scratch) ?? [];
+}
+
+/**
+ * {@link listPhysicalDevices}, but `undefined` when devicectl gave no list
+ * (failed, timed out, or is missing) instead of an empty one: for callers that
+ * would read "no devices" as "this device does not exist".
+ */
+export function listPhysicalDevicesChecked(): PhysicalDeviceInfo[] | undefined {
+  const scratch = scratchJsonPath('list-devices');
+  try {
+    execFileSync('xcrun', ['devicectl', 'list', 'devices', '--json-output', scratch], {
+      stdio: ['ignore', 'ignore', 'ignore'],
+      timeout: 15_000,
+    });
+  } catch {
+    // Warnings on unpaired devices still leave a valid file: see listPhysicalDevices.
+  }
+  return readDeviceListScratchChecked(scratch);
 }
 
 // Exported for unit tests.

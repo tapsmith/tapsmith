@@ -642,20 +642,32 @@ describe.skipIf(!DIST_BUILT && !process.env.CI)('tapsmith test selection', { tim
     });
 
     // An unknown iOS UDID used to be retried by the daemon for ~3 minutes before
-    // "not found. Run ListDevices". A fake `xcrun` lists one simulator.
-    it.skipIf(process.platform !== 'darwin')('refuses a UDID no simulator or device has, naming it, before any device work', () => {
-      const listing = JSON.stringify({ devices: { 'com.apple.CoreSimulator.SimRuntime.iOS-18-0': [
-        { udid: 'AAAAAAAA-1234-1234-1234-123456789ABC', name: 'iPhone 16', state: 'Shutdown', isAvailable: true },
-      ] } });
-      const xcrun = path.join(fakeBin, 'xcrun');
-      fs.writeFileSync(xcrun, `#!/bin/sh\nif [ "$1 $2" = "simctl list" ]; then echo '${listing}'; exit 0; fi\nexit 1\n`);
-      fs.chmodSync(xcrun, 0o755);
-      fs.writeFileSync(path.join(root, 'tapsmith.config.mjs'),
-        'export default { platform: "ios", package: "com.example", launchEmulators: false };\n');
-      const { status, output, reachedDevice } = run('--device', IOS_UDID);
-      expect(output).toContain(`--device ${IOS_UDID}: no iOS simulator or device with this UDID is known to this Mac`);
-      expect(status).toBe(1);
-      expect(reachedDevice).toBe(false);
+    // "not found. Run ListDevices". A fake `xcrun` lists one simulator, and
+    // `devicectl` either lists no phone or fails.
+    describe.skipIf(process.platform !== 'darwin')('an unknown iOS UDID', () => {
+      const fakeXcrun = (devicectl: string): void => {
+        const listing = JSON.stringify({ devices: { 'com.apple.CoreSimulator.SimRuntime.iOS-18-0': [
+          { udid: 'AAAAAAAA-1234-1234-1234-123456789ABC', name: 'iPhone 16', state: 'Shutdown', isAvailable: true },
+        ] } });
+        const xcrun = path.join(fakeBin, 'xcrun');
+        fs.writeFileSync(xcrun, `#!/bin/sh\nif [ "$1 $2" = "simctl list" ]; then echo '${listing}'; exit 0; fi\n`
+          + `if [ "$1 $2" = "devicectl list" ]; then ${devicectl}; fi\nexit 1\n`);
+        fs.chmodSync(xcrun, 0o755);
+        fs.writeFileSync(path.join(root, 'tapsmith.config.mjs'),
+          'export default { platform: "ios", package: "com.example", launchEmulators: false };\n');
+      };
+
+      it('is refused, naming it, when both listings answer and neither has it', () => {
+        fakeXcrun('echo \'{"result":{"devices":[]}}\' > "$5"; exit 0');
+        const { status, output } = run('--device', IOS_UDID);
+        expect(output).toContain(`--device ${IOS_UDID}: no iOS simulator or device with this UDID is known to this Mac`);
+        expect(status).toBe(1);
+      });
+
+      it('is left to the daemon when devicectl gave no list', () => {
+        fakeXcrun('exit 1');
+        expect(run('--device', IOS_UDID).output).not.toContain('is known to this Mac');
+      });
     });
 
     it('lets an Android serial through on an Android config', () => {

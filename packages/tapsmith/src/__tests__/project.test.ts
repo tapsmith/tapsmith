@@ -1294,6 +1294,12 @@ describe('unknownIosDeviceRefusal', () => {
     expect(unknownIosDeviceRefusal(UDID, sims, [{ udid: UDID, name: 'phone' }])).toBeUndefined();
   });
 
+  it('draws no conclusion when either listing failed', () => {
+    expect(unknownIosDeviceRefusal(UDID, sims, undefined)).toBeUndefined();
+    expect(unknownIosDeviceRefusal(UDID, undefined, [{ udid: 'BBBBBBBB-1234-1234-1234-123456789ABC', name: 'phone' }])).toBeUndefined();
+    expect(unknownIosDeviceRefusal(UDID, undefined, undefined)).toBeUndefined();
+  });
+
   it('draws no conclusion from empty lists, or for an Android serial', () => {
     expect(unknownIosDeviceRefusal(UDID, [], [])).toBeUndefined();
     expect(unknownIosDeviceRefusal('emulator-5554', sims, [])).toBeUndefined();

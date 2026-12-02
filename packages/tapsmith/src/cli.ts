@@ -2319,14 +2319,18 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
   }
 
   // `--device` names one device, so it needs a project on its platform and a
-  // device the Mac knows. Before any daemon or device work, as the refusal above.
-  if (args.device) {
+  // device the Mac knows. Before any daemon or device work, as the refusal
+  // above; not again in the tsx re-exec's child, where the parent has checked.
+  if (args.device && !args.tsxReexec) {
     const { deviceFlagPlatformRefusal, unknownIosDeviceRefusal, platformOfSerial: serialPlatform } = await import('./project.js');
     let refusal = deviceFlagPlatformRefusal(projects, args.device);
     if (!refusal && process.platform === 'darwin' && serialPlatform(args.device) === 'ios') {
-      const { listSimulators } = await import('./ios-simulator.js');
-      const { listPhysicalDevices } = await import('./ios-devicectl.js');
-      refusal = unknownIosDeviceRefusal(args.device, listSimulators(), listPhysicalDevices());
+      const { listSimulatorsChecked } = await import('./ios-simulator.js');
+      const { listPhysicalDevicesChecked } = await import('./ios-devicectl.js');
+      const simulators = listSimulatorsChecked();
+      // devicectl only asked when simctl does not already know the UDID.
+      const known = simulators?.some((d) => d.udid.toLowerCase() === args.device!.toLowerCase());
+      refusal = known ? undefined : unknownIosDeviceRefusal(args.device, simulators, listPhysicalDevicesChecked());
     }
     if (refusal) {
       console.error(red(refusal));
