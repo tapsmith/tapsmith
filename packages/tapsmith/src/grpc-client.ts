@@ -567,7 +567,7 @@ export class TapsmithGrpcClient {
   private _pendingCaptureStart: Promise<unknown> | null = null;
   /**
    * Whether locator reads have stopped reaching the on-device agent, so the
-   * poll loops can fail fast on a dead agent (PILOT-1563). One per client:
+   * poll loops can fail fast on a dead agent. One per client:
    * Device, its locators and expect share this client.
    */
   private readonly _agentReachability = new AgentReachability();

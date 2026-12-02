@@ -1,5 +1,5 @@
 /**
- * Telling a stopped on-device agent from a momentary fault (PILOT-1563).
+ * Telling a stopped on-device agent from a momentary fault.
  *
  * Locator reads (`findElement(s)`, `scrollStep`) report agent failures in
  * their `errorMessage`, and every poll loop retries those until its deadline:
