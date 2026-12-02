@@ -2803,6 +2803,18 @@ describe('session-preflight', () => {
       expect(ctx.capabilities.hooksDetected).toBe(false);
     });
 
+    it('a permission prompt hiding the app is no evidence about the hooks (PILOT-1561)', async () => {
+      const ctx = makeContext();
+      vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue({
+        requestId: '1',
+        hierarchyXml: '<hierarchy><node package="com.google.android.permissioncontroller" text="Allow" /></hierarchy>',
+        errorMessage: '',
+      });
+
+      // Left unknown, not `false`: only `false` starts the missing-hooks check.
+      expect(await probeResetCapabilities(ctx, { pollMs: 300 })).toEqual({});
+    });
+
     it('a probe whose every read fails records nothing (not "no hooks")', async () => {
       const ctx = makeContext();
       vi.mocked(ctx.client.getUiHierarchy).mockRejectedValue(new Error('agent busy'));
