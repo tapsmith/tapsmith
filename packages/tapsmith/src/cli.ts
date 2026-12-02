@@ -2318,6 +2318,22 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
     process.exit(1);
   }
 
+  // `--device` names one device, so it needs a project on its platform and a
+  // device the Mac knows. Before any daemon or device work, as the refusal above.
+  if (args.device) {
+    const { deviceFlagPlatformRefusal, unknownIosDeviceRefusal, platformOfSerial: serialPlatform } = await import('./project.js');
+    let refusal = deviceFlagPlatformRefusal(projects, args.device);
+    if (!refusal && process.platform === 'darwin' && serialPlatform(args.device) === 'ios') {
+      const { listSimulators } = await import('./ios-simulator.js');
+      const { listPhysicalDevices } = await import('./ios-devicectl.js');
+      refusal = unknownIosDeviceRefusal(args.device, listSimulators(), listPhysicalDevices());
+    }
+    if (refusal) {
+      console.error(red(refusal));
+      process.exit(1);
+    }
+  }
+
   // Every project's files before sharding: whether a grep selects anything is
   // a question about the whole suite, so every shard with files answers it the
   // same way (a shard left with none still exits 0 below, as it always has).

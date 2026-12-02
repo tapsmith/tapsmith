@@ -611,5 +611,57 @@ describe.skipIf(!DIST_BUILT && !process.env.CI)('tapsmith test selection', { tim
       expect(fs.readFileSync(lastRun(), 'utf-8')).toBe(before);
     });
   });
-});
 
+  describe('--device naming the other platform\'s device', () => {
+    const IOS_UDID = '12345678-1234-1234-1234-123456789ABC';
+
+    // A project pinning its own device used to win silently over the flag, and
+    // the run went ahead on the pin with exit 0.
+    it.each([
+      ['a project that pins its own device', 'projects: [{ name: "pw", use: { device: "emulator-5580" } }]'],
+      ['no project', 'device: "emulator-5580"'],
+    ])('refuses an iOS UDID on an Android-only config with %s, before any device work', (_label, extra) => {
+      fs.writeFileSync(path.join(root, 'tapsmith.config.mjs'),
+        `export default { platform: "android", package: "com.example", launchEmulators: false, ${extra} };\n`);
+      const { status, output, reachedDevice } = run('--device', IOS_UDID);
+      expect(output).toContain(`--device ${IOS_UDID} is an iOS device`);
+      expect(output).toContain('targets Android');
+      expect(status).toBe(1);
+      expect(reachedDevice).toBe(false);
+    });
+
+    it('refuses an Android serial when every project is iOS', () => {
+      fs.writeFileSync(path.join(root, 'tapsmith.config.mjs'),
+        'export default { platform: "ios", package: "com.example", launchEmulators: false, '
+        + `projects: [{ name: "pw", use: { device: "${IOS_UDID}" } }] };\n`);
+      const { status, output, reachedDevice } = run('--device', 'emulator-5554');
+      expect(output).toContain('--device emulator-5554 is an Android device');
+      expect(output).toContain('targets iOS');
+      expect(status).toBe(1);
+      expect(reachedDevice).toBe(false);
+    });
+
+    // An unknown iOS UDID used to be retried by the daemon for ~3 minutes before
+    // "not found. Run ListDevices". A fake `xcrun` lists one simulator.
+    it.skipIf(process.platform !== 'darwin')('refuses a UDID no simulator or device has, naming it, before any device work', () => {
+      const listing = JSON.stringify({ devices: { 'com.apple.CoreSimulator.SimRuntime.iOS-18-0': [
+        { udid: 'AAAAAAAA-1234-1234-1234-123456789ABC', name: 'iPhone 16', state: 'Shutdown', isAvailable: true },
+      ] } });
+      const xcrun = path.join(fakeBin, 'xcrun');
+      fs.writeFileSync(xcrun, `#!/bin/sh\nif [ "$1 $2" = "simctl list" ]; then echo '${listing}'; exit 0; fi\nexit 1\n`);
+      fs.chmodSync(xcrun, 0o755);
+      fs.writeFileSync(path.join(root, 'tapsmith.config.mjs'),
+        'export default { platform: "ios", package: "com.example", launchEmulators: false };\n');
+      const { status, output, reachedDevice } = run('--device', IOS_UDID);
+      expect(output).toContain(`--device ${IOS_UDID}: no iOS simulator or device with this UDID is known to this Mac`);
+      expect(status).toBe(1);
+      expect(reachedDevice).toBe(false);
+    });
+
+    it('lets an Android serial through on an Android config', () => {
+      const { output, reachedDevice } = run('--device', 'emulator-5554');
+      expect(output).not.toContain('is an Android device, but');
+      expect(reachedDevice).toBe(true);
+    });
+  });
+});

@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { resolveProjects, validateProjects, topologicalSort, collectTransitiveDeps, findProjectsForFile, validateProjectNames, deviceSignature, allocateBucketWorkers as allocateWithPins, bucketizeProjects, pinnedBucketSignatures, workerPlanNote, devicePinWorkersConflict, platformOfSerial, scopeDevicePinToPlatform, applyDeviceFlag, devicesPinnedByManyBuckets, shardProjects, runIsFocused, focusProjects, targetSessionConfig, type ResolvedProject } from '../project.js';
+import { resolveProjects, validateProjects, topologicalSort, collectTransitiveDeps, findProjectsForFile, validateProjectNames, deviceSignature, allocateBucketWorkers as allocateWithPins, bucketizeProjects, pinnedBucketSignatures, workerPlanNote, devicePinWorkersConflict, platformOfSerial, scopeDevicePinToPlatform, applyDeviceFlag, deviceFlagPlatformRefusal, unknownIosDeviceRefusal, devicesPinnedByManyBuckets, shardProjects, runIsFocused, focusProjects, targetSessionConfig, type ResolvedProject } from '../project.js';
 import { serializeConfig } from '../worker-protocol.js';
 import { effectiveConfigForProject, isConfigValidationError, loadConfig, type TapsmithConfig } from '../config.js';
 
@@ -1240,5 +1240,62 @@ describe('applyDeviceFlag', () => {
     const config = makeConfig({ projects: [{ name: 'ios', use: { platform: 'ios', simulator: 'iPhone 16', device: 'AAAAAAAA-1234-1234-1234-123456789ABC' } }] });
     applyDeviceFlag(config, IOS_UDID);
     expect(resolveProjects(config)[0].effectiveConfig.device).toBe(IOS_UDID);
+  });
+});
+
+describe('deviceFlagPlatformRefusal', () => {
+  const IOS = '12345678-1234-1234-1234-123456789ABC';
+  const project = (name: string, platform: 'android' | 'ios' | undefined, files = 1) => ({
+    name,
+    testFiles: Array.from({ length: files }, (_, i) => `/t/${name}${i}.test.ts`),
+    effectiveConfig: makeConfig({ platform }),
+  });
+
+  it('refuses an iOS UDID when every project to run is Android, even if one pins its own device', () => {
+    const config = makeConfig({ projects: [{ name: 'a', use: { device: 'emulator-5580' } }] });
+    applyDeviceFlag(config, IOS);
+    const msg = deviceFlagPlatformRefusal(resolveProjects(config).map((p) => ({ ...p, testFiles: ['/t/a.test.ts'] })), IOS);
+    expect(msg).toMatch(/--device 12345678-.* is an iOS device, but the project to run \(a\) targets Android/);
+  });
+
+  it('refuses an Android serial when every project to run is iOS, naming the projects', () => {
+    const msg = deviceFlagPlatformRefusal([project('x', 'ios'), project('y', 'ios')], 'emulator-5554');
+    expect(msg).toMatch(/is an Android device, but the projects to run \(x, y\) target iOS/);
+  });
+
+  it('treats an unset platform as Android', () => {
+    expect(deviceFlagPlatformRefusal([project('a', undefined)], 'emulator-5554')).toBeUndefined();
+    expect(deviceFlagPlatformRefusal([project('a', undefined)], IOS)).toMatch(/targets Android/);
+  });
+
+  it('allows the flag when any project to run is on its platform', () => {
+    expect(deviceFlagPlatformRefusal([project('a', 'android'), project('i', 'ios')], IOS)).toBeUndefined();
+    expect(deviceFlagPlatformRefusal([project('a', 'android'), project('i', 'ios')], 'emulator-5554')).toBeUndefined();
+  });
+
+  it('ignores projects with no files to run', () => {
+    expect(deviceFlagPlatformRefusal([project('a', 'android'), project('i', 'ios', 0)], IOS)).toMatch(/\(a\)/);
+    expect(deviceFlagPlatformRefusal([project('a', 'android', 0)], IOS)).toBeUndefined();
+  });
+});
+
+describe('unknownIosDeviceRefusal', () => {
+  const UDID = '12345678-1234-1234-1234-123456789ABC';
+  const sims = [{ udid: 'AAAAAAAA-1234-1234-1234-123456789ABC', name: 'iPhone 16' }];
+
+  it('refuses a UDID neither list knows, naming it and list-devices', () => {
+    const msg = unknownIosDeviceRefusal(UDID, sims, []);
+    expect(msg).toContain(UDID);
+    expect(msg).toContain('tapsmith list-devices');
+  });
+
+  it('accepts a known simulator or physical device, whatever the case', () => {
+    expect(unknownIosDeviceRefusal(UDID, [{ udid: UDID.toLowerCase(), name: 's' }], [])).toBeUndefined();
+    expect(unknownIosDeviceRefusal(UDID, sims, [{ udid: UDID, name: 'phone' }])).toBeUndefined();
+  });
+
+  it('draws no conclusion from empty lists, or for an Android serial', () => {
+    expect(unknownIosDeviceRefusal(UDID, [], [])).toBeUndefined();
+    expect(unknownIosDeviceRefusal('emulator-5554', sims, [])).toBeUndefined();
   });
 });

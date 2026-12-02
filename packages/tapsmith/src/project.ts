@@ -983,6 +983,48 @@ export function applyDeviceFlag(config: TapsmithConfig, serial: string): void {
 }
 
 /**
+ * Why `--device <serial>` cannot run, when no project that has tests to run
+ * is on the serial's platform: an iOS UDID given to an Android-only
+ * selection (or an Android serial to an iOS one). Without this the flag lost
+ * silently to a project's own pin, or failed late with a "not connected"
+ * that blames the wrong thing. `undefined` when some project can use it.
+ */
+export function deviceFlagPlatformRefusal(
+  projects: ReadonlyArray<Pick<ResolvedProject, 'name' | 'testFiles' | 'effectiveConfig'>>,
+  serial: string,
+): string | undefined {
+  const platform = platformOfSerial(serial);
+  const running = projects.filter((p) => p.testFiles.length > 0);
+  if (running.length === 0 || running.some((p) => (p.effectiveConfig.platform ?? 'android') === platform)) return undefined;
+  const other = platform === 'ios' ? 'Android' : 'iOS';
+  const names = running.map((p) => p.name).join(', ');
+  return `--device ${serial} is ${platform === 'ios' ? 'an iOS' : 'an Android'} device, but the project${running.length === 1 ? '' : 's'} to run `
+    + `(${names}) ${running.length === 1 ? 'targets' : 'target'} ${other}. Pass a ${other} device, or select a ${platform === 'ios' ? 'iOS' : 'Android'} project with --project.`;
+}
+
+/**
+ * Why an iOS `--device <udid>` cannot run: the Mac knows no simulator or
+ * physical device with it. The daemon answers the same question with "not
+ * found. Run ListDevices first" only after minutes of selection retries.
+ * `undefined` for an Android serial, a known device, or when neither list
+ * came back with anything (a failed `simctl`/`devicectl` listing reads as
+ * empty, which is not evidence the device is missing).
+ */
+export function unknownIosDeviceRefusal(
+  serial: string,
+  simulators: ReadonlyArray<{ udid: string, name: string }>,
+  physical: ReadonlyArray<{ udid: string, name: string }>,
+): string | undefined {
+  if (platformOfSerial(serial) !== 'ios') return undefined;
+  const known = [...simulators, ...physical];
+  if (known.length === 0) return undefined;
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  if (known.some((d) => same(d.udid, serial))) return undefined;
+  return `--device ${serial}: no iOS simulator or device with this UDID is known to this Mac. `
+    + '`tapsmith list-devices` shows the ones that are.';
+}
+
+/**
  * Confine a `--device` pin to the projects of the device's own platform.
  *
  * The flag is applied to the root config, so every project inherits it —
