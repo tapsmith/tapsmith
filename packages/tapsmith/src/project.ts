@@ -1021,8 +1021,8 @@ export function unknownIosDeviceRefusal(
   if (platformOfSerial(serial) !== 'ios' || !simulators || !physical) return undefined;
   const known = [...simulators, ...physical];
   if (known.length === 0) return undefined;
-  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-  if (known.some((d) => same(d.udid, serial))) return undefined;
+  // Exact, as the daemon matches serials: a wrong-case UDID it would not find.
+  if (known.some((d) => d.udid === serial)) return undefined;
   return `--device ${serial}: no iOS simulator or device with this UDID is known to this Mac. `
     + '`tapsmith list-devices` shows the ones that are.';
 }

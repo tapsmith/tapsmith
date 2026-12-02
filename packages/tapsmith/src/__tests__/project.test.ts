@@ -1289,9 +1289,15 @@ describe('unknownIosDeviceRefusal', () => {
     expect(msg).toContain('tapsmith list-devices');
   });
 
-  it('accepts a known simulator or physical device, whatever the case', () => {
-    expect(unknownIosDeviceRefusal(UDID, [{ udid: UDID.toLowerCase(), name: 's' }], [])).toBeUndefined();
+  it('accepts a known simulator or physical device', () => {
+    expect(unknownIosDeviceRefusal(UDID, [{ udid: UDID, name: 's' }], [])).toBeUndefined();
     expect(unknownIosDeviceRefusal(UDID, sims, [{ udid: UDID, name: 'phone' }])).toBeUndefined();
+  });
+
+  // The daemon matches serials exactly, so a wrong-case UDID would still take
+  // the minutes-long "not found" path.
+  it('refuses a UDID that differs from a known one only by case', () => {
+    expect(unknownIosDeviceRefusal(UDID.toLowerCase(), [{ udid: UDID, name: 's' }], [])).toContain('no iOS simulator or device');
   });
 
   it('draws no conclusion when either listing failed', () => {

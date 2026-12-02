@@ -2328,9 +2328,11 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
       const { listSimulatorsChecked } = await import('./ios-simulator.js');
       const { listPhysicalDevicesChecked } = await import('./ios-devicectl.js');
       const simulators = listSimulatorsChecked();
-      // devicectl only asked when simctl does not already know the UDID.
-      const known = simulators?.some((d) => d.udid.toLowerCase() === args.device!.toLowerCase());
-      refusal = known ? undefined : unknownIosDeviceRefusal(args.device, simulators, listPhysicalDevicesChecked());
+      // devicectl only asked when simctl answered without the UDID: it
+      // decides nothing otherwise.
+      refusal = simulators && !simulators.some((d) => d.udid === args.device)
+        ? unknownIosDeviceRefusal(args.device, simulators, listPhysicalDevicesChecked())
+        : undefined;
     }
     if (refusal) {
       console.error(red(refusal));
