@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { androidHierarchyHasRenderedContent, androidHierarchyHasText, collectAnsweredSystemDialogs, describeHierarchyForDiagnostics, ensureSessionReady, executeAppReset, launchConfiguredApp, probeResetCapabilities, startAndroidLaunchEarly } from '../session-preflight.js';
+import { androidHierarchyHasRenderedContent, androidHierarchyHasText, collectAnsweredSystemDialogs, androidPermissionPromptShowing, describeHierarchyForDiagnostics, ensureSessionReady, executeAppReset, launchConfiguredApp, probeResetCapabilities, startAndroidLaunchEarly } from '../session-preflight.js';
 import type { AppResetPolicy } from '../app-reset.js';
 import { onActionProgress, type ActionProgressEvent } from '../action-progress.js';
 import { isRecoverableInfrastructureError } from '../worker-protocol.js';
@@ -2218,6 +2218,29 @@ describe('session-preflight', () => {
 
       expect(tapped(ctx)).toEqual(['id:Close app']);
       expect(ctx.device.startAgent).not.toHaveBeenCalled();
+    });
+
+    it('counts a permission prompt at first start as the app being up (PILOT-1561)', async () => {
+      // The prompt hides the app's own nodes; the run used to abort after 60 s.
+      for (const pkg of ['com.google.android.permissioncontroller', 'com.android.permissioncontroller']) {
+        const ctx = withOwner();
+        const prompt = hierarchy(
+          `<hierarchy><node package="com.android.systemui" /><node package="${pkg}" text="Allow" /></hierarchy>`,
+        );
+        vi.mocked(ctx.client.getUiHierarchy)
+          .mockResolvedValueOnce(hierarchy('<hierarchy><node package="com.android.systemui" /></hierarchy>'))
+          .mockResolvedValue(prompt);
+
+        await expect(ensureSessionReady(ctx, 'startup', undefined, { retryBackoffMs: [0] })).resolves.toBeUndefined();
+        expect(tapped(ctx)).toEqual([]);
+      }
+    });
+
+    it('androidPermissionPromptShowing matches both permission controllers, and nothing else', () => {
+      expect(androidPermissionPromptShowing('<node package="com.google.android.permissioncontroller" />')).toBe(true);
+      expect(androidPermissionPromptShowing('<node package="com.android.permissioncontroller" />')).toBe(true);
+      expect(androidPermissionPromptShowing('<node package="com.android.systemui" />')).toBe(false);
+      expect(androidPermissionPromptShowing('<node text="com.android.permissioncontroller" />')).toBe(false);
     });
 
     it('keeps dismissing when clearing one dialog reveals another', async () => {
