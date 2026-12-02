@@ -2070,7 +2070,9 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
     process.exit(1);
   }
   if (args.device) {
-    config.device = args.device;
+    // Over a project's `use.device` pin too, not just the root's (PILOT-1558).
+    const { applyDeviceFlag } = await import('./project.js');
+    applyDeviceFlag(config, args.device);
   }
   if (args.workers !== undefined) {
     config.workers = args.workers;

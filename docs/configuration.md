@@ -587,6 +587,8 @@ The CLI flag takes precedence over the config file:
 npx tapsmith test --device R5CR10XXXXX
 ```
 
+The flag wins over every device pin the config declares: root `device`, a project's `use.device`, and the primary member's `device` of a `devices` group (the other members keep theirs). In a config spanning Android and iOS it replaces only the pins of projects on the serial's own platform. On Android, a serial adb does not list fails the run with a "not connected" error naming the serial; the run never falls back to the config's device.
+
 A pinned device hosts one worker, so `device` (or `--device`) caps its run to
 a single worker in every mode, and `--device` with a `--workers N` the run
 cannot use (any N > 1 when every project runs on that device's platform and
