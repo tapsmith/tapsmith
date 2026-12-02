@@ -2,18 +2,25 @@ package dev.tapsmith.agent
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** The `waitForAppReady` check (PILOT-976): the same verdict the dump-based check gave. */
 class AppReadinessTest {
     private val pkg = "com.example.app"
+    private val content = AppReadiness.Check(content = true, screen = null)
+    private val noContent = AppReadiness.Check(content = false, screen = null)
 
     private class FakeNode(
         override val packageName: CharSequence? = "com.example.app",
         override val text: CharSequence? = null,
         override val contentDescription: CharSequence? = null,
         override val isVisibleToUser: Boolean = true,
+        override val className: CharSequence? = "android.widget.FrameLayout",
+        override val bounds: IntArray = intArrayOf(0, 0, 1080, 2400),
         val children: List<FakeNode> = emptyList(),
     ) : AppReadiness.Node {
         var reads = 0
@@ -108,9 +115,10 @@ class AppReadinessTest {
         val outcome =
             AppReadiness.await(timeoutMs = 10_000, clock = { now }, sleep = { now += it }) {
                 checks++
-                checks == 3
+                AppReadiness.Check(content = checks == 3, screen = null)
             }
         assertTrue(outcome.ready)
+        assertEquals(AppReadiness.Reason.CONTENT, outcome.reason)
         assertEquals(3, outcome.checks)
         assertEquals(2 * AppReadiness.POLL_INTERVAL_MS, outcome.elapsedMs)
     }
@@ -118,7 +126,7 @@ class AppReadinessTest {
     @Test
     fun `await gives up at its budget without overshooting it`() {
         var now = 0L
-        val outcome = AppReadiness.await(timeoutMs = 120, clock = { now }, sleep = { now += it }) { false }
+        val outcome = AppReadiness.await(timeoutMs = 120, clock = { now }, sleep = { now += it }) { noContent }
         assertFalse(outcome.ready)
         assertEquals(120L, outcome.elapsedMs)
     }
@@ -131,7 +139,7 @@ class AppReadinessTest {
             AppReadiness.await(timeoutMs = 1_000, clock = { now }, sleep = { now += it }) {
                 checks++
                 if (checks == 1) throw IllegalStateException("window gone")
-                true
+                content
             }
         assertTrue(outcome.ready)
         assertEquals(2, outcome.checks)
@@ -148,7 +156,130 @@ class AppReadinessTest {
     @Test
     fun `a zero budget still checks once`() {
         var now = 0L
-        val outcome = AppReadiness.await(timeoutMs = 0, clock = { now }, sleep = { now += it }) { true }
+        val outcome = AppReadiness.await(timeoutMs = 0, clock = { now }, sleep = { now += it }) { content }
         assertTrue(outcome.ready)
+    }
+
+    // ── A still screen without content (PILOT-1564) ──
+
+    @Test
+    fun `the fingerprint is the same for the same screen and changes with it`() {
+        fun screen(logoTop: Int) =
+            listOf(
+                FakeNode(
+                    children =
+                        listOf(
+                            FakeNode(className = "android.widget.ImageView", bounds = intArrayOf(0, logoTop, 100, logoTop + 100)),
+                        ),
+                ),
+            )
+        val first = AppReadiness.inspect(screen(10), pkg)
+        assertFalse(first.content)
+        assertNotNull(first.screen)
+        assertEquals(first.screen, AppReadiness.inspect(screen(10), pkg).screen)
+        assertNotEquals(first.screen, AppReadiness.inspect(screen(20), pkg).screen)
+    }
+
+    @Test
+    fun `only the app's own nodes make up the screen`() {
+        // The status bar's clock ticks; the app's screen has not changed.
+        fun withClock(time: String) =
+            listOf(
+                FakeNode(
+                    packageName = "com.android.systemui",
+                    children = listOf(FakeNode(packageName = "com.android.systemui", className = time)),
+                ),
+                FakeNode(children = listOf(FakeNode(className = "android.widget.ImageView"))),
+            )
+        assertEquals(AppReadiness.inspect(withClock("12:00"), pkg).screen, AppReadiness.inspect(withClock("12:01"), pkg).screen)
+    }
+
+    @Test
+    fun `no visible node of the app is no screen yet`() {
+        // The launcher is still in front: nothing of the app to call still.
+        val launcher = FakeNode(packageName = "com.android.launcher3", children = listOf(FakeNode(packageName = "com.android.launcher3")))
+        assertNull(AppReadiness.inspect(listOf(launcher), pkg).screen)
+    }
+
+    @Test
+    fun `a walk that hits its bound has no screen`() {
+        val wide = FakeNode(children = List(50) { FakeNode() })
+        assertNull(AppReadiness.inspect(listOf(wide), pkg, maxNodes = 10).screen)
+    }
+
+    @Test
+    fun `a still screen ends the wait once the minimum has passed`() {
+        var now = 0L
+        val outcome =
+            AppReadiness.await(timeoutMs = 10_000, clock = { now }, sleep = { now += it }) {
+                AppReadiness.Check(content = false, screen = 42L)
+            }
+        assertTrue(outcome.ready)
+        assertEquals(AppReadiness.Reason.STILL, outcome.reason)
+        assertEquals(AppReadiness.STILL_MIN_MS, outcome.elapsedMs)
+    }
+
+    @Test
+    fun `a screen that changes late must then hold still for the whole window`() {
+        var now = 0L
+        val outcome =
+            AppReadiness.await(timeoutMs = 10_000, clock = { now }, sleep = { now += it }) {
+                AppReadiness.Check(content = false, screen = if (now < 2_000) now else 7L)
+            }
+        assertTrue(outcome.ready)
+        assertEquals(AppReadiness.Reason.STILL, outcome.reason)
+        assertEquals(2_000 + AppReadiness.STILL_FOR_MS, outcome.elapsedMs)
+    }
+
+    @Test
+    fun `a screen that keeps changing waits for content or the budget`() {
+        var now = 0L
+        val outcome =
+            AppReadiness.await(timeoutMs = 3_000, clock = { now }, sleep = { now += it }) {
+                AppReadiness.Check(content = false, screen = now)
+            }
+        assertFalse(outcome.ready)
+        assertNull(outcome.reason)
+        assertEquals(3_000L, outcome.elapsedMs)
+    }
+
+    @Test
+    fun `content still ends the wait at once, before the minimum`() {
+        var now = 0L
+        val outcome =
+            AppReadiness.await(timeoutMs = 10_000, clock = { now }, sleep = { now += it }) {
+                AppReadiness.Check(content = now >= 300, screen = 42L)
+            }
+        assertEquals(AppReadiness.Reason.CONTENT, outcome.reason)
+        assertEquals(300L, outcome.elapsedMs)
+    }
+
+    @Test
+    fun `no app window is never still`() {
+        var now = 0L
+        val outcome = AppReadiness.await(timeoutMs = 2_000, clock = { now }, sleep = { now += it }) { noContent }
+        assertFalse(outcome.ready)
+    }
+
+    @Test
+    fun `a check that throws breaks the stillness`() {
+        var now = 0L
+        val outcome =
+            AppReadiness.await(timeoutMs = 10_000, clock = { now }, sleep = { now += it }) {
+                if (now == 800L) throw IllegalStateException("window gone")
+                AppReadiness.Check(content = false, screen = 42L)
+            }
+        assertEquals(AppReadiness.Reason.STILL, outcome.reason)
+        assertEquals(850 + AppReadiness.STILL_FOR_MS, outcome.elapsedMs)
+    }
+
+    @Test
+    fun `a budget below the minimum never ends on a still screen`() {
+        var now = 0L
+        val outcome =
+            AppReadiness.await(timeoutMs = 600, clock = { now }, sleep = { now += it }) {
+                AppReadiness.Check(content = false, screen = 42L)
+            }
+        assertFalse(outcome.ready)
     }
 }

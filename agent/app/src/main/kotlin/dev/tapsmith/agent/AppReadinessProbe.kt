@@ -1,6 +1,7 @@
 package dev.tapsmith.agent
 
 import android.app.Instrumentation
+import android.graphics.Rect
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
@@ -24,6 +25,13 @@ class AppReadinessProbe(
         override val text: CharSequence? get() = node.text
         override val contentDescription: CharSequence? get() = node.contentDescription
         override val isVisibleToUser: Boolean get() = node.isVisibleToUser
+        override val className: CharSequence? get() = node.className
+        override val bounds: IntArray
+            get() {
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                return intArrayOf(rect.left, rect.top, rect.right, rect.bottom)
+            }
         override val childCount: Int get() = node.childCount
 
         override fun child(index: Int): AppReadiness.Node? = node.getChild(index)?.let { LiveNode(it) }
@@ -31,7 +39,8 @@ class AppReadinessProbe(
 
     /**
      * Wait up to [timeoutMs] for [packageName] to show text or a description
-     * in one of its windows (see [AppReadiness]).
+     * in one of its windows, or a screen that has stopped changing (see
+     * [AppReadiness]).
      */
     fun await(
         packageName: String,
@@ -43,11 +52,15 @@ class AppReadinessProbe(
                 clock = SystemClock::uptimeMillis,
                 sleep = CommandCancellation::sleep,
             ) { check(packageName) }
-        Log.d(TAG, "waitForAppReady $packageName ready=${outcome.ready} in ${outcome.elapsedMs}ms (${outcome.checks} checks)")
+        Log.d(
+            TAG,
+            "waitForAppReady $packageName ready=${outcome.ready} reason=${outcome.reason?.wire} " +
+                "in ${outcome.elapsedMs}ms (${outcome.checks} checks)",
+        )
         return outcome
     }
 
-    private fun check(packageName: String): Boolean {
+    private fun check(packageName: String): AppReadiness.Check {
         CommandCancellation.checkpoint()
         val automation = instrumentation.uiAutomation
         // The accessibility cache is not invalidated for every React Native
@@ -62,6 +75,6 @@ class AppReadinessProbe(
             }
         }
         val roots = automation.windows.mapNotNull { window -> window.root?.let { LiveNode(it) } }
-        return AppReadiness.hasRenderedContent(roots, packageName)
+        return AppReadiness.inspect(roots, packageName)
     }
 }
