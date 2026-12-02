@@ -1807,22 +1807,30 @@ impl TapsmithServiceImpl {
     }
 
     /// [`Self::wait_for_android_rendered_content`] for an agent without
-    /// `waitForAppReady`: a full hierarchy dump per poll.
+    /// `waitForAppReady`: a full hierarchy dump per poll. Each dump gets only
+    /// what is left of the budget (at most 5 s), so a stalled dump cannot
+    /// carry the wait past its deadline.
     async fn poll_hierarchy_for_rendered_content(
         &self,
         package_name: &str,
         deadline: tokio::time::Instant,
     ) -> bool {
         loop {
-            if let Some(xml) = self.current_hierarchy_xml(5_000).await {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            let dump_timeout_ms = (remaining.as_millis() as u64).clamp(1, 5_000);
+            if let Some(xml) = self.current_hierarchy_xml(dump_timeout_ms).await {
                 if android_hierarchy_has_rendered_content(&xml, package_name) {
                     return true;
                 }
             }
-            if tokio::time::Instant::now() >= deadline {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
                 return false;
             }
-            tokio::time::sleep(ANDROID_RENDER_READY_POLL).await;
+            tokio::time::sleep(ANDROID_RENDER_READY_POLL.min(remaining)).await;
         }
     }
 
@@ -9651,6 +9659,10 @@ mod tests {
                             seen.iter().filter(|m| **m == method).count()
                         };
                         let mut reply = respond(&method, count);
+                        // A `null` reply is an agent that never answers.
+                        if reply.is_null() {
+                            continue;
+                        }
                         reply["id"] = req["id"].clone();
                         let mut out = reply.to_string();
                         out.push('\n');
@@ -10207,6 +10219,29 @@ mod tests {
                 "getUiHierarchy",
                 "getUiHierarchy"
             ]
+        );
+    }
+
+    #[tokio::test]
+    async fn rendered_content_dump_polling_stops_a_stalled_dump_at_the_budget() {
+        // An agent without `waitForAppReady` whose dump never answers: the
+        // dump gets what is left of the budget, not a fixed 5 s. (Every
+        // agent read also gets the transport's 5 s headroom, so a stall
+        // costs the budget plus 5 s, where it used to cost 10 s.)
+        let (svc, _) = service_with_mock_agent(|method, _| match method {
+            "waitForAppReady" => json!({"error": {"type": "ACTION_FAILED", "message": "Unknown method: waitForAppReady"}}),
+            _ => Value::Null,
+        })
+        .await;
+        let started = std::time::Instant::now();
+        assert!(
+            !svc.wait_for_android_rendered_content("com.example.app", Duration::from_millis(600))
+                .await
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(8),
+            "took {:?}",
+            started.elapsed()
         );
     }
 
