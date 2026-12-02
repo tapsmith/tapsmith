@@ -56,6 +56,19 @@ class AppReadinessTest {
     }
 
     @Test
+    fun `a system permission prompt over the app counts as the app being up`() {
+        // The touch-modal prompt hides the app's own windows from accessibility.
+        for (prompter in listOf("com.android.permissioncontroller", "com.google.android.permissioncontroller")) {
+            val prompt =
+                FakeNode(
+                    packageName = prompter,
+                    children = listOf(FakeNode(packageName = prompter, text = "Allow Example to send you notifications?")),
+                )
+            assertTrue(prompter, AppReadiness.hasRenderedContent(listOf(prompt), pkg))
+        }
+    }
+
+    @Test
     fun `an invisible subtree is skipped, as the hierarchy dump skips it`() {
         val hidden = FakeNode(isVisibleToUser = false, text = "Offscreen", children = listOf(FakeNode(text = "Below")))
         assertFalse(AppReadiness.hasRenderedContent(listOf(FakeNode(children = listOf(hidden))), pkg))

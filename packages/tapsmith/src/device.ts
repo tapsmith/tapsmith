@@ -903,12 +903,12 @@ export class Device {
 
   /**
    * Force-stop and relaunch the config's app, keeping its data on disk. Waits
-   * for the UI to settle after launch unless `waitForIdle: false`.
+   * for the app's first screen unless `waitForIdle: false`.
    */
   async restartApp(options?: { waitForIdle?: boolean }): Promise<void>;
   /**
    * Force-stop and relaunch the app `packageName`, keeping its data on disk.
-   * Waits for the UI to settle after launch unless `waitForIdle: false`.
+   * Waits for the app's first screen unless `waitForIdle: false`.
    */
   async restartApp(packageName: string, options?: { waitForIdle?: boolean }): Promise<void>;
   async restartApp(
@@ -927,8 +927,9 @@ export class Device {
   }
 
   /**
-   * Launch the app `packageName` (the mobile `page.goto()`). Waits for the UI to
-   * settle after launch unless `waitForIdle: false`; `clearData` starts it fresh.
+   * Launch the app `packageName` (the mobile `page.goto()`). Waits for the app's
+   * first screen (a screen that keeps animating doesn't hold it) unless
+   * `waitForIdle: false`; `clearData` starts it fresh.
    */
   async launchApp(packageName: string, options?: LaunchAppOptions): Promise<void> {
     await withActionProgress('launchApp', packageName,

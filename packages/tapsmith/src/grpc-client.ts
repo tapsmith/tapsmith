@@ -350,7 +350,7 @@ export interface LaunchAppOptions {
   activity?: string;
   /** Clear the app's data before launching it. Default `false`. */
   clearData?: boolean;
-  /** Wait for the UI to settle after launch. Default `true`. */
+  /** Wait for the app's first screen after launch. Default `true`. */
   waitForIdle?: boolean;
 }
 

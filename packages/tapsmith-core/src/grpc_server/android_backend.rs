@@ -633,6 +633,7 @@ impl DeviceBackend for AndroidBackend<'_> {
                 .launch_and_idle(
                     &serial,
                     request_id,
+                    &req.package_name,
                     &cmd,
                     req.wait_for_idle,
                     req.idle_timeout_ms,
