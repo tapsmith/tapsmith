@@ -128,6 +128,14 @@ const ANDROID_RENDER_READY_TRANSPORT_SLACK_MS: u64 = 2_000;
 /// [`ANDROID_RENDER_READY_TIMEOUT`], with the same trade: a text-free first
 /// screen just falls through.
 const IOS_RENDER_READY_TIMEOUT: Duration = Duration::from_secs(10);
+/// The render wait of a public Android launch: the caller's idle timeout
+/// when it is shorter than [`ANDROID_RENDER_READY_TIMEOUT`] (0 = default).
+fn android_launch_render_timeout(idle_timeout_ms: u64) -> Duration {
+    match idle_timeout_ms {
+        0 => ANDROID_RENDER_READY_TIMEOUT,
+        ms => Duration::from_millis(ms).min(ANDROID_RENDER_READY_TIMEOUT),
+    }
+}
 /// Transport slack over the iOS agent's own `waitForAppReady` budget: one
 /// snapshot can overrun the budget on a loaded simulator, and the XCUITest
 /// agent drains commands one at a time.
@@ -2276,55 +2284,56 @@ impl TapsmithServiceImpl {
         })
     }
 
+    /// End a public Android launch (`launchApp()` / `restartApp()`): with
+    /// `wait_for_idle`, hand the app back once it has drawn content
+    /// (PILOT-1559), as the reset ladder's relaunches do
+    /// ([`Self::finish_android_relaunch`]). Bounded and best-effort: a
+    /// text-free first screen just falls through, and nothing here fails the
+    /// launch.
+    ///
+    /// The launch used to end in an idle wait. UiAutomation calls a screen
+    /// idle after 500 ms with no accessibility event, which a screen that
+    /// animates (a spinner, a Lottie splash, the Expo template's spinning
+    /// logo) never gives it, so such a launch took the wait's whole 10 s cap,
+    /// or failed when the answer came back after the transport's deadline.
+    /// Like `page.goto()` waiting for `load` rather than network idle, the
+    /// first content is the readiness. A short settle after it was measured
+    /// and left out: on an animating screen it added its whole cap to the
+    /// launch and brought the test's next assertion no sooner, since every
+    /// action and assertion waits for its own target.
     async fn finish_launch(
         &self,
         request_id: String,
+        package_name: &str,
         wait_for_idle: bool,
         idle_timeout_ms: u64,
     ) -> Result<Response<proto::ActionResponse>, Status> {
-        let idle_timeout = if idle_timeout_ms > 0 {
-            idle_timeout_ms
-        } else {
-            10_000
-        };
-
         if wait_for_idle {
-            let idle_cmd = AgentCommand::WaitForIdle {
-                timeout_ms: Some(idle_timeout),
-            };
-            if let Err(e) = self
-                .send_agent_command_with_timeout(&idle_cmd, idle_timeout)
-                .await
-            {
-                let screenshot = self.error_screenshot().await;
-                return Ok(Response::new(proto::ActionResponse {
-                    request_id,
-                    success: false,
-                    error_type: "WAIT_FOR_IDLE_FAILED".to_string(),
-                    error_message: format!("App launched but UI did not become idle: {e}"),
-                    screenshot,
-                    app_launched_fresh: false,
-                    warning: String::new(),
-                }));
-            }
+            self.wait_for_android_rendered_content(
+                package_name,
+                android_launch_render_timeout(idle_timeout_ms),
+            )
+            .await;
         }
 
         Ok(Self::success_action_response(request_id))
     }
 
-    /// Launch an app via ADB shell command, optionally wait for idle, and return
-    /// a success/failure ActionResponse. Shared by `launch_app` and `restart_app`.
+    /// Launch an app via ADB shell command, optionally wait for it
+    /// ([`Self::finish_launch`]), and return a success/failure ActionResponse.
+    /// Shared by `launch_app` and `restart_app`.
     async fn launch_and_idle(
         &self,
         serial: &str,
         request_id: String,
+        package_name: &str,
         launch_cmd: &str,
         wait_for_idle: bool,
         idle_timeout_ms: u64,
     ) -> Result<Response<proto::ActionResponse>, Status> {
         match android_am_start(serial, launch_cmd).await {
             Ok(()) => {
-                self.finish_launch(request_id, wait_for_idle, idle_timeout_ms)
+                self.finish_launch(request_id, package_name, wait_for_idle, idle_timeout_ms)
                     .await
             }
             Err(reason) => Ok(self
@@ -2451,7 +2460,7 @@ impl TapsmithServiceImpl {
             let cmd = android_launcher_intent_cmd(package_name, &activity);
             return match android_am_start(serial, &cmd).await {
                 Ok(()) => {
-                    self.finish_launch(request_id, wait_for_idle, idle_timeout_ms)
+                    self.finish_launch(request_id, package_name, wait_for_idle, idle_timeout_ms)
                         .await
                 }
                 Err(reason) => Ok(self
@@ -2480,7 +2489,7 @@ impl TapsmithServiceImpl {
             match android_am_start(serial, &cmd).await {
                 Ok(()) => {
                     return self
-                        .finish_launch(request_id, wait_for_idle, idle_timeout_ms)
+                        .finish_launch(request_id, package_name, wait_for_idle, idle_timeout_ms)
                         .await;
                 }
                 Err(reason) => {
@@ -2503,7 +2512,7 @@ impl TapsmithServiceImpl {
         .and_then(|out| monkey_launch_result(&out));
         match monkey {
             Ok(()) => {
-                self.finish_launch(request_id, wait_for_idle, idle_timeout_ms)
+                self.finish_launch(request_id, package_name, wait_for_idle, idle_timeout_ms)
                     .await
             }
             Err(monkey_reason) => {
@@ -10083,6 +10092,71 @@ mod tests {
         .await;
         svc.finish_android_relaunch("com.example.app").await;
         assert_eq!(*seen.lock().unwrap(), vec!["waitForAppReady"]);
+    }
+
+    #[tokio::test]
+    async fn an_android_launch_is_handed_back_on_content_without_an_idle_wait() {
+        // A launch screen that animates never goes idle, so the idle wait
+        // that used to end a launch held every `launchApp()` and
+        // `restartApp()` for its whole 10 s cap (PILOT-1559): the first
+        // rendered content is the readiness.
+        let (svc, seen) = service_with_mock_agent(|method, _| match method {
+            "waitForAppReady" => json!({"result": {"ready": true}}),
+            _ => json!({"result": {}}),
+        })
+        .await;
+        let resp = svc
+            .finish_launch("r".into(), "com.example.app", true, 0)
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(resp.success);
+        assert_eq!(*seen.lock().unwrap(), vec!["waitForAppReady"]);
+    }
+
+    #[tokio::test]
+    async fn an_android_launch_whose_app_draws_no_content_still_succeeds() {
+        let (svc, seen) = service_with_mock_agent(|method, _| match method {
+            "waitForAppReady" => json!({"result": {"ready": false}}),
+            _ => json!({"result": {}}),
+        })
+        .await;
+        let resp = svc
+            .finish_launch("r".into(), "com.example.app", true, 0)
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(resp.success, "{}", resp.error_message);
+        assert!(resp.error_type.is_empty());
+        assert_eq!(*seen.lock().unwrap(), vec!["waitForAppReady"]);
+    }
+
+    #[tokio::test]
+    async fn an_android_launch_without_wait_for_idle_asks_the_agent_nothing() {
+        let (svc, seen) = service_with_mock_agent(|_, _| json!({"result": {}})).await;
+        let resp = svc
+            .finish_launch("r".into(), "com.example.app", false, 0)
+            .await
+            .unwrap()
+            .into_inner();
+        assert!(resp.success);
+        assert!(seen.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_android_launch_render_wait_honours_a_shorter_idle_timeout() {
+        assert_eq!(
+            android_launch_render_timeout(0),
+            ANDROID_RENDER_READY_TIMEOUT
+        );
+        assert_eq!(
+            android_launch_render_timeout(60_000),
+            ANDROID_RENDER_READY_TIMEOUT
+        );
+        assert_eq!(
+            android_launch_render_timeout(2_000),
+            Duration::from_millis(2_000)
+        );
     }
 
     #[tokio::test]
