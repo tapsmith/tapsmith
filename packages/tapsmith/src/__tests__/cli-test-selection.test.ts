@@ -664,6 +664,12 @@ describe.skipIf(!DIST_BUILT && !process.env.CI)('tapsmith test selection', { tim
         expect(status).toBe(1);
       });
 
+      it('is not refused when the simulator list has it', () => {
+        fakeXcrun('exit 1');
+        const { output } = run('--device', 'AAAAAAAA-1234-1234-1234-123456789ABC');
+        expect(output).not.toContain('is known to this Mac');
+      });
+
       it('is left to the daemon when devicectl failed but still wrote its error JSON', () => {
         fakeXcrun('echo \'{"info":{"outcome":"failed"},"error":{}}\' > "$5"; exit 1');
         expect(run('--device', IOS_UDID).output).not.toContain('is known to this Mac');
