@@ -1218,6 +1218,24 @@ describe('applyDeviceFlag', () => {
     expect(resolveProjects(config).map((p) => p.effectiveConfig.device)).toEqual(['emulator-5554', IOS_UDID]);
   });
 
+  it('keeps the root pin for the other platform\'s projects in a mixed config', () => {
+    const config = makeConfig({ device: 'emulator-5600', projects: [
+      { name: 'droid' },
+      { name: 'droid-own', use: { device: 'emulator-5602' } },
+      { name: 'ios', use: { platform: 'ios', simulator: 'iPhone 16' } },
+    ] });
+    applyDeviceFlag(config, IOS_UDID);
+    const projects = resolveProjects(config);
+    scopeDevicePinToPlatform(projects, IOS_UDID, 'ios');
+    expect(projects.map((p) => p.effectiveConfig.device)).toEqual(['emulator-5600', 'emulator-5602', IOS_UDID]);
+  });
+
+  it('does not pin the root device onto projects of a single-platform config', () => {
+    const config = makeConfig({ device: 'emulator-5600', projects: [{ name: 'a' }] });
+    applyDeviceFlag(config, IOS_UDID);
+    expect(resolveProjects(config)[0].effectiveConfig.device).toBe(IOS_UDID);
+  });
+
   it('overrides an iOS project pin with a UDID flag', () => {
     const config = makeConfig({ projects: [{ name: 'ios', use: { platform: 'ios', simulator: 'iPhone 16', device: 'AAAAAAAA-1234-1234-1234-123456789ABC' } }] });
     applyDeviceFlag(config, IOS_UDID);

@@ -955,14 +955,23 @@ export function platformOfSerial(serial: string): 'android' | 'ios' {
  */
 export function applyDeviceFlag(config: TapsmithConfig, serial: string): void {
   const platform = platformOfSerial(serial);
-  config.device = serial;
   const rootPlatform = config.platform ?? 'android';
+  const rootPin = config.device;
+  config.device = serial;
+  // In a config spanning both platforms the root pin belongs to the projects of
+  // the root's platform; when the flag names the other platform's device they
+  // must keep it instead of inheriting the flag (which scoping would drop).
+  const spansPlatforms = new Set((config.projects ?? []).map((p) => p.use?.platform ?? rootPlatform)).size > 1;
+  const keepRootPin = spansPlatforms && rootPlatform !== platform && rootPin !== undefined;
   const repin = (devices: TapsmithConfig['devices']): TapsmithConfig['devices'] =>
     Array.isArray(devices) && devices[0]?.device ? [{ ...devices[0], device: serial }, ...devices.slice(1)] : devices;
   if (rootPlatform === platform) config.devices = repin(config.devices);
   config.projects = config.projects?.map((p) => {
     const use = p.use;
-    if (!use || (use.platform ?? rootPlatform) !== platform) return p;
+    if ((use?.platform ?? rootPlatform) !== platform) {
+      return keepRootPin && use?.device === undefined ? { ...p, use: { ...use, device: rootPin } } : p;
+    }
+    if (!use) return p;
     const next = { ...use };
     if (use.device !== undefined) next.device = serial;
     if (use.devices !== undefined) next.devices = repin(use.devices);
