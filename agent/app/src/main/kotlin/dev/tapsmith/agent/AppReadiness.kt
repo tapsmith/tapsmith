@@ -26,10 +26,15 @@ package dev.tapsmith.agent
  *
  * A first screen with no text or description at all (an image-only splash, a
  * canvas, a game) never gives that answer, so [await] also ends on a screen
- * that has stopped changing (PILOT-1564): once [STILL_MIN_MS] have passed, the
- * app's own nodes holding the same classes, bounds and child counts for
- * [STILL_FOR_MS]. A screen that keeps moving (a spinner) keeps the wait on
- * content; the minimum leaves a booting app its first second to draw.
+ * that has drawn something and stopped changing (PILOT-1564): once
+ * [STILL_MIN_MS] have passed, the app's own nodes holding the same classes,
+ * bounds and child counts for [STILL_FOR_MS]. "Drawn something" is a leaf
+ * that is not a bare layout container (an image, a custom view, a surface)
+ * nor the window's own system-bar backgrounds:
+ * a React Native app whose bundle is still loading shows only empty layouts
+ * (a FrameLayout chain ending in an empty ViewGroup), as still as a finished
+ * screen, and a deep link or hooks read sent then would be lost. A screen
+ * whose nodes keep moving keeps the wait on content.
  *
  * Plain Kotlin over [Node], for the JVM unit tests; [AppReadinessProbe]
  * adapts the accessibility tree.
@@ -48,6 +53,9 @@ object AppReadiness {
     /** How long the app's nodes must stay the same for the screen to count as still. */
     const val STILL_FOR_MS = 500L
 
+    /** The plain views a window's decor draws behind the status and navigation bars. */
+    private val SYSTEM_BAR_BACKGROUNDS = setOf("android:id/statusBarBackground", "android:id/navigationBarBackground")
+
     /** Packages of Android's runtime-permission prompt. */
     private val PERMISSION_PROMPT_PACKAGES =
         setOf("com.android.permissioncontroller", "com.google.android.permissioncontroller")
@@ -60,6 +68,9 @@ object AppReadiness {
         val isVisibleToUser: Boolean
         val className: CharSequence?
 
+        /** The view's resource name (`android:id/statusBarBackground`), if it has one. */
+        val viewId: String?
+
         /** Bounds on screen, as `[left, top, right, bottom]`. */
         val bounds: IntArray
         val childCount: Int
@@ -69,8 +80,9 @@ object AppReadiness {
 
     /**
      * What one check saw: whether the app shows content, and a fingerprint of
-     * the app's visible nodes (`null` when none is visible, or the walk hit
-     * its bound) that [await] compares between checks to see a still screen.
+     * the app's visible nodes that [await] compares between checks to see a
+     * still screen; `null` when the app has drawn nothing but empty layouts
+     * yet (or no window at all), or the walk hit its bound.
      */
     data class Check(
         val content: Boolean,
@@ -97,7 +109,7 @@ object AppReadiness {
         val stack = ArrayDeque<Node>()
         for (root in roots.asReversed()) stack.addLast(root)
         var visited = 0
-        var appNodes = 0
+        var drawn = false
         var fingerprint = 17L
         while (stack.isNotEmpty()) {
             if (visited >= maxNodes) return Check(content = false, screen = null)
@@ -109,18 +121,32 @@ object AppReadiness {
                 if (!node.text.isNullOrEmpty() || !node.contentDescription.isNullOrEmpty()) {
                     return Check(content = true, screen = null)
                 }
-                appNodes++
-                fingerprint = 31 * fingerprint + (node.className?.toString()?.hashCode() ?: 0)
-                fingerprint = 31 * fingerprint + node.bounds.contentHashCode()
+                val className = node.className?.toString()
+                val bounds = node.bounds
+                fingerprint = 31 * fingerprint + (className?.hashCode() ?: 0)
+                fingerprint = 31 * fingerprint + bounds.contentHashCode()
                 fingerprint = 31 * fingerprint + node.childCount
+                if (node.childCount == 0 &&
+                    !isLayoutContainer(className) &&
+                    node.viewId !in SYSTEM_BAR_BACKGROUNDS &&
+                    hasArea(bounds)
+                ) {
+                    drawn = true
+                }
             }
             for (i in node.childCount - 1 downTo 0) {
                 val child = node.child(i) ?: continue
                 if (child.isVisibleToUser) stack.addLast(child)
             }
         }
-        return Check(content = false, screen = if (appNodes > 0) fingerprint else null)
+        return Check(content = false, screen = if (drawn) fingerprint else null)
     }
+
+    /** A class that only lays out others: an empty one has drawn nothing of its own worth waiting on. */
+    private fun isLayoutContainer(className: String?): Boolean =
+        className == null || className == "android.view.ViewGroup" || className.endsWith("Layout")
+
+    private fun hasArea(bounds: IntArray): Boolean = bounds.size == 4 && bounds[2] > bounds[0] && bounds[3] > bounds[1]
 
     /** Why [await] ended ready: the app showed content, or its screen held still. */
     enum class Reason(

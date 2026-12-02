@@ -20,6 +20,7 @@ class AppReadinessTest {
         override val contentDescription: CharSequence? = null,
         override val isVisibleToUser: Boolean = true,
         override val className: CharSequence? = "android.widget.FrameLayout",
+        override val viewId: String? = null,
         override val bounds: IntArray = intArrayOf(0, 0, 1080, 2400),
         val children: List<FakeNode> = emptyList(),
     ) : AppReadiness.Node {
@@ -192,6 +193,52 @@ class AppReadinessTest {
                 FakeNode(children = listOf(FakeNode(className = "android.widget.ImageView"))),
             )
         assertEquals(AppReadiness.inspect(withClock("12:00"), pkg).screen, AppReadiness.inspect(withClock("12:01"), pkg).screen)
+    }
+
+    @Test
+    fun `a booting React Native app's empty layouts are not a screen yet`() {
+        // What a React Native app shows while its bundle loads: a chain of
+        // layouts ending in an empty ViewGroup. It is as still as a finished
+        // screen, and must not end the wait.
+        val booting =
+            FakeNode(
+                children =
+                    listOf(
+                        FakeNode(
+                            className = "android.widget.LinearLayout",
+                            children = listOf(FakeNode(children = listOf(FakeNode(className = "android.view.ViewGroup")))),
+                        ),
+                    ),
+            )
+        assertNull(AppReadiness.inspect(listOf(booting), pkg).screen)
+    }
+
+    @Test
+    fun `the decor's system-bar backgrounds are not drawn content`() {
+        // A blank Activity's window: its content is empty, and the decor's
+        // bar backgrounds are plain Views.
+        val decor =
+            FakeNode(
+                children =
+                    listOf(
+                        FakeNode(className = "android.widget.LinearLayout", children = listOf(FakeNode())),
+                        FakeNode(className = "android.view.View", viewId = "android:id/statusBarBackground"),
+                        FakeNode(className = "android.view.View", viewId = "android:id/navigationBarBackground"),
+                    ),
+            )
+        assertNull(AppReadiness.inspect(listOf(decor), pkg).screen)
+    }
+
+    @Test
+    fun `a custom view or a surface counts as drawn, an empty one does not`() {
+        for (drawnClass in listOf("android.view.View", "android.view.SurfaceView", "android.widget.ImageView")) {
+            assertNotNull(
+                drawnClass,
+                AppReadiness.inspect(listOf(FakeNode(children = listOf(FakeNode(className = drawnClass)))), pkg).screen,
+            )
+        }
+        val zeroSize = FakeNode(children = listOf(FakeNode(className = "android.widget.ImageView", bounds = intArrayOf(0, 0, 0, 0))))
+        assertNull(AppReadiness.inspect(listOf(zeroSize), pkg).screen)
     }
 
     @Test

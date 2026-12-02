@@ -26,6 +26,7 @@ class AppReadinessProbe(
         override val contentDescription: CharSequence? get() = node.contentDescription
         override val isVisibleToUser: Boolean get() = node.isVisibleToUser
         override val className: CharSequence? get() = node.className
+        override val viewId: String? get() = node.viewIdResourceName
         override val bounds: IntArray
             get() {
                 val rect = Rect()
