@@ -941,8 +941,11 @@ message ResetAppRequest {
   // Force a cold relaunch after this many consecutive warm resets to bound
   // the warm window on iOS simulators (PILOT-249). 0 disables the valve.
   uint32 cold_every_n_resets = 7;
+  // Honoured on iOS only (0 = default 10s). Android ignores both: a relaunched
+  // app is handed back on its first rendered content, with no idle wait,
+  // because a screen that animates never goes idle.
   bool wait_for_idle = 8;
-  uint64 idle_timeout_ms = 9; // 0 = default 10s
+  uint64 idle_timeout_ms = 9;
   // App route the reset should land on (default "/"). Passed to the in-app hook.
   string target_path = 10;
   // When a warm reset cannot run (or land), fall back to CLEAR instead of

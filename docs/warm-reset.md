@@ -208,7 +208,7 @@ The whole ladder — warm → restart → clear — runs in the daemon (`ResetAp
 
 ### Bounding the warm window on iOS simulators
 
-Long all-warm sessions on a simulator can drift from a fresh launch (accessibility trees stop being flattened, element ids go stale). Tapsmith therefore relaunches cold every `appResetColdEvery` warm resets (default 10), on every retry attempt, and after two warm resets in a row fail to verify. The trace says so: *"cold relaunch: warm-window bound reached (10 resets)"*. Set `appResetColdEvery: 0` to disable the valve.
+Long all-warm sessions on a simulator can drift from a fresh launch (accessibility trees stop being flattened, element ids go stale). Tapsmith therefore relaunches cold every `appResetColdEvery` warm resets (default 10), on every retry attempt, and after two warm resets in a row fail to verify (an `expo-dev-client` build is the exception, below). The trace says so: *"cold relaunch: warm-window bound reached (10 resets)"*. Set `appResetColdEvery: 0` to disable the valve.
 
 Android, a physical iPhone and an Expo development build (`expo-dev-client`) cannot take a reset link cold, so there the valve relaunches the app another way: a declared warm policy clears it, and `device.resetApp()` restarts it, with the same reason in the trace. A retry attempt there is delivered warm, and the trace records it as warm.
 
