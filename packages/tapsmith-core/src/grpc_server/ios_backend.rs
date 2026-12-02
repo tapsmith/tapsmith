@@ -416,12 +416,17 @@ impl DeviceBackend for IosBackend<'_> {
         ))
     }
 
-    async fn wait_for_app_ready(&self, package: &str, timeout: Duration) -> Option<bool> {
+    async fn wait_for_app_ready(
+        &self,
+        package: &str,
+        timeout: Duration,
+    ) -> Result<Option<bool>, String> {
         // The agent's rendered-content wait (PILOT-1058); `None` from an
         // agent that predates it, and the SDK polls dumps instead.
-        self.svc
+        Ok(self
+            .svc
             .wait_for_ios_rendered_content(package, timeout)
-            .await
+            .await)
     }
 
     async fn relaunch_app(

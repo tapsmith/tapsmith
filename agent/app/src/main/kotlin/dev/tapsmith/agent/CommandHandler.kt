@@ -554,14 +554,16 @@ class CommandHandler(
                 element.toJson()
             }
 
-            // Has the app drawn real content yet (PILOT-976)? Running out of
-            // time is `ready: false`, not an error: the callers go on anyway.
+            // Has the app drawn real content yet (PILOT-976), or settled on a
+            // still screen without any (PILOT-1564)? Running out of time is
+            // `ready: false`, not an error: the callers go on anyway.
             "waitForAppReady" -> {
                 val pkg = params.getString("package")
                 val timeout = params.optLong("timeout", 10000L)
                 val outcome = appReadiness.await(pkg, timeout)
                 JSONObject()
                     .put("ready", outcome.ready)
+                    .put("reason", outcome.reason?.wire ?: JSONObject.NULL)
                     .put("elapsedMs", outcome.elapsedMs)
                     .put("checks", outcome.checks)
             }

@@ -1692,9 +1692,18 @@ impl TapsmithServiceImpl {
     /// matters for what comes next (a deep link sent into a still-booting app
     /// is lost); the SDK's session check settles the screen briefly
     /// afterwards, and every action and assertion waits for its own target.
+    ///
+    /// An agent that is gone ends the wait at once, without failing the
+    /// rung: the SDK's readiness check that follows every reset restarts the
+    /// agent, where a failed restart rung would fall through to clearing the
+    /// app's data and fail the reset.
     async fn finish_android_relaunch(&self, package_name: &str) {
-        self.wait_for_android_rendered_content(package_name, ANDROID_RENDER_READY_TIMEOUT)
-            .await;
+        if let Err(e) = self
+            .wait_for_android_rendered_content(package_name, ANDROID_RENDER_READY_TIMEOUT)
+            .await
+        {
+            warn!(error = %e, "relaunched app's render wait ended: the agent is unreachable");
+        }
     }
 
     /// Wait until the app has drawn real content (a node of its own package
@@ -1704,14 +1713,17 @@ impl TapsmithServiceImpl {
     /// within `timeout`.
     ///
     /// The agent's `waitForAppReady` polls the live window roots and stops at
-    /// the first such node (PILOT-976); an agent that predates it gets the
-    /// old full-dump polling. A failed agent call is retried within the
-    /// budget, as the dump polling ignored a failed dump.
+    /// the first such node (PILOT-976), or at a screen without any that has
+    /// stopped changing (PILOT-1564); an agent that predates it gets the old
+    /// full-dump polling. A failed agent call is retried within the budget,
+    /// as the dump polling ignored a failed dump, unless the agent no longer
+    /// answers a ping: then the agent's error is returned at once, as there
+    /// is nothing left to wait for.
     pub(super) async fn wait_for_android_rendered_content(
         &self,
         package_name: &str,
         timeout: Duration,
-    ) -> bool {
+    ) -> Result<bool, String> {
         let started = tokio::time::Instant::now();
         let deadline = started + timeout;
         loop {
@@ -1735,6 +1747,11 @@ impl TapsmithServiceImpl {
                         .await
                 }
                 AgentReadyAnswer::Failed => {
+                    if let Err(status) = &result {
+                        if let Some(gone) = self.android_agent_gone(status).await {
+                            return Err(gone);
+                        }
+                    }
                     if tokio::time::Instant::now() < deadline {
                         tokio::time::sleep(ANDROID_RENDER_READY_POLL.min(remaining)).await;
                         continue;
@@ -1743,12 +1760,36 @@ impl TapsmithServiceImpl {
                 }
             };
             crate::timing::timing_log!(
-                "kind=app_ready name={:?} dur_ms={} ready={}",
+                "kind=app_ready name={:?} reason={} dur_ms={} ready={}",
                 answer,
+                agent_ready_reason(&result),
                 started.elapsed().as_millis(),
                 ready
             );
-            return ready;
+            return Ok(ready);
+        }
+    }
+
+    /// After the agent connection failed with `status`: the error to report
+    /// when the agent is gone (it does not answer a ping either), `None` when
+    /// it still answers and the failure was the connection's. A timed-out
+    /// call is not asked about: the agent was busy, not gone, and the wait's
+    /// budget is spent by then.
+    async fn android_agent_gone(&self, status: &Status) -> Option<String> {
+        let message = status.message();
+        if message.contains("timed out") || message.contains("Timed out") {
+            return None;
+        }
+        let params = Self::agent_params(&*self.agent.read().await).ok()?;
+        match agent_comms::ping_agent_port(params.host_port).await {
+            Ok(()) => None,
+            Err(ping) => {
+                debug!(error = %ping, "agent did not answer a ping after a failed render wait");
+                Some(format!(
+                    "The Tapsmith agent on the device stopped answering ({message}). It may have \
+                     crashed or been stopped; a test run restarts it before the next test."
+                ))
+            }
         }
     }
 
@@ -2294,10 +2335,10 @@ impl TapsmithServiceImpl {
 
     /// End a public Android launch (`launchApp()` / `restartApp()`): with
     /// `wait_for_idle`, hand the app back once it has drawn content
-    /// (PILOT-1559), as the reset ladder's relaunches do
-    /// ([`Self::finish_android_relaunch`]). Bounded and best-effort: a
-    /// text-free first screen just falls through, and nothing here fails the
-    /// launch.
+    /// (PILOT-1559), or settled on a still screen without any, as the reset
+    /// ladder's relaunches do ([`Self::finish_android_relaunch`]). Bounded:
+    /// a screen that never gets there is handed back as it is. Only an agent
+    /// that is gone fails the launch, with its error (PILOT-1564).
     ///
     /// The launch used to end in an idle wait. UiAutomation calls a screen
     /// idle after 500 ms with no accessibility event, which a screen that
@@ -2317,11 +2358,24 @@ impl TapsmithServiceImpl {
         idle_timeout_ms: u64,
     ) -> Result<Response<proto::ActionResponse>, Status> {
         if wait_for_idle {
-            self.wait_for_android_rendered_content(
-                package_name,
-                android_launch_render_timeout(idle_timeout_ms),
-            )
-            .await;
+            if let Err(e) = self
+                .wait_for_android_rendered_content(
+                    package_name,
+                    android_launch_render_timeout(idle_timeout_ms),
+                )
+                .await
+            {
+                let screenshot = self.error_screenshot().await;
+                return Ok(Response::new(proto::ActionResponse {
+                    request_id,
+                    success: false,
+                    error_type: "AGENT_CONNECTION_FAILED".to_string(),
+                    error_message: format!("App launched, but waiting for it to draw failed: {e}"),
+                    screenshot,
+                    app_launched_fresh: false,
+                    warning: String::new(),
+                }));
+            }
         }
 
         Ok(Self::success_action_response(request_id))
@@ -5121,7 +5175,8 @@ impl proto::tapsmith_service_server::TapsmithService for TapsmithServiceImpl {
             .backend()
             .await?
             .wait_for_app_ready(&req.package_name, timeout)
-            .await;
+            .await
+            .map_err(Status::unavailable)?;
         Ok(Response::new(proto::WaitForAppReadyResponse {
             request_id,
             ready: ready.unwrap_or(false),
@@ -7376,6 +7431,19 @@ fn classify_agent_ready_answer(result: &Result<AgentResponse, Status>) -> AgentR
             AgentReadyAnswer::Unsupported
         }
         _ => AgentReadyAnswer::Failed,
+    }
+}
+
+/// Which signal ended the agent's `waitForAppReady`, for the timing log:
+/// `content`, `still` (PILOT-1564), or `-` (not ready, or an older agent).
+fn agent_ready_reason(result: &Result<AgentResponse, Status>) -> &str {
+    match result {
+        Ok(resp) => resp
+            .data
+            .get("reason")
+            .and_then(|v| v.as_str())
+            .unwrap_or("-"),
+        Err(_) => "-",
     }
 }
 
@@ -9678,6 +9746,10 @@ mod tests {
                         if reply.is_null() {
                             continue;
                         }
+                        // `"close"` drops the connection without answering.
+                        if reply == json!("close") {
+                            return;
+                        }
                         reply["id"] = req["id"].clone();
                         let mut out = reply.to_string();
                         out.push('\n');
@@ -10158,6 +10230,96 @@ mod tests {
         assert_eq!(*seen.lock().unwrap(), vec!["waitForAppReady"]);
     }
 
+    /// A service whose Android agent is gone: nothing answers on its port
+    /// (`listening: false`), or, as through `adb forward` with the agent
+    /// dead on the device, every connection is accepted and closed at once.
+    async fn service_with_dead_agent(listening: bool) -> TapsmithServiceImpl {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        if listening {
+            tokio::spawn(async move {
+                while let Ok((stream, _)) = listener.accept().await {
+                    drop(stream);
+                }
+            });
+        } else {
+            drop(listener);
+        }
+        TapsmithServiceImpl::new(
+            Arc::new(RwLock::new(DeviceManager::new())),
+            Arc::new(RwLock::new(AgentConnection::connected_for_test(port))),
+            crate::daemon_log_bus::DaemonLogBus::new(16),
+        )
+    }
+
+    #[tokio::test]
+    async fn an_android_launch_fails_at_once_with_the_agent_error_when_the_agent_is_gone() {
+        // The render wait used to retry a dead agent until its 10 s bound
+        // and then report the launch a success (PILOT-1564).
+        for listening in [false, true] {
+            let svc = service_with_dead_agent(listening).await;
+            let started = std::time::Instant::now();
+            let resp = svc
+                .finish_launch("r".into(), "com.example.app", true, 0)
+                .await
+                .unwrap()
+                .into_inner();
+            assert!(!resp.success, "listening={listening}");
+            assert_eq!(resp.error_type, "AGENT_CONNECTION_FAILED");
+            assert!(
+                resp.error_message
+                    .contains("agent on the device stopped answering"),
+                "{}",
+                resp.error_message
+            );
+            assert!(
+                started.elapsed() < Duration::from_secs(4),
+                "listening={listening} took {:?}",
+                started.elapsed()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn rendered_content_wait_reports_an_agent_that_is_gone() {
+        let svc = service_with_dead_agent(true).await;
+        assert!(svc
+            .wait_for_android_rendered_content("com.example.app", Duration::from_secs(10))
+            .await
+            .is_err());
+    }
+
+    #[tokio::test]
+    async fn rendered_content_wait_goes_on_after_a_dropped_connection_to_a_live_agent() {
+        // The connection drops twice (beyond the transport's own reconnect),
+        // but the agent still answers a ping: wait on, do not fail.
+        let (svc, _) = service_with_mock_agent(|method, count| match method {
+            "waitForAppReady" if count <= 2 => json!("close"),
+            "waitForAppReady" => json!({"result": {"ready": true}}),
+            _ => json!({"result": {"pong": true}}),
+        })
+        .await;
+        assert_eq!(
+            svc.wait_for_android_rendered_content("com.example.app", Duration::from_secs(5))
+                .await,
+            Ok(true)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reset_relaunch_does_not_wait_on_an_agent_that_is_gone() {
+        // The rung stays best-effort (the SDK's readiness check recovers the
+        // agent next), but it no longer waits out its 10 s bound.
+        let svc = service_with_dead_agent(true).await;
+        let started = std::time::Instant::now();
+        svc.finish_android_relaunch("com.example.app").await;
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "took {:?}",
+            started.elapsed()
+        );
+    }
+
     #[tokio::test]
     async fn an_android_launch_without_wait_for_idle_asks_the_agent_nothing() {
         let (svc, seen) = service_with_mock_agent(|_, _| json!({"result": {}})).await;
@@ -10193,10 +10355,10 @@ mod tests {
             _ => json!({"result": {"hierarchy": RENDERED_XML}}),
         })
         .await;
-        assert!(
-            svc.wait_for_android_rendered_content("com.example.app", Duration::from_secs(5))
-                .await
-        );
+        assert!(svc
+            .wait_for_android_rendered_content("com.example.app", Duration::from_secs(5))
+            .await
+            .unwrap());
         assert_eq!(*seen.lock().unwrap(), vec!["waitForAppReady"]);
     }
 
@@ -10207,10 +10369,10 @@ mod tests {
             _ => json!({"result": {"hierarchy": RENDERED_XML}}),
         })
         .await;
-        assert!(
-            !svc.wait_for_android_rendered_content("com.example.app", Duration::from_secs(5))
-                .await
-        );
+        assert!(!svc
+            .wait_for_android_rendered_content("com.example.app", Duration::from_secs(5))
+            .await
+            .unwrap());
         assert_eq!(*seen.lock().unwrap(), vec!["waitForAppReady"]);
     }
 
@@ -10222,10 +10384,10 @@ mod tests {
             _ => json!({"result": {"hierarchy": RENDERED_XML}}),
         })
         .await;
-        assert!(
-            svc.wait_for_android_rendered_content("com.example.app", Duration::from_secs(5))
-                .await
-        );
+        assert!(svc
+            .wait_for_android_rendered_content("com.example.app", Duration::from_secs(5))
+            .await
+            .unwrap());
         assert_eq!(
             *seen.lock().unwrap(),
             vec![
@@ -10249,10 +10411,10 @@ mod tests {
         })
         .await;
         let started = std::time::Instant::now();
-        assert!(
-            !svc.wait_for_android_rendered_content("com.example.app", Duration::from_millis(600))
-                .await
-        );
+        assert!(!svc
+            .wait_for_android_rendered_content("com.example.app", Duration::from_millis(600))
+            .await
+            .unwrap());
         assert!(
             started.elapsed() < Duration::from_secs(8),
             "took {:?}",
@@ -10270,10 +10432,10 @@ mod tests {
             }
         })
         .await;
-        assert!(
-            svc.wait_for_android_rendered_content("com.example.app", Duration::from_secs(5))
-                .await
-        );
+        assert!(svc
+            .wait_for_android_rendered_content("com.example.app", Duration::from_secs(5))
+            .await
+            .unwrap());
         assert_eq!(
             *seen.lock().unwrap(),
             vec!["waitForAppReady", "waitForAppReady"]
@@ -10287,10 +10449,10 @@ mod tests {
         )
         .await;
         let started = std::time::Instant::now();
-        assert!(
-            !svc.wait_for_android_rendered_content("com.example.app", Duration::from_millis(600))
-                .await
-        );
+        assert!(!svc
+            .wait_for_android_rendered_content("com.example.app", Duration::from_millis(600))
+            .await
+            .unwrap());
         assert!(started.elapsed() < Duration::from_secs(3));
     }
 
