@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { resolveProjects, validateProjects, topologicalSort, collectTransitiveDeps, findProjectsForFile, validateProjectNames, deviceSignature, allocateBucketWorkers as allocateWithPins, bucketizeProjects, pinnedBucketSignatures, workerPlanNote, devicePinWorkersConflict, platformOfSerial, scopeDevicePinToPlatform, devicesPinnedByManyBuckets, shardProjects, runIsFocused, focusProjects, targetSessionConfig, type ResolvedProject } from '../project.js';
+import { resolveProjects, validateProjects, topologicalSort, collectTransitiveDeps, findProjectsForFile, validateProjectNames, deviceSignature, allocateBucketWorkers as allocateWithPins, bucketizeProjects, pinnedBucketSignatures, workerPlanNote, devicePinWorkersConflict, platformOfSerial, scopeDevicePinToPlatform, applyDeviceFlag, devicesPinnedByManyBuckets, shardProjects, runIsFocused, focusProjects, targetSessionConfig, type ResolvedProject } from '../project.js';
 import { serializeConfig } from '../worker-protocol.js';
 import { effectiveConfigForProject, isConfigValidationError, loadConfig, type TapsmithConfig } from '../config.js';
 
@@ -1163,5 +1163,55 @@ describe('runIsFocused() / focusProjects()', () => {
     const focused = (f: string) => f === '/r/a.test.ts';
     expect(runIsFocused(suite, focused)).toBe(true);
     expect(focusProjects([all], focused)).toEqual([]);
+  });
+});
+
+// ─── applyDeviceFlag (PILOT-1558) ───
+
+describe('applyDeviceFlag', () => {
+  const IOS_UDID = '12345678-1234-1234-1234-123456789ABC';
+
+  it('overrides a project use.device pin, so the resolved project runs on the flag', () => {
+    const config = makeConfig({ projects: [{ name: 'a', use: { device: 'emulator-5600' } }] });
+    applyDeviceFlag(config, 'emulator-9999');
+    const [p] = resolveProjects(config);
+    expect(p.effectiveConfig.device).toBe('emulator-9999');
+    expect(p.deviceSignature).toContain('emulator-9999');
+  });
+
+  it('overrides the root pin and leaves unpinned projects to inherit the flag', () => {
+    const config = makeConfig({ device: 'emulator-5600', projects: [{ name: 'a' }, { name: 'b', use: { device: 'emulator-5602' } }] });
+    applyDeviceFlag(config, 'emulator-5554');
+    expect(resolveProjects(config).map((p) => p.effectiveConfig.device)).toEqual(['emulator-5554', 'emulator-5554']);
+  });
+
+  it('replaces the primary pin of a use.devices group, keeping the other members', () => {
+    const devices = [{ name: 'alice', device: 'emulator-5600' }, { name: 'bob', device: 'emulator-5602' }];
+    const config = makeConfig({ projects: [{ name: 'a', use: { devices } }] });
+    applyDeviceFlag(config, 'emulator-5554');
+    const [p] = resolveProjects(config);
+    expect(p.effectiveConfig.devices).toEqual([{ name: 'alice', device: 'emulator-5554' }, { name: 'bob', device: 'emulator-5602' }]);
+    expect(devices[0].device).toBe('emulator-5600');
+  });
+
+  it('replaces the primary pin of a root group', () => {
+    const config = makeConfig({ devices: [{ name: 'alice', device: 'emulator-5600' }, { name: 'bob' }] });
+    applyDeviceFlag(config, 'emulator-5554');
+    expect(config.devices).toEqual([{ name: 'alice', device: 'emulator-5554' }, { name: 'bob' }]);
+  });
+
+  it('leaves another platform\'s project pin alone', () => {
+    const config = makeConfig({ projects: [
+      { name: 'android', use: { platform: 'android', device: 'emulator-5600' } },
+      { name: 'ios', use: { platform: 'ios', device: IOS_UDID, simulator: 'iPhone 16' } },
+    ] });
+    applyDeviceFlag(config, 'emulator-5554');
+    expect(resolveProjects(config).map((p) => p.effectiveConfig.device)).toEqual(['emulator-5554', IOS_UDID]);
+  });
+
+  it('overrides an iOS project pin with a UDID flag', () => {
+    const config = makeConfig({ projects: [{ name: 'ios', use: { platform: 'ios', simulator: 'iPhone 16', device: 'AAAAAAAA-1234-1234-1234-123456789ABC' } }] });
+    applyDeviceFlag(config, IOS_UDID);
+    expect(resolveProjects(config)[0].effectiveConfig.device).toBe(IOS_UDID);
   });
 });

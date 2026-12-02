@@ -2882,6 +2882,8 @@ Target a specific device by its ADB serial number (or simulator UDID). This is
 mainly useful for single-device debugging or reproducing an issue on one known
 device.
 
+The flag takes precedence over the config: it replaces root `device`, every project's `use.device`, and the primary member's pin in a `devices` group (projects of the other platform keep their own pins). A serial adb does not list fails the run with a "not connected" error rather than running on the config's device.
+
 ```bash
 npx tapsmith test --device emulator-5554
 ```

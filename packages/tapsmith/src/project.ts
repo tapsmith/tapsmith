@@ -942,6 +942,35 @@ export function platformOfSerial(serial: string): 'android' | 'ios' {
 }
 
 /**
+ * Apply `--device <serial>` to a loaded config so it wins over every device pin
+ * the config declares (PILOT-1558): "the CLI flag takes precedence over the
+ * config file". Setting root `device` alone lost to a project's `use.device`
+ * and to a `use.devices` member's pin, which merge over the root, so the run
+ * silently stayed on the config's device.
+ *
+ * The flag replaces a pin only where it can apply: a project of another
+ * platform than the serial's keeps its own pin. A `use.devices` group keeps its
+ * members; the flag replaces the primary's pin, as it fills in an unpinned one.
+ * Mutates `config`, as the other flag overrides do.
+ */
+export function applyDeviceFlag(config: TapsmithConfig, serial: string): void {
+  const platform = platformOfSerial(serial);
+  config.device = serial;
+  const rootPlatform = config.platform ?? 'android';
+  const repin = (devices: TapsmithConfig['devices']): TapsmithConfig['devices'] =>
+    Array.isArray(devices) && devices[0]?.device ? [{ ...devices[0], device: serial }, ...devices.slice(1)] : devices;
+  if (rootPlatform === platform) config.devices = repin(config.devices);
+  config.projects = config.projects?.map((p) => {
+    const use = p.use;
+    if (!use || (use.platform ?? rootPlatform) !== platform) return p;
+    const next = { ...use };
+    if (use.device !== undefined) next.device = serial;
+    if (use.devices !== undefined) next.devices = repin(use.devices);
+    return { ...p, use: next };
+  });
+}
+
+/**
  * Confine a `--device` pin to the projects of the device's own platform.
  *
  * The flag is applied to the root config, so every project inherits it —
