@@ -258,8 +258,9 @@ export async function probeResetCapabilities(
 /**
  * One look at the hierarchy for a usable hooks marker: `true` seen, `false` a
  * hierarchy read without one, `undefined` the read failed (threw; with
- * `strict`, also an error response with no hierarchy, or a dump showing only a
- * system permission prompt) — which says nothing about the app, and neither
+ * `strict`, also an error response with no hierarchy; with or without it, a
+ * no-marker dump showing a system permission prompt, which hides the app's
+ * nodes and so says nothing about its hooks, PILOT-1561) — which says nothing about the app, and neither
  * confirms nor rules out the hooks.
  */
 async function readHooksMarker(ctx: SessionPreflightContext, options: { strict?: boolean } = {}): Promise<boolean | undefined> {
@@ -307,11 +308,7 @@ async function readHooksMarkerAndContent(ctx: SessionPreflightContext): Promise<
   const rendered = ctx.config.platform === 'ios'
     ? iosHierarchyHasRenderedContent(xml)
     : !!ctx.config.package && androidHierarchyHasRenderedContent(xml, ctx.config.package);
-  const seen = !!marker && marker.urlPrefix.length > 0;
-  // A permission prompt hides the app's nodes, marker included: the read says
-  // nothing about the hooks (PILOT-1561), like a failed one.
-  if (!seen && androidPermissionPromptShowing(xml)) return undefined;
-  return { seen, rendered };
+  return { seen: !!marker && marker.urlPrefix.length > 0, rendered };
 }
 
 /**

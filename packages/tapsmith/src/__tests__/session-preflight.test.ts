@@ -2243,6 +2243,19 @@ describe('session-preflight', () => {
       }
     });
 
+    it('sees a permission prompt that arrives after the first reads (PILOT-1561)', async () => {
+      const ctx = withOwner();
+      vi.mocked(ctx.device.currentPackage).mockResolvedValue('com.google.android.permissioncontroller');
+      const blank = hierarchy('<hierarchy><node package="com.android.systemui" /></hierarchy>');
+      vi.mocked(ctx.client.getUiHierarchy)
+        .mockResolvedValueOnce(blank)
+        .mockResolvedValueOnce(blank)
+        .mockResolvedValue(hierarchy('<hierarchy><node package="com.google.android.permissioncontroller" text="Allow" /></hierarchy>'));
+
+      await expect(ensureSessionReady(ctx, 'startup', undefined, { retryBackoffMs: [0] })).resolves.toBeUndefined();
+      expect(tapped(ctx)).toEqual([]);
+    });
+
     it('androidPermissionPromptShowing matches both permission controllers, and nothing else', () => {
       expect(androidPermissionPromptShowing('<node package="com.google.android.permissioncontroller" />')).toBe(true);
       expect(androidPermissionPromptShowing('<node package="com.android.permissioncontroller" />')).toBe(true);
@@ -2634,6 +2647,29 @@ describe('session-preflight', () => {
       expect(ctx.capabilities.hooksDetected).toBe(true);
     });
 
+    it('a clear reset re-reads the marker when the startup probe only saw a permission prompt (PILOT-1561)', async () => {
+      const ctx = makeContext({
+        config: { package: 'com.example.app', activity: '.MainActivity', platform: 'android' },
+      });
+      ctx.capabilities = {};
+      vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue({
+        requestId: '1',
+        hierarchyXml: '<hierarchy><node package="com.google.android.permissioncontroller" text="Allow" /></hierarchy>',
+        errorMessage: '',
+      });
+      await probeResetCapabilities(ctx, { pollMs: 0 });
+      expect(ctx.capabilities).toEqual({ hooksDetected: false });
+
+      vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue({
+        requestId: '1',
+        hierarchyXml: '<hierarchy><node package="com.example.app" text="tapsmith-hooks:1;epoch=0;url=exp://x/" /></hierarchy>',
+        errorMessage: '',
+      });
+      await executeAppReset(ctx, CLEAR_FILE, { phase: 'file reset' });
+
+      expect(ctx.capabilities.hooksDetected).toBe(true);
+    });
+
     describe('warning when @tapsmith/react-native is installed but its hooks never show up (PILOT-774)', () => {
       const NO_MARKER = '<hierarchy><node package="com.example.app" text="Home" /></hierarchy>';
       const MARKER = '<hierarchy><node package="com.example.app" text="tapsmith-hooks:1;epoch=0;url=exp://x/" /></hierarchy>';
@@ -2738,6 +2774,32 @@ describe('session-preflight', () => {
         expect(hooksNotices(ctx)).toHaveLength(1);
       });
 
+      it('does not warn when the check only saw a permission prompt hiding the app (PILOT-1561)', async () => {
+        const ctx = hookedContext(appDir({ expo: '~58.0.0', '@tapsmith/react-native': '^0.7.1' }));
+        ctx.capabilities = { hooksDetected: false };
+        // Only the check's own reads land on the prompt (the reset re-raised it).
+        const readsBeforeCheck = await countReadsBeforeCheck();
+        let calls = 0;
+        vi.mocked(ctx.client.getUiHierarchy).mockImplementation(async () => {
+          calls += 1;
+          return {
+            requestId: '1',
+            hierarchyXml: calls > readsBeforeCheck
+              ? '<hierarchy><node package="com.android.permissioncontroller" text="Allow" /></hierarchy>'
+              : NO_MARKER,
+            errorMessage: '',
+          };
+        });
+        await reset(ctx);
+        expect(calls).toBeGreaterThan(readsBeforeCheck);
+        expect(hooksNotices(ctx)).toEqual([]);
+
+        // The prompt answered, the next reset's check reads the app for real.
+        vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue({ requestId: '1', hierarchyXml: NO_MARKER, errorMessage: '' });
+        await reset(ctx);
+        expect(hooksNotices(ctx)).toHaveLength(1);
+      });
+
       it('checks after the startup launch too: a single-file session never reaches an inline reset', async () => {
         const ctx = hookedContext(appDir({ expo: '~58.0.0', '@tapsmith/react-native': '^0.7.1' }));
         ctx.capabilities = {};
@@ -2801,18 +2863,6 @@ describe('session-preflight', () => {
       await executeAppReset(ctx, CLEAR_FILE, { phase: 'file reset' });
 
       expect(ctx.capabilities.hooksDetected).toBe(false);
-    });
-
-    it('a permission prompt hiding the app is no evidence about the hooks (PILOT-1561)', async () => {
-      const ctx = makeContext();
-      vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue({
-        requestId: '1',
-        hierarchyXml: '<hierarchy><node package="com.google.android.permissioncontroller" text="Allow" /></hierarchy>',
-        errorMessage: '',
-      });
-
-      // Left unknown, not `false`: only `false` starts the missing-hooks check.
-      expect(await probeResetCapabilities(ctx, { pollMs: 300 })).toEqual({});
     });
 
     it('a probe whose every read fails records nothing (not "no hooks")', async () => {
