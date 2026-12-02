@@ -52,6 +52,7 @@ import {
 } from './locator-miss-hint.js';
 import { ANDROID_EDIT_TEXT_CLASSES, elementAccessibleName } from './accessible-name.js';
 import { ACTION_RETRY_DELAYS_MS, backoff } from './retry-schedule.js';
+import { isAgentUnreachableError } from './agent-reachability.js';
 
 // ─── Public types ───
 
@@ -468,7 +469,8 @@ export function isTransientAgentError(err: unknown): boolean {
  * `errorMessage` (`findElement(s) failed: …`). The latter covers momentary
  * agent-side faults during hierarchy churn — e.g. an exception thrown while
  * reading attributes of a node that a re-render just detached — which recover
- * on the next tick. Strict violations and user aborts are never retryable.
+ * on the next tick. Strict violations and user aborts are never retryable,
+ * and neither is an agent that stopped answering (see `agent-reachability.ts`).
  *
  * Callers keep the `lastTransientErr` pattern: when the failure persists for
  * the whole budget, the REAL error surfaces at the deadline (so session-level
@@ -479,6 +481,8 @@ export function isTransientAgentError(err: unknown): boolean {
  */
 export function isRetryableResolutionError(err: unknown): boolean {
   if (isStrictModeViolation(err) || isAbortError(err)) return false;
+  // The agent has been unreachable past its grace (PILOT-1563): final.
+  if (isAgentUnreachableError(err)) return false;
   if (isTransientAgentError(err)) return true;
   // Stale snapshots have their own dedicated handling (a pollable "not yet",
   // see isPollableNotFoundError) — keep them out of this class so a

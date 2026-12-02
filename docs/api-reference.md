@@ -1528,7 +1528,7 @@ const box = await device.getByText("Header", { exact: true }).boundingBox();
 
 ## Assertions
 
-The `expect()` function creates assertions for an `ElementHandle` or a plain value. Locator assertions auto-wait by polling until the condition is met or the timeout expires. As in Playwright, an assertion reads the screen at once, then backs off: it reads again after 100, 250 and 500 ms, then once a second.
+The `expect()` function creates assertions for an `ElementHandle` or a plain value. Locator assertions auto-wait by polling until the condition is met or the timeout expires. As in Playwright, an assertion reads the screen at once, then backs off: it reads again after 100, 250 and 500 ms, then once a second. If the device's agent stops answering (its process crashed or was stopped), an assertion, like an action, fails within about two seconds with an error that says so, instead of waiting out its timeout ([The agent stopped answering](debugging.md#the-agent-stopped-answering)).
 
 ### `expect(elementHandle: ElementHandle): TapsmithAssertions`
 

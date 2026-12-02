@@ -13,6 +13,7 @@ import * as crypto from 'node:crypto';
 import { type Selector, selectorToProto } from './selectors.js';
 import { TestAbortedError } from './abort.js';
 import { isCurrentAttemptClosed, fencedRejection } from './attempt-fence.js';
+import { AgentReachability } from './agent-reachability.js';
 import type { NetworkCaptureRoute } from './trace/types.js';
 
 // ─── Types mirroring proto messages ───
@@ -564,6 +565,12 @@ export class TapsmithGrpcClient {
    * request before the proxy is there to see it.
    */
   private _pendingCaptureStart: Promise<unknown> | null = null;
+  /**
+   * Whether locator reads have stopped reaching the on-device agent, so the
+   * poll loops can fail fast on a dead agent (PILOT-1563). One per client:
+   * Device, its locators and expect share this client.
+   */
+  private readonly _agentReachability = new AgentReachability();
 
   constructor(address: string = DEFAULT_ADDRESS) {
     this.address = address;
@@ -702,20 +709,32 @@ export class TapsmithGrpcClient {
 
   // ── RPCs ──
 
+  /**
+   * Run a locator read and pass its `errorMessage` through the agent
+   * reachability tracker: after a few seconds of reads that found no agent,
+   * the error becomes the final "agent stopped answering" one.
+   */
+  private async agentRead<T extends { errorMessage: string }>(read: () => Promise<T>): Promise<T> {
+    const startedAt = Date.now();
+    const res = await read();
+    const errorMessage = this._agentReachability.observe(res.errorMessage, startedAt);
+    return errorMessage === res.errorMessage ? res : { ...res, errorMessage };
+  }
+
   async findElement(selector: Selector, timeoutMs?: number): Promise<FindElementResponse> {
-    return this.call<FindElementResponse>('findElement', {
+    return this.agentRead(() => this.call<FindElementResponse>('findElement', {
       requestId: requestId(),
       selector: this.selectorProto(selector),
       timeoutMs: timeoutMs ?? 0,
-    });
+    }));
   }
 
   async findElements(selector: Selector, timeoutMs?: number): Promise<FindElementsResponse> {
-    return this.call<FindElementsResponse>('findElements', {
+    return this.agentRead(() => this.call<FindElementsResponse>('findElements', {
       requestId: requestId(),
       selector: this.selectorProto(selector),
       timeoutMs: timeoutMs ?? 0,
-    });
+    }));
   }
 
   /**
@@ -734,7 +753,7 @@ export class TapsmithGrpcClient {
     };
     if (options.region) request.region = options.region;
     if (options.findFirst) request.findFirst = true;
-    return this.call<ScrollStepResponse>('scrollStep', request);
+    return this.agentRead(() => this.call<ScrollStepResponse>('scrollStep', request));
   }
 
   /**
@@ -986,7 +1005,7 @@ export class TapsmithGrpcClient {
      *  every launch of `targetPackage`. Empty: resolve it. */
     launchActivity = '',
   ): Promise<ActionResponse> {
-    return this.call<ActionResponse>('startAgent', {
+    const res = await this.call<ActionResponse>('startAgent', {
       requestId: requestId(),
       targetPackage,
       agentApkPath: agentApkPath ?? '',
@@ -1001,6 +1020,9 @@ export class TapsmithGrpcClient {
       // daemon's clean, retryable failure text reaches us instead of a bare
       // DEADLINE_EXCEEDED.
     }, 240_000);
+    // A started agent answers: reads that fail after this are a new run.
+    if (res.success) this._agentReachability.reset();
+    return res;
   }
 
   async ping(): Promise<PingResponse> {
