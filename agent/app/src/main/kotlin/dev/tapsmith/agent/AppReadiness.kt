@@ -34,7 +34,11 @@ package dev.tapsmith.agent
  * a React Native app whose bundle is still loading shows only empty layouts
  * (a FrameLayout chain ending in an empty ViewGroup), as still as a finished
  * screen, and a deep link or hooks read sent then would be lost. A screen
- * whose nodes keep moving keeps the wait on content.
+ * whose nodes keep moving keeps the wait on content. A React Native app never
+ * ends on a still screen (the caller says which apps are): while its bundle
+ * loads it can also show a native splash image (react-native-splash-screen's
+ * dialog, a hand-made splash view), drawn and still, with nothing yet to take
+ * the link.
  *
  * Plain Kotlin over [Node], for the JVM unit tests; [AppReadinessProbe]
  * adapts the accessibility tree.
@@ -167,7 +171,8 @@ object AppReadiness {
     /**
      * Run [check] until it finds content, or the screen it fingerprints has
      * held still for [STILL_FOR_MS] with at least [STILL_MIN_MS] gone, or
-     * [timeoutMs] has passed; it checks at least once. A check that throws
+     * [timeoutMs] has passed; it checks at least once. With [stillCounts]
+     * false (a React Native app) only content ends it. A check that throws
      * (a window that went away mid-read) counts as "not yet" and as a change;
      * a [CommandCancelledException] ends the wait. Running out of time is an
      * answer, not an error: callers then go on.
@@ -176,6 +181,7 @@ object AppReadiness {
         timeoutMs: Long,
         clock: () -> Long,
         sleep: (Long) -> Unit,
+        stillCounts: Boolean = true,
         check: () -> Check,
     ): Outcome {
         val start = clock()
@@ -198,7 +204,7 @@ object AppReadiness {
             val screen = seen?.screen
             if (screen == null || screen != lastScreen) stillSince = now
             lastScreen = screen
-            if (screen != null && elapsed >= STILL_MIN_MS && now - stillSince >= STILL_FOR_MS) {
+            if (stillCounts && screen != null && elapsed >= STILL_MIN_MS && now - stillSince >= STILL_FOR_MS) {
                 return Outcome(true, elapsed, checks, Reason.STILL)
             }
             if (elapsed >= timeoutMs) return Outcome(false, elapsed, checks)

@@ -321,6 +321,18 @@ class AppReadinessTest {
     }
 
     @Test
+    fun `a React Native app is never ready on a still screen, only on content`() {
+        // Its native splash image is drawn and still while the bundle loads.
+        var now = 0L
+        val outcome =
+            AppReadiness.await(timeoutMs = 3_000, clock = { now }, sleep = { now += it }, stillCounts = false) {
+                AppReadiness.Check(content = now >= 2_500, screen = 42L)
+            }
+        assertEquals(AppReadiness.Reason.CONTENT, outcome.reason)
+        assertEquals(2_500L, outcome.elapsedMs)
+    }
+
+    @Test
     fun `a budget below the minimum never ends on a still screen`() {
         var now = 0L
         val outcome =

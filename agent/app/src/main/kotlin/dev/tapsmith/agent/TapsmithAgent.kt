@@ -87,6 +87,11 @@ class TapsmithAgent : Instrumentation() {
             )
         val actionExecutor = ActionExecutor(device, this, occlusionGuard, input)
         val hierarchyDumper = HierarchyDumper(device, this, elementFinder::composeShapeOf) { elementFinder.rowNameOf(it, fresh = true) }
+        val reactNativeApps =
+            ReactNativeApps(
+                apkPathsOf = { pkg -> ReactNativeApps.parsePmPath(device.executeShellCommand("pm path $pkg")) },
+                log = { message, e -> Log.w(TAG, message, e) },
+            )
         val commandHandler =
             CommandHandler(
                 context = targetContext,
@@ -95,7 +100,10 @@ class TapsmithAgent : Instrumentation() {
                 actionExecutor = actionExecutor,
                 waitEngine = waitEngine,
                 hierarchyDumper = hierarchyDumper,
-                appReadiness = AppReadinessProbe(this),
+                appReadiness =
+                    AppReadinessProbe(this) { pkg ->
+                        reactNativeApps.isReactNative(pkg)
+                    },
                 systemDialogs = systemDialogs,
             )
 

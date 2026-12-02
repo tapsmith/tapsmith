@@ -13,6 +13,8 @@ import android.view.accessibility.AccessibilityNodeInfo
  */
 class AppReadinessProbe(
     private val instrumentation: Instrumentation,
+    /** Whether a package is a React Native app, which only content makes ready. */
+    private val isReactNative: (String) -> Boolean,
 ) {
     companion object {
         private const val TAG = "TapsmithReady"
@@ -52,6 +54,7 @@ class AppReadinessProbe(
                 timeoutMs = timeoutMs,
                 clock = SystemClock::uptimeMillis,
                 sleep = CommandCancellation::sleep,
+                stillCounts = !isReactNative(packageName),
             ) { check(packageName) }
         Log.d(
             TAG,
