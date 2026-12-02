@@ -943,7 +943,7 @@ export function platformOfSerial(serial: string): 'android' | 'ios' {
 
 /**
  * Apply `--device <serial>` to a loaded config so it wins over every device pin
- * the config declares (PILOT-1558): "the CLI flag takes precedence over the
+ * the config declares: "the CLI flag takes precedence over the
  * config file". Setting root `device` alone lost to a project's `use.device`
  * and to a `use.devices` member's pin, which merge over the root, so the run
  * silently stayed on the config's device.
