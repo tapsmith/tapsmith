@@ -2613,7 +2613,8 @@ impl TapsmithServiceImpl {
     /// app's screen is on top ([`android_task_without_app`]), the app is
     /// started again on a cleared task, as the reset rungs start it. Ordinary
     /// launches pay nothing for this: a cold start creates its task, and a
-    /// running app answers the one `pidof`.
+    /// running app answers the one `pidof` (or, when its activities run in
+    /// a process of another name, the activity manager's process list).
     async fn android_launcher_start(
         &self,
         serial: &str,
@@ -2626,7 +2627,8 @@ impl TapsmithServiceImpl {
         if !am_start_reused_task(&output) {
             return Ok(());
         }
-        let running = android_app_running(serial, package_name).await;
+        let running =
+            android_app_has_process(serial, package_name, ANDROID_APP_PROCESS_PROBE_TIMEOUT).await;
         let resumed = if running == Some(false) {
             android_resumed_component(serial).await
         } else {
@@ -7472,24 +7474,113 @@ async fn android_app_running(serial: &str, package_name: &str) -> Option<bool> {
     Some(!out.trim().is_empty())
 }
 
+/// What [`android_app_process_cmd`] prints when `pidof` found the app's
+/// default process.
+const ANDROID_PIDOF_HIT: &str = "tapsmith-pidof-hit";
+
+/// The command that tells whether `package_name` has a process under any
+/// process name. `pidof` only finds the default one, named after the
+/// package; an app whose activities run in another process
+/// (`android:process=":ui"`, or a global name) has none by that name while it
+/// runs. So when `pidof` finds nothing, the activity manager's process list,
+/// filtered to processes hosting the package, answers instead
+/// ([`dumpsys_lists_app_process`]). A running app with the default process
+/// costs the one `pidof`.
+fn android_app_process_cmd(package_name: &str) -> String {
+    format!(
+        "pidof {package_name} >/dev/null 2>&1 && echo {ANDROID_PIDOF_HIT} \
+         || dumpsys activity processes {package_name}"
+    )
+}
+
+/// Read [`android_app_process_cmd`]'s output: `None` when it is neither
+/// `pidof`'s hit nor the activity manager's process dump.
+///
+/// `dumpsys activity processes <package>` lists each live process hosting the
+/// package as `*APP* UID <uid> ProcessRecord{<hash> <pid>:<name>/<user>}`
+/// (`*PERS*` for a persistent one). Lines it prints unfiltered, such as
+/// `mHomeProcess: ProcessRecord{…}` for the launcher, don't count, nor does a
+/// record whose process has no pid yet.
+fn dumpsys_lists_app_process(output: &str) -> Option<bool> {
+    if output.lines().any(|line| line.trim() == ANDROID_PIDOF_HIT) {
+        return Some(true);
+    }
+    if !output.contains("ACTIVITY MANAGER RUNNING PROCESSES") {
+        return None;
+    }
+    let listed = output.lines().map(str::trim).any(|line| {
+        let Some(rest) = line.strip_prefix('*') else {
+            return false;
+        };
+        let Some((tag, record)) = rest.split_once('*') else {
+            return false;
+        };
+        if tag.is_empty() || !tag.chars().all(|c| c.is_ascii_alphabetic()) {
+            return false;
+        }
+        let Some((_, after)) = record.split_once("ProcessRecord{") else {
+            return false;
+        };
+        after
+            .split_whitespace()
+            .nth(1)
+            .and_then(|pid_and_name| pid_and_name.split_once(':'))
+            .and_then(|(pid, _)| pid.parse::<u32>().ok())
+            .is_some_and(|pid| pid > 0)
+    });
+    Some(listed)
+}
+
+/// Whether `package_name` has a process on `serial` under any process name
+/// ([`android_app_process_cmd`]), answered within `timeout`; `None` when it
+/// can't be told.
+async fn android_app_has_process(
+    serial: &str,
+    package_name: &str,
+    timeout: Duration,
+) -> Option<bool> {
+    let output =
+        adb::shell_lenient_with_timeout(serial, &android_app_process_cmd(package_name), timeout)
+            .await
+            .ok()?;
+    dumpsys_lists_app_process(&output)
+}
+
+/// How long one [`android_app_has_process`] check may take.
+const ANDROID_APP_PROCESS_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// How long an app started on a cleared task has to show a process.
 const ANDROID_APP_PROCESS_START_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long to pause between checks while waiting for a process.
+const ANDROID_APP_PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(100);
+
 /// Wait up to [`ANDROID_APP_PROCESS_START_TIMEOUT`] for `package_name` to
 /// have a process: `false` when it was seen not running until the end,
-/// `true` when it started or `pidof` could not answer.
+/// `true` when it started or a check could not answer. Each check gets only
+/// what is left of the wait, so a stalled `adb` can't stretch it.
 async fn android_app_process_started(serial: &str, package_name: &str) -> bool {
     let deadline = tokio::time::Instant::now() + ANDROID_APP_PROCESS_START_TIMEOUT;
     loop {
-        match android_app_running(serial, package_name).await {
+        let Some(remaining) = remaining_budget(deadline, tokio::time::Instant::now()) else {
+            return false;
+        };
+        match android_app_has_process(serial, package_name, remaining).await {
             Some(false) => {}
             Some(true) | None => return true,
         }
-        if tokio::time::Instant::now() >= deadline {
+        let Some(remaining) = remaining_budget(deadline, tokio::time::Instant::now()) else {
             return false;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        };
+        tokio::time::sleep(ANDROID_APP_PROCESS_POLL_INTERVAL.min(remaining)).await;
     }
+}
+
+/// What is left of a wait ending at `deadline`, at `now`; `None` once it is
+/// spent.
+fn remaining_budget(deadline: tokio::time::Instant, now: tokio::time::Instant) -> Option<Duration> {
+    let remaining = deadline.saturating_duration_since(now);
+    (!remaining.is_zero()).then_some(remaining)
 }
 
 /// The launcher intent of [`android_launcher_intent_cmd`] on a cleared task:
@@ -10838,6 +10929,82 @@ mod tests {
         );
         assert_eq!(
             android_task_without_app("com.example.app", Some(false), None),
+            None
+        );
+    }
+
+    #[test]
+    fn the_app_process_check_falls_back_from_pidof_to_the_packages_process_list() {
+        assert_eq!(
+            android_app_process_cmd("com.example.app"),
+            "pidof com.example.app >/dev/null 2>&1 && echo tapsmith-pidof-hit \
+             || dumpsys activity processes com.example.app"
+        );
+    }
+
+    #[test]
+    fn an_app_has_a_process_under_any_process_name() {
+        // `pidof` found the default process.
+        assert_eq!(
+            dumpsys_lists_app_process("tapsmith-pidof-hit\n"),
+            Some(true)
+        );
+        // Launcher activity in `android:process=":ui"`: no process named
+        // after the package, one hosting it (API 36 emulator, PILOT-1562).
+        let ui_process = "ACTIVITY MANAGER RUNNING PROCESSES (dumpsys activity processes)\n  \
+             All known processes:\n  \
+             *APP* UID 10220 ProcessRecord{93b77ed 3514:dev.p1562.ui:ui/u0a220}\n    \
+             user #0 uid=10220 gids={50220, 20220, 9997}\n    packageList={dev.p1562.ui}\n  \
+             mHomeProcess: ProcessRecord{76c88aa 1011:com.google.android.apps.nexuslauncher/u0a182}\n  \
+             PID mappings:\n    PID #3514: ProcessRecord{93b77ed 3514:dev.p1562.ui:ui/u0a220}\n";
+        assert_eq!(dumpsys_lists_app_process(ui_process), Some(true));
+        // A globally named process, and a persistent one.
+        assert_eq!(
+            dumpsys_lists_app_process(
+                "ACTIVITY MANAGER RUNNING PROCESSES (dumpsys activity processes)\n  \
+                 *APP* UID 10221 ProcessRecord{1a2b3c 4100:com.example.shell/u0a221}\n"
+            ),
+            Some(true)
+        );
+        assert_eq!(
+            dumpsys_lists_app_process(
+                "ACTIVITY MANAGER RUNNING PROCESSES (dumpsys activity processes)\n  \
+                 *PERS* UID 1000 ProcessRecord{1a2b3c 900:com.example.app/1000}\n"
+            ),
+            Some(true)
+        );
+        // Stopped: only the launcher's unfiltered home-process line.
+        let stopped = "ACTIVITY MANAGER RUNNING PROCESSES (dumpsys activity processes)\n  \
+             OOM levels:\n    -900: SYSTEM_ADJ (   73,728K)\n  \
+             mHomeProcess: ProcessRecord{76c88aa 1011:com.google.android.apps.nexuslauncher/u0a182}\n";
+        assert_eq!(dumpsys_lists_app_process(stopped), Some(false));
+        // A record whose process has no pid yet is not a running process.
+        assert_eq!(
+            dumpsys_lists_app_process(
+                "ACTIVITY MANAGER RUNNING PROCESSES (dumpsys activity processes)\n  \
+                 *APP* UID 10220 ProcessRecord{93b77ed 0:dev.p1562.ui:ui/u0a220}\n"
+            ),
+            Some(false)
+        );
+        // Neither answer: can't be told.
+        assert_eq!(dumpsys_lists_app_process(""), None);
+        assert_eq!(
+            dumpsys_lists_app_process("Can't find service: activity\n"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_process_wait_gives_each_check_only_what_is_left() {
+        let start = tokio::time::Instant::now();
+        let deadline = start + Duration::from_secs(10);
+        assert_eq!(
+            remaining_budget(deadline, start + Duration::from_millis(9_700)),
+            Some(Duration::from_millis(300))
+        );
+        assert_eq!(remaining_budget(deadline, deadline), None);
+        assert_eq!(
+            remaining_budget(deadline, deadline + Duration::from_secs(30)),
             None
         );
     }
