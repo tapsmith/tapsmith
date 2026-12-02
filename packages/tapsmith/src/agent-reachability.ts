@@ -65,6 +65,8 @@ export class AgentReachability {
   private _since: number | undefined;
   /** When the latest failed read of that run answered. */
   private _last: number | undefined;
+  /** When the tracker was last reset: the agent answered, or was restarted. */
+  private _resetAt: number | undefined;
 
   constructor(private readonly _now: () => number = Date.now) {}
 
@@ -77,6 +79,12 @@ export class AgentReachability {
     if (!isAgentUnreachableMessage(errorMessage)) {
       // The agent answered (a match, a miss, or an error of its own).
       this.reset();
+      return errorMessage;
+    }
+    if (this._resetAt !== undefined && startedAt < this._resetAt) {
+      // Sent before the agent last answered or was restarted (reads can
+      // overlap: or() and and() read both sides at once), so its failure says
+      // nothing about whether the agent is still there. Later reads decide.
       return errorMessage;
     }
     const now = this._now();
@@ -95,5 +103,6 @@ export class AgentReachability {
   reset(): void {
     this._since = undefined;
     this._last = undefined;
+    this._resetAt = this._now();
   }
 }

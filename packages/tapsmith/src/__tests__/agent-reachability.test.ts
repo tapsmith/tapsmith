@@ -102,6 +102,34 @@ describe('AgentReachability', () => {
     t.reach.reset();
     expect(t.read()).toBe(DEAD);
   });
+
+  it('does not let a read sent before the last reset start a run', () => {
+    // Two reads in flight at once (or(), and()): one answers, then the other,
+    // sent before that answer, fails slowly. The agent answered in between.
+    let now = 1_000_000;
+    const reach = new AgentReachability(() => now);
+    const slowStarted = now;
+    now += 100;
+    expect(reach.observe('', now - 50)).toBe('');
+    now += 2_400;
+    expect(reach.observe(DEAD, slowStarted)).toBe(DEAD);
+    // Reads sent after the answer still count, from their own start.
+    const next = now;
+    now += 50;
+    expect(reach.observe(DEAD, next)).toBe(DEAD);
+    now += AGENT_UNREACHABLE_GRACE_MS;
+    expect(reach.observe(DEAD, now - 50)).toContain(AGENT_UNREACHABLE_SIGNATURE);
+  });
+
+  it('does not let a read sent before reset() extend a run', () => {
+    const t = tracker();
+    t.read();
+    t.advance(1_000);
+    const stale = 1_000_000;
+    t.reach.reset();
+    t.advance(1_500);
+    expect(t.reach.observe(DEAD, stale)).toBe(DEAD);
+  });
 });
 
 describe('the final agent error', () => {
