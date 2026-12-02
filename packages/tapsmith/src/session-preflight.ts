@@ -258,8 +258,10 @@ export async function probeResetCapabilities(
 /**
  * One look at the hierarchy for a usable hooks marker: `true` seen, `false` a
  * hierarchy read without one, `undefined` the read failed (threw; with
- * `strict`, also an error response with no hierarchy) — which says
- * nothing about the app, and neither confirms nor rules out the hooks.
+ * `strict`, also an error response with no hierarchy; with or without it, a
+ * no-marker dump showing a system permission prompt, which hides the app's
+ * nodes and so says nothing about its hooks, PILOT-1561) — which says nothing about the app, and neither
+ * confirms nor rules out the hooks.
  */
 async function readHooksMarker(ctx: SessionPreflightContext, options: { strict?: boolean } = {}): Promise<boolean | undefined> {
   try {
@@ -271,7 +273,10 @@ async function readHooksMarker(ctx: SessionPreflightContext, options: { strict?:
     // app whose startup dumps all failed.
     if (options.strict && (h.errorMessage || !h.hierarchyXml)) return undefined;
     const marker = parseHooksMarker(h.hierarchyXml);
-    if (!marker?.urlPrefix) return false;
+    if (!marker?.urlPrefix) {
+      // A permission prompt hides the app's nodes, marker included: no read of the app.
+      return androidPermissionPromptShowing(h.hierarchyXml) ? undefined : false;
+    }
     recordMarkerCapabilities(ctx, marker);
     return true;
   } catch {
@@ -1995,7 +2000,7 @@ function devLooker(ctx: DevClientContext, pkg: string): () => Promise<DevLook | 
     const screen = devClientScreen(xml);
     if (screen) return { screen, rendered: false };
     // Android's permission prompt hides the app's own nodes: the app is up.
-    if (/\bpackage="com\.(google\.)?android\.permissioncontroller"/.test(xml)) return { rendered: true };
+    if (androidPermissionPromptShowing(xml)) return { rendered: true };
     // Expo's floating tools button and Android's launch icon are up before the
     // app is: alone, they are not its content.
     const content = xml.replace(/\b(text|content-desc|label|identifier)="(Tools|gearshape\.fill|Application icon)"/g, '$1=""');
@@ -2337,13 +2342,13 @@ async function waitForAndroidAppHierarchy(
   // dump underneath one, so "app present" alone would let the tests start
   // behind it.
   if (!(await clearBlockingDialog(ctx, hierarchyXml, dialogs))) {
-    if (hierarchyContainsPackage(hierarchyXml, packageName)) return;
+    if (androidAppIsUp(hierarchyXml, packageName)) return;
 
     if (isAndroidSystemOverlay(hierarchyXml)) {
       const dismissedHierarchy = await dismissAndroidSystemOverlay(ctx, packageName);
       if (dismissedHierarchy) {
         hierarchyXml = dismissedHierarchy;
-        if (hierarchyContainsPackage(hierarchyXml, packageName)) return;
+        if (androidAppIsUp(hierarchyXml, packageName)) return;
       }
     }
   }
@@ -2356,12 +2361,12 @@ async function waitForAndroidAppHierarchy(
       // The dialog can arrive after the launch (a launcher ANR on a cold
       // emulator): clear it and keep waiting within the deadline.
       if (await clearBlockingDialog(ctx, hierarchyXml, dialogs)) continue;
-      if (hierarchyContainsPackage(hierarchyXml, packageName)) return;
+      if (androidAppIsUp(hierarchyXml, packageName)) return;
       if (isAndroidSystemOverlay(hierarchyXml)) {
         const dismissedHierarchy = await dismissAndroidSystemOverlay(ctx, packageName);
         if (dismissedHierarchy) {
           hierarchyXml = dismissedHierarchy;
-          if (hierarchyContainsPackage(hierarchyXml, packageName)) return;
+          if (androidAppIsUp(hierarchyXml, packageName)) return;
         }
       }
     } catch (err) {
@@ -2415,6 +2420,23 @@ function androidAlertTitle(hierarchyXml: string): string | undefined {
     if (match?.[1]) return match[1];
   }
   return undefined;
+}
+
+/**
+ * Whether the hierarchy holds a system runtime-permission prompt (AOSP's
+ * `com.android.permissioncontroller` or Google's `com.google.android...`).
+ * An app that requests a permission as it starts is up behind it, and the
+ * prompt hides its own nodes, so the session's readiness checks count the
+ * prompt as the app (the test answers it, e.g. `device.grantPermission`). The
+ * agent's AppReadiness and the daemon's dump fallback apply the same rule.
+ */
+export function androidPermissionPromptShowing(hierarchyXml: string): boolean {
+  return /\bpackage="com\.(google\.)?android\.permissioncontroller"/.test(hierarchyXml);
+}
+
+/** The configured app's own nodes, or the permission prompt it raised, are on screen. */
+function androidAppIsUp(hierarchyXml: string, packageName: string): boolean {
+  return hierarchyContainsPackage(hierarchyXml, packageName) || androidPermissionPromptShowing(hierarchyXml);
 }
 
 function hierarchyContainsPackage(hierarchyXml: string, packageName: string): boolean {
