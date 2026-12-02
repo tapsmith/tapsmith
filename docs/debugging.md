@@ -345,6 +345,16 @@ Error: 14 UNAVAILABLE: failed to connect to all addresses
 3. Check that no other process is using port 50051 (the default daemon port)
 4. If using a custom `daemonAddress`, verify the daemon is running at that address
 
+### The agent stopped answering
+
+```
+findElements failed: The Tapsmith agent on the device stopped answering (no answer for 2.9s); it may have crashed or been stopped. Failed to connect to agent socket: the agent closed the connection without answering (not listening yet, or its process is gone)
+```
+
+**What happened:** The on-device agent that reads the screen and performs actions is gone: its process crashed, was killed (for example by `adb shell am force-stop dev.tapsmith.agent`, or by Android under memory pressure). An assertion or action fails with this error, however long its timeout, once its reads have been failing to reach the agent for two seconds, counted from when the first of them was sent, since waiting longer cannot bring the agent back. The two seconds decide when a failure is final, not how long a read can take: one read can spend up to several seconds trying to connect before it fails, and if it alone spans the two seconds, its failure is final. A shorter failure that is followed by a read that reaches the agent is retried as usual.
+
+**Fixes:** Tapsmith recovers the session and runs the file again (see [When the device session breaks](#when-the-device-session-breaks)), so a one-off crash costs one retry. If it keeps happening, look in the device log for why the agent stopped (`adb logcat`, around the time of the failure), and check that nothing in the test or the app stops `dev.tapsmith.agent`.
+
 ### The agent refused the connection
 
 ```
