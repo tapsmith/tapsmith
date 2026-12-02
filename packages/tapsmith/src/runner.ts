@@ -3418,8 +3418,10 @@ async function runSuiteContext(
           const hasBeforeEachWork =
             !!opts.beforeEachTest || !!primary || allBeforeEach.length > 0 || hasTestScopedFixtures;
           // Per-test app reset (appResetScope: 'test'). Runs on every attempt
-          // so a retry genuinely starts from the declared state; retries
-          // deliver the warm hook cold (see _setForceColdDeepLinks above).
+          // so a retry genuinely starts from the declared state. Where cold
+          // delivery exists (an iOS simulator, not an expo-dev-client build)
+          // a retry delivers the warm hook cold (see _setForceColdDeepLinks
+          // above); elsewhere it is delivered warm.
           // It records into its own APP RESET group, ahead of BEFORE EACH,
           // so the hooks group holds only the user's code. The reset itself
           // ends with a session readiness check, so it needs no prior
