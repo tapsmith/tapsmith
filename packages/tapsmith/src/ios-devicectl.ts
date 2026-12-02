@@ -61,18 +61,7 @@ export interface PhysicalDeviceInfo {
  * is not available (older Xcode, no Core Device services).
  */
 export function listPhysicalDevices(): PhysicalDeviceInfo[] {
-  const scratch = scratchJsonPath('list-devices');
-  try {
-    execFileSync('xcrun', ['devicectl', 'list', 'devices', '--json-output', scratch], {
-      stdio: ['ignore', 'ignore', 'ignore'],
-      timeout: 15_000,
-    });
-  } catch {
-    // devicectl prints provisioning warnings to stderr on unpaired devices but
-    // still produces valid JSON in the file. Swallow and try reading the file.
-  }
-
-  return readDeviceListScratch(scratch);
+  return listPhysicalDevicesChecked() ?? [];
 }
 
 /**
@@ -108,6 +97,10 @@ function readDeviceListScratchChecked(scratch: string): PhysicalDeviceInfo[] | u
   }
 
   try {
+    // A failed devicectl still writes its JSON (`{"info":{"outcome":"failed"}…}`),
+    // with no device list: that is a failure, not an empty list.
+    const devices = ((JSON.parse(raw) as { result?: { devices?: unknown } } | null)?.result)?.devices;
+    if (!Array.isArray(devices)) return undefined;
     return parseDevicectlDeviceList(raw);
   } catch {
     return undefined;
