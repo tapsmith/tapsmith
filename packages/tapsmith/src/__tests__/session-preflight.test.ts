@@ -2224,6 +2224,11 @@ describe('session-preflight', () => {
       // The prompt hides the app's own nodes; the run used to abort after 60 s.
       for (const pkg of ['com.google.android.permissioncontroller', 'com.android.permissioncontroller']) {
         const ctx = withOwner();
+        // On a device the prompt is the resumed activity, so the session takes
+        // the relaunch branch (the prompt hides the app's nodes) and then waits
+        // for the app's hierarchy. It must neither tap nor press back (which
+        // would deny the prompt).
+        vi.mocked(ctx.device.currentPackage).mockResolvedValue(pkg);
         const prompt = hierarchy(
           `<hierarchy><node package="com.android.systemui" /><node package="${pkg}" text="Allow" /></hierarchy>`,
         );
@@ -2232,6 +2237,8 @@ describe('session-preflight', () => {
           .mockResolvedValue(prompt);
 
         await expect(ensureSessionReady(ctx, 'startup', undefined, { retryBackoffMs: [0] })).resolves.toBeUndefined();
+        expect(ctx.device.launchApp).toHaveBeenCalledTimes(1);
+        expect(ctx.device.pressBack).not.toHaveBeenCalled();
         expect(tapped(ctx)).toEqual([]);
       }
     });
