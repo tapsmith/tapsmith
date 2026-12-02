@@ -58,6 +58,7 @@ function makeContext(overrides: Partial<Parameters<typeof ensureSessionReady>[0]
     label: 'Worker 0 (emulator-5554)',
     notices: [] as import('../session-preflight.js').PreflightNotice[],
     relaunches: { count: 0 },
+    freshInAppReset: { pending: false },
     config: { package: 'com.example.app', activity: '.MainActivity' },
     device,
     client,
@@ -195,7 +196,8 @@ describe('session-preflight', () => {
 
     await expect(ensureSessionReady(ctx, 'before test', undefined, { onRecovery })).resolves.toBeUndefined();
 
-    expect(ctx.device.launchApp).toHaveBeenCalledWith('com.example.app');
+    // Without an idle wait, which an animating screen would hold for 10 s (PILOT-1553).
+    expect(ctx.device.launchApp).toHaveBeenCalledWith('com.example.app', { waitForIdle: false });
     expect(onRecovery).not.toHaveBeenCalled();
     expect(ctx.device.startAgent).not.toHaveBeenCalled();
   });
@@ -303,6 +305,15 @@ describe('session-preflight', () => {
     });
   });
 
+  it('an iOS restore keeps the daemon\'s relaunch wait', async () => {
+    const ctx = makeContext({ config: { package: 'com.example.app', platform: 'ios' } });
+    vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(iosHierarchy);
+
+    await executeAppReset(ctx, { ...CLEAR_FILE, appState: '/abs/auth.tar.gz' }, { phase: 'file reset' });
+
+    expect(ctx.device.restartApp).toHaveBeenCalledWith('com.example.app', undefined);
+  });
+
   it('restore policy never clears app data (appState restore owns isolation)', async () => {
     // Regression: a scope that restores a non-empty appState must NOT pm-clear
     // first. On Android pm clear wipes the AndroidKeyStore keys that decrypt
@@ -314,7 +325,9 @@ describe('session-preflight', () => {
 
     expect(ctx.device.clearAppData).not.toHaveBeenCalled();
     expect(ctx.device.restoreAppState).toHaveBeenCalledWith('com.example.app', '/abs/auth.tar.gz');
-    expect(ctx.device.restartApp).toHaveBeenCalledWith('com.example.app');
+    // On Android without an idle wait, which an animating screen would hold
+    // for 10 s (PILOT-1553); the readiness check and render wait follow.
+    expect(ctx.device.restartApp).toHaveBeenCalledWith('com.example.app', { waitForIdle: false });
     expect(report).toMatchObject({ origin: 'inline', modeUsed: 'restore', fellBack: false });
     expect(report.steps.map((s) => s.name)).toEqual(['restoreAppState', 'restartApp', 'ensureSessionReady', 'waitForAppReady']);
   });
@@ -1463,8 +1476,8 @@ describe('session-preflight', () => {
     const report = await executeAppReset(ctx, WARM_TEST, { phase: 'before test' });
 
     expect(report.steps.map((s) => s.name)).not.toContain('settle');
-    // ensureSessionReady's own idle wait is the only one.
-    expect(ctx.device.waitForIdle).toHaveBeenCalledTimes(1);
+    // Nor does the readiness check after it (PILOT-1554).
+    expect(ctx.device.waitForIdle).not.toHaveBeenCalled();
   });
   it('dismisses system overlay via pressBack when app is underneath', async () => {
     const ctx = makeContext();
@@ -3111,5 +3124,116 @@ describe('collectAnsweredSystemDialogs (PILOT-977)', () => {
         stderr.mockRestore();
       }
     });
+  });
+});
+
+describe('the idle settle after an acknowledged in-app reset (PILOT-1554)', () => {
+  const hooked = (overrides: Partial<Parameters<typeof makeContext>[0]> = {}) => {
+    const ctx = makeContext(overrides);
+    ctx.capabilities = { hooksDetected: true, hooksUrlPrefix: 'app:///' };
+    return ctx;
+  };
+  const acknowledged = () => resetResult('warm', { hooksDetected: true, targetReached: true });
+
+  it('a readiness check right after one skips its idle settle, and clears the flag', async () => {
+    const ctx = makeContext();
+    ctx.freshInAppReset.pending = true;
+
+    await ensureSessionReady(ctx, 'before test');
+
+    expect(ctx.device.waitForIdle).not.toHaveBeenCalled();
+    expect(ctx.client.getUiHierarchy).toHaveBeenCalled();
+    expect(ctx.freshInAppReset.pending).toBe(false);
+  });
+
+  it('any other readiness check still settles', async () => {
+    const ctx = makeContext();
+
+    await ensureSessionReady(ctx, 'before test');
+
+    expect(ctx.device.waitForIdle).toHaveBeenCalledExactlyOnceWith(1_000);
+  });
+
+  it('a check that recovers the session settles the relaunched app', async () => {
+    const ctx = makeContext();
+    ctx.freshInAppReset.pending = true;
+    vi.mocked(ctx.client.ping).mockRejectedValueOnce(new Error('UNAVAILABLE: connection dropped'));
+
+    await ensureSessionReady(ctx, 'before test', undefined, { retryBackoffMs: [0] });
+
+    expect(ctx.device.waitForIdle).toHaveBeenCalledExactlyOnceWith(1_000);
+    expect(ctx.freshInAppReset.pending).toBe(false);
+  });
+
+  it('a check that throws leaves no skip for a later one', async () => {
+    const ctx = makeContext();
+    ctx.freshInAppReset.pending = true;
+    vi.mocked(ctx.client.ping).mockRejectedValue(new Error('UNAVAILABLE: connection dropped'));
+
+    await expect(ensureSessionReady(ctx, 'before test', 1)).rejects.toThrow();
+
+    expect(ctx.freshInAppReset.pending).toBe(false);
+  });
+
+  it('a hooks-acknowledged warm reset checks the session without settling, and says it ended on its fresh screen', async () => {
+    const ctx = hooked();
+    vi.mocked(ctx.device._resetApp).mockResolvedValueOnce(acknowledged());
+
+    const report = await executeAppReset(ctx, WARM_TEST, { phase: 'before test' });
+
+    expect(report.steps.map((s) => s.name)).toContain('ensureSessionReady');
+    expect(ctx.device.waitForIdle).not.toHaveBeenCalled();
+    expect(report).toMatchObject({ modeUsed: 'warm', inAppReset: true, endsOnFreshRender: true });
+    expect(ctx.freshInAppReset.pending).toBe(false);
+  });
+
+  it('a restart or clear rung still settles, and does not end on a fresh render', async () => {
+    for (const mode of ['restart', 'clear'] as const) {
+      const ctx = hooked();
+      vi.mocked(ctx.device._resetApp).mockResolvedValueOnce(resetResult(mode));
+      vi.mocked(ctx.client.waitForAppReady).mockResolvedValue({ requestId: '1', ready: true, supported: true });
+
+      const report = await executeAppReset(ctx, { mode, scope: 'test' }, { phase: 'before test' });
+
+      expect(ctx.device.waitForIdle).toHaveBeenCalledWith(1_000);
+      expect(report.endsOnFreshRender).toBeUndefined();
+    }
+  });
+
+  it('a legacy resetAppDeepLink warm reset, with no acknowledgement, still settles', async () => {
+    const ctx = makeContext({ config: { package: 'com.example.app', resetAppDeepLink: 'app://reset' } });
+    vi.mocked(ctx.device._resetApp).mockResolvedValueOnce(resetResult('warm'));
+
+    const report = await executeAppReset(ctx, WARM_TEST, { phase: 'before test' });
+
+    // The configured settle, then the readiness check's own.
+    expect(ctx.device.waitForIdle).toHaveBeenCalledWith(1_000);
+    expect(report.endsOnFreshRender).toBeUndefined();
+  });
+
+  it('a warm reset followed by a start-route link does not end on its fresh render', async () => {
+    const ctx = hooked();
+    // The route is outside the hooks' URL prefix, so it is opened afterwards.
+    vi.mocked(ctx.device._resetApp).mockResolvedValueOnce(resetResult('warm', { hooksDetected: true, targetReached: false }));
+
+    const report = await executeAppReset(ctx, { ...WARM_TEST, route: 'other://settings' }, { phase: 'before test' });
+
+    expect(ctx.device.openDeepLink).toHaveBeenCalledExactlyOnceWith('other://settings');
+    expect(report).toMatchObject({ inAppReset: true });
+    expect(report.endsOnFreshRender).toBeUndefined();
+  });
+
+  it('a warm reset whose app the readiness check had to relaunch does not end on its fresh render', async () => {
+    const ctx = hooked();
+    vi.mocked(ctx.device._resetApp).mockResolvedValueOnce(acknowledged());
+    vi.mocked(ctx.device.currentPackage).mockResolvedValueOnce('com.android.launcher');
+    vi.mocked(ctx.client.getUiHierarchy).mockResolvedValueOnce({
+      requestId: '1', hierarchyXml: '<hierarchy><node package="com.android.launcher" text="Apps" /></hierarchy>', errorMessage: '',
+    });
+
+    const report = await executeAppReset(ctx, WARM_TEST, { phase: 'before test' });
+
+    expect(ctx.relaunches.count).toBeGreaterThan(0);
+    expect(report.endsOnFreshRender).toBeUndefined();
   });
 });

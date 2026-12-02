@@ -258,8 +258,9 @@ What to expect while you iterate:
   in-app hooks is cleared and relaunched for every test file, so it pays this once per file.
   Mount [`<TapsmithTestHooks>`](warm-reset.md) and resets happen inside the running app
   instead, about a second each, with no relaunch and no bundle reload. A few things still
-  relaunch: every `appResetColdEvery`-th reset, a retry, a saved `appState` restore, and
-  `device.restartApp()`.
+  relaunch: every `appResetColdEvery`-th reset, a saved `appState` restore, and
+  `device.restartApp()`. A retry relaunches too, but only on an iOS simulator, and not
+  for an Expo development build (`expo-dev-client`), whose retries stay warm.
 - **Fast Refresh applies your edits while tests run.** Saving a file re-renders the app,
   so a test running at that moment can see its screen change under it. Save between runs.
   Watch mode re-runs when a test file changes, not when app code does.

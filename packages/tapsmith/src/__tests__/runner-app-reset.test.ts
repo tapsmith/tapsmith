@@ -96,6 +96,7 @@ function makeOpts(d: ReturnType<typeof makeDevice>, config: TapsmithConfig, extr
     client: d.client as unknown as SessionPreflightContext['client'],
     notices: [],
     relaunches: { count: 0 },
+    freshInAppReset: { pending: false },
   };
   return {
     config,
@@ -384,6 +385,65 @@ describe('runner app reset (declared isolation)', () => {
       const ctx = popContext();
       await runSuiteContext(ctx, '', [], [], makeOpts(d, makeConfig({ appReset: 'none' })));
       expect(d.device.waitForIdle).toHaveBeenCalledWith(1_000);
+    });
+  });
+
+  describe('the readiness check right after an acknowledged in-app reset (PILOT-1554)', () => {
+    // The hooks acknowledge a warm reset in the same commit that remounts the
+    // app, so its screen is freshly rendered: the embedder's readiness check
+    // that follows a per-test reset skips its idle settle there.
+    function warmRun(scope: 'test' | 'file', hooksDetected = true) {
+      const d = makeDevice();
+      d.device._resetApp.mockImplementation(async (_pkg, opts) => {
+        const mode = opts.mode ?? 'warm';
+        d.calls.push(`resetApp:${mode}`);
+        return { modeRequested: mode, modeUsed: mode, fellBack: false, coldLaunch: false, durationMs: 5, hooksDetected, steps: [] };
+      });
+      pushContext();
+      tapsmithTest('first', async () => {});
+      tapsmithTest('second', async () => {});
+      const ctx = popContext();
+      const opts = makeOpts(d, makeConfig({ appReset: 'warm', appResetScope: scope, resetAppDeepLink: hooksDetected ? undefined : 'app://reset' }));
+      const session = opts.devices[0].sessionContext!;
+      const seen: boolean[] = [];
+      opts.beforeEachTest = async () => { seen.push(session.freshInAppReset.pending); };
+      return { d, session, seen, run: () => runSuiteContext(ctx, '', [], [], opts) };
+    }
+
+    it('hands the skip to the check after each per-test reset, and takes it back after', async () => {
+      const { session, seen, run } = warmRun('test');
+      const result = await run();
+      expect(collectResults(result).map((t) => t.status)).toEqual(['passed', 'passed']);
+      expect(seen).toEqual([true, true]);
+      expect(session.freshInAppReset.pending).toBe(false);
+    });
+
+    it('not after a file-scoped reset: beforeAll hooks and earlier tests may have acted on the app', async () => {
+      const { seen, run } = warmRun('file');
+      await run();
+      expect(seen).toEqual([false, false]);
+    });
+
+    it('not after an unacknowledged (legacy resetAppDeepLink) warm reset', async () => {
+      const { seen, run } = warmRun('test', false);
+      await run();
+      expect(seen).toEqual([false, false]);
+    });
+
+    it('takes the skip back when the readiness check throws', async () => {
+      const d = makeDevice();
+      d.device._resetApp.mockImplementation(async (_pkg, o) => {
+        const mode = o.mode ?? 'warm';
+        return { modeRequested: mode, modeUsed: mode, fellBack: false, coldLaunch: false, durationMs: 5, hooksDetected: true, steps: [] };
+      });
+      pushContext();
+      tapsmithTest('only', async () => {});
+      const ctx = popContext();
+      const opts = makeOpts(d, makeConfig({ appReset: 'warm', appResetScope: 'test' }));
+      const session = opts.devices[0].sessionContext!;
+      opts.beforeEachTest = async () => { throw new Error('embedder failed before its check'); };
+      await runSuiteContext(ctx, '', [], [], opts);
+      expect(session.freshInAppReset.pending).toBe(false);
     });
   });
 

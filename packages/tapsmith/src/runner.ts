@@ -2489,9 +2489,22 @@ function relaunchCounts(opts: RunOptions): Map<string, number> {
 }
 
 /**
+ * Set (or clear) the readiness-check skip of each device whose reset `reports`
+ * say ended on the screen an acknowledged in-app reset rendered
+ * (`endsOnFreshRender`): the embedder's readiness check that follows then skips
+ * its idle settle there (PILOT-1554).
+ */
+function markFreshInAppResets(opts: RunOptions, reports: ReadonlyMap<string, AppResetReport>, pending: boolean): void {
+  for (const rd of resettableDevices(opts)) {
+    if (reports.get(rd.name)?.endsOnFreshRender) rd.sessionContext.freshInAppReset.pending = pending;
+  }
+}
+
+/**
  * The devices the embedder's readiness check (`beforeEachTest`) has just
  * settled: on Android its session check waits for the app to go idle before
- * it reads the screen, and nothing acts on the app after that — unless the
+ * it reads the screen (or, right after an acknowledged in-app reset, knows the
+ * screen is freshly rendered), and nothing acts on the app after that — unless the
  * check relaunched it, which starts a fresh launch the pre-test idle wait
  * still covers. iOS's session check does not wait for idle.
  */
@@ -3421,8 +3434,12 @@ async function runSuiteContext(
             // This scope's later tests start from this setup, not the original.
             view.recs = fresh ? [fresh] : [];
           }
+          // Devices whose per-test reset left the app on the screen its
+          // acknowledged in-app reset rendered: the readiness check just below
+          // skips its idle settle on them.
+          let freshlyRendered: ReadonlyMap<string, AppResetReport> = new Map();
           if (policy.scope === 'test' && canReset) {
-            await runTracedAppReset(traceCollector, opts, policy, {
+            freshlyRendered = await runTracedAppReset(traceCollector, opts, policy, {
               phase: `before test ${fullName}`,
               forceCold: attempt > 0,
             });
@@ -3442,9 +3459,13 @@ async function runSuiteContext(
           let settledByReadiness: ReadonlySet<Device> = new Set();
           if (opts.beforeEachTest) {
             const relaunchesBefore = relaunchCounts(opts);
+            markFreshInAppResets(opts, freshlyRendered, true);
             try {
               await opts.beforeEachTest(fullName);
             } finally {
+              // A check that never ran (an embedder's own error first) must
+              // not hand the skip to a later one.
+              markFreshInAppResets(opts, freshlyRendered, false);
               drainPreflightNotices(opts, traceCollector);
             }
             settledByReadiness = settledByReadinessCheck(opts, relaunchesBefore);

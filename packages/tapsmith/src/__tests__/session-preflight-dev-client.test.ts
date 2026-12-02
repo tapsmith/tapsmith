@@ -75,6 +75,7 @@ function makeContext(screens: string[], overrides: { rootDir?: string; platform?
     label: 'Worker 0',
     notices: [],
     relaunches: { count: 0 },
+    freshInAppReset: { pending: false },
     deviceSerial: overrides.device ?? 'emulator-5554',
     config: {
       package: PKG,
