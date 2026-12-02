@@ -966,6 +966,9 @@ export function applyDeviceFlag(config: TapsmithConfig, serial: string): void {
     const next = { ...use };
     if (use.device !== undefined) next.device = serial;
     if (use.devices !== undefined) next.devices = repin(use.devices);
+    // A project that sets its own platform inherits the root group even when
+    // the root's platform differs, so the root repin above skipped it.
+    else if (rootPlatform !== platform) next.devices = repin(config.devices);
     return { ...p, use: next };
   });
 }

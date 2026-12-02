@@ -1200,6 +1200,15 @@ describe('applyDeviceFlag', () => {
     expect(config.devices).toEqual([{ name: 'alice', device: 'emulator-5554' }, { name: 'bob' }]);
   });
 
+  it('replaces a root group pin for a project that sets its own platform', () => {
+    const config = makeConfig({
+      devices: [{ name: 'alice', device: 'AAAAAAAA-1234-1234-1234-123456789ABC' }, { name: 'bob' }],
+      projects: [{ name: 'ios', use: { platform: 'ios', simulator: 'iPhone 16' } }],
+    });
+    applyDeviceFlag(config, IOS_UDID);
+    expect(resolveProjects(config)[0].effectiveConfig.devices).toEqual([{ name: 'alice', device: IOS_UDID }, { name: 'bob' }]);
+  });
+
   it('leaves another platform\'s project pin alone', () => {
     const config = makeConfig({ projects: [
       { name: 'android', use: { platform: 'android', device: 'emulator-5600' } },
