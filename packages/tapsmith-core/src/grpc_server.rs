@@ -1640,7 +1640,7 @@ impl TapsmithServiceImpl {
                 android_component_arg(package_name, &activity)
             );
             match android_am_start(serial, &cmd).await {
-                Ok(()) => clean_started = true,
+                Ok(_) => clean_started = true,
                 Err(reason) => {
                     // The config's activity is the user's to fix: say so
                     // rather than relaunch something else (PILOT-1402).
@@ -2394,7 +2394,7 @@ impl TapsmithServiceImpl {
         idle_timeout_ms: u64,
     ) -> Result<Response<proto::ActionResponse>, Status> {
         match android_am_start(serial, launch_cmd).await {
-            Ok(()) => {
+            Ok(_) => {
                 self.finish_launch(request_id, package_name, wait_for_idle, idle_timeout_ms)
                     .await
             }
@@ -2519,18 +2519,23 @@ impl TapsmithServiceImpl {
         // The config's activity first: a refusal there is the user's to fix,
         // so it fails loudly instead of launching something else (PILOT-1402).
         if let Some(activity) = self.configured_launch_activity(package_name).await {
-            let cmd = android_launcher_intent_cmd(package_name, &activity);
-            return match android_am_start(serial, &cmd).await {
+            return match self
+                .android_launcher_start(serial, package_name, &activity)
+                .await
+            {
                 Ok(()) => {
                     self.finish_launch(request_id, package_name, wait_for_idle, idle_timeout_ms)
                         .await
                 }
-                Err(reason) => Ok(self
+                Err(LauncherStartError::Refused(reason)) => Ok(self
                     .launch_failed(
                         request_id,
                         configured_activity_refused_message(package_name, &activity, &reason),
                     )
                     .await),
+                Err(LauncherStartError::AppDidNotStart(message)) => {
+                    Ok(self.launch_failed(request_id, message).await)
+                }
             };
         }
 
@@ -2547,14 +2552,19 @@ impl TapsmithServiceImpl {
             {
                 break;
             }
-            let cmd = android_launcher_intent_cmd(package_name, &activity);
-            match android_am_start(serial, &cmd).await {
+            match self
+                .android_launcher_start(serial, package_name, &activity)
+                .await
+            {
                 Ok(()) => {
                     return self
                         .finish_launch(request_id, package_name, wait_for_idle, idle_timeout_ms)
                         .await;
                 }
-                Err(reason) => {
+                Err(LauncherStartError::AppDidNotStart(message)) => {
+                    return Ok(self.launch_failed(request_id, message).await);
+                }
+                Err(LauncherStartError::Refused(reason)) => {
                     self.android_launcher_activity
                         .write()
                         .await
@@ -2592,6 +2602,70 @@ impl TapsmithServiceImpl {
         }
     }
 
+    /// Send `package_name`'s launcher intent for `activity`, as a launcher
+    /// tap does: a running app's task comes back as it was (PILOT-976).
+    ///
+    /// A task can outlive its app: stopping an app while a permission prompt
+    /// is up leaves the prompt, the permission controller's activity, alone
+    /// in the app's task. The launcher intent brings that task back and
+    /// starts nothing, so the app never runs behind the prompt (PILOT-1562).
+    /// When `am start` reused a task, the app is not running and another
+    /// app's screen is on top ([`android_task_without_app`]), the app is
+    /// started again on a cleared task, as the reset rungs start it. Ordinary
+    /// launches pay nothing for this: a cold start creates its task, and a
+    /// running app answers the one `pidof`.
+    async fn android_launcher_start(
+        &self,
+        serial: &str,
+        package_name: &str,
+        activity: &str,
+    ) -> Result<(), LauncherStartError> {
+        let output = android_am_start(serial, &android_launcher_intent_cmd(package_name, activity))
+            .await
+            .map_err(LauncherStartError::Refused)?;
+        if !am_start_reused_task(&output) {
+            return Ok(());
+        }
+        let running = android_app_running(serial, package_name).await;
+        let resumed = if running == Some(false) {
+            android_resumed_component(serial).await
+        } else {
+            None
+        };
+        let Some(on_screen) = android_task_without_app(package_name, running, resumed.as_ref())
+        else {
+            return Ok(());
+        };
+        info!(
+            package = %package_name, %on_screen,
+            "the app's task holds only another app's screen; starting the app on a cleared task"
+        );
+        let cmd = android_launcher_intent_cmd_clearing_task(package_name, activity);
+        let reason = match android_am_start(serial, &cmd).await {
+            // Wait for the process, so that the launch's render wait reads
+            // the app's screen, not the old prompt on its way out.
+            Ok(output) if !am_start_reused_task(&output) => {
+                if android_app_process_started(serial, package_name).await {
+                    return Ok(());
+                }
+                format!(
+                    "its process did not start within {} s",
+                    ANDROID_APP_PROCESS_START_TIMEOUT.as_secs()
+                )
+            }
+            Ok(output) => output
+                .lines()
+                .map(str::trim)
+                .find(|line| line.starts_with("Warning:"))
+                .unwrap_or("am start started no activity")
+                .to_string(),
+            Err(reason) => reason,
+        };
+        Err(LauncherStartError::AppDidNotStart(
+            app_did_not_start_message(package_name, &on_screen, &reason),
+        ))
+    }
+
     /// A failed launch's answer, with a screenshot of the device.
     async fn launch_failed(
         &self,
@@ -2613,12 +2687,9 @@ impl TapsmithServiceImpl {
     /// Query dumpsys for the current resumed activity and return `(package, activity)`.
     async fn get_current_component(&self) -> Result<Option<(String, String)>, Status> {
         let serial = self.active_serial().await?;
-        let output = adb::shell_lenient(
-            &serial,
-            "dumpsys activity activities | grep -E 'mResumedActivity|ResumedActivity|topResumedActivity'",
-        )
-        .await
-        .map_err(|e| Status::internal(e.to_string()))?;
+        let output = adb::shell_lenient(&serial, ANDROID_RESUMED_ACTIVITY_CMD)
+            .await
+            .map_err(|e| Status::internal(e.to_string()))?;
 
         Ok(parse_component_name(&output))
     }
@@ -7356,16 +7427,124 @@ fn am_start_error(output: &str) -> Option<String> {
     (!lines.is_empty()).then(|| lines.join(" ").trim_end_matches('.').to_string())
 }
 
-/// Run an `am start` command; `Err` with the reason when it started
-/// nothing. `am start` reports a refusal on stderr, exiting 0 on Android 9
-/// and 1 on newer versions, and `adb::shell` keeps only stdout: so stderr
-/// is merged in and the exit status dropped, and the output is the one
-/// signal (PILOT-1402).
-async fn android_am_start(serial: &str, cmd: &str) -> Result<(), String> {
+/// Run an `am start` command; its output (stderr merged in), or `Err` with
+/// the reason when it was refused. `am start` reports a refusal on stderr,
+/// exiting 0 on Android 9 and 1 on newer versions, and `adb::shell` keeps
+/// only stdout: so stderr is merged in and the exit status dropped, and the
+/// output is the one signal (PILOT-1402).
+async fn android_am_start(serial: &str, cmd: &str) -> Result<String, String> {
     match adb::shell(serial, &format!("{cmd} 2>&1; true")).await {
-        Ok(out) => am_start_error(&out).map_or(Ok(()), Err),
+        Ok(out) => am_start_error(&out).map_or(Ok(out), Err),
         Err(e) => Err(e.to_string()),
     }
+}
+
+/// Whether `am start` (output with stderr merged in) started no activity
+/// because the intent's task already existed: it brought that task to the
+/// front, or handed the intent to the task's top activity. Both are
+/// "Warning: Activity not started, …"; a refusal is an `Error: …` line.
+fn am_start_reused_task(output: &str) -> bool {
+    output
+        .lines()
+        .any(|line| line.trim().starts_with("Warning: Activity not started"))
+}
+
+/// The `dumpsys` lines naming the resumed activity.
+const ANDROID_RESUMED_ACTIVITY_CMD: &str =
+    "dumpsys activity activities | grep -E 'mResumedActivity|ResumedActivity|topResumedActivity'";
+
+/// The resumed activity on `serial` as `(package, activity)`; `None` when
+/// it can't be read.
+async fn android_resumed_component(serial: &str) -> Option<(String, String)> {
+    let output = adb::shell_lenient(serial, ANDROID_RESUMED_ACTIVITY_CMD)
+        .await
+        .ok()?;
+    parse_component_name(&output)
+}
+
+/// Whether `package_name` has a process on `serial`; `None` when it can't
+/// be told. `pidof` exits non-zero when nothing matches, which `adb::shell`
+/// surfaces as an error, so `|| true` makes "no process" read as not running.
+async fn android_app_running(serial: &str, package_name: &str) -> Option<bool> {
+    let out = adb::shell(serial, &format!("pidof {package_name} 2>/dev/null || true"))
+        .await
+        .ok()?;
+    Some(!out.trim().is_empty())
+}
+
+/// How long an app started on a cleared task has to show a process.
+const ANDROID_APP_PROCESS_START_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Wait up to [`ANDROID_APP_PROCESS_START_TIMEOUT`] for `package_name` to
+/// have a process: `false` when it was seen not running until the end,
+/// `true` when it started or `pidof` could not answer.
+async fn android_app_process_started(serial: &str, package_name: &str) -> bool {
+    let deadline = tokio::time::Instant::now() + ANDROID_APP_PROCESS_START_TIMEOUT;
+    loop {
+        match android_app_running(serial, package_name).await {
+            Some(false) => {}
+            Some(true) | None => return true,
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// The launcher intent of [`android_launcher_intent_cmd`] on a cleared task:
+/// whatever the app's task holds is discarded and the launcher activity
+/// starts fresh in it.
+fn android_launcher_intent_cmd_clearing_task(package_name: &str, activity: &str) -> String {
+    format!(
+        "am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
+         -f 0x10200000 --activity-clear-task -n {}",
+        android_component_arg(package_name, activity)
+    )
+}
+
+/// After a launcher intent reused `package_name`'s task: the component on
+/// screen when that task holds no live app — the app has no process and
+/// the resumed activity is another app's. That is what stopping an app
+/// leaves behind while a permission prompt is up: the prompt is the
+/// permission controller's activity in the app's task, so the task outlives
+/// the app, and bringing it back shows the prompt with no app behind it
+/// (PILOT-1562).
+///
+/// `None` when the app is running (a launcher tap brings its task back as
+/// it was, whatever it opened on top), when its own activity is on top (a
+/// killed app's activity that Android restarts the process for), and when
+/// either can't be told.
+fn android_task_without_app(
+    package_name: &str,
+    app_running: Option<bool>,
+    resumed: Option<&(String, String)>,
+) -> Option<String> {
+    if app_running != Some(false) {
+        return None;
+    }
+    let (package, activity) = resumed?;
+    (package != package_name).then(|| format!("{package}/{activity}"))
+}
+
+/// The error for a launch whose app did not start: its task held only
+/// `on_screen`, another app's screen, and starting it on a cleared task
+/// failed for `reason`.
+fn app_did_not_start_message(package_name: &str, on_screen: &str, reason: &str) -> String {
+    format!(
+        "Failed to launch app {package_name}: the app did not start. Its task held only \
+         {on_screen}, another app's screen (a permission prompt the stopped app left behind \
+         does this), and starting the app on a cleared task failed: {reason}."
+    )
+}
+
+/// Why a launcher intent did not launch the app.
+enum LauncherStartError {
+    /// `am start` refused the intent, with its reason.
+    Refused(String),
+    /// The intent was accepted but the app did not start: the whole error
+    /// message ([`app_did_not_start_message`]).
+    AppDidNotStart(String),
 }
 
 /// Whether `monkey`, run with stderr merged into stdout, sent its launch
@@ -10604,6 +10783,87 @@ mod tests {
         );
         assert!(!cmd.contains(" -S"));
         assert!(!cmd.contains("clear-task"));
+    }
+
+    #[test]
+    fn am_start_says_when_it_reused_a_task_instead_of_starting() {
+        // Both wordings of a launch that started no activity: a task brought
+        // to the front, and an intent handed to the task's top activity — the
+        // second is what a permission prompt left in a stopped app's task
+        // answers (PILOT-1562).
+        assert!(am_start_reused_task(
+            "Starting: Intent { cmp=com.example.app/.MainActivity }\nWarning: Activity not started, its current task has been brought to the front\n"
+        ));
+        assert!(am_start_reused_task(
+            "Starting: Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=dev.qa1559.perm/.Main }\nWarning: Activity not started, intent has been delivered to currently running top-most instance.\n"
+        ));
+        assert!(!am_start_reused_task(
+            "Starting: Intent { act=android.intent.action.MAIN cat=[android.intent.category.LAUNCHER] flg=0x10200000 cmp=com.example.app/.MainActivity }\n"
+        ));
+        // A refusal is an error, not a reused task.
+        assert!(!am_start_reused_task(
+            "Error: Activity not started, unable to resolve Intent { act=android.intent.action.MAIN }"
+        ));
+    }
+
+    #[test]
+    fn a_task_without_its_app_is_one_whose_app_is_stopped_under_another_apps_screen() {
+        let prompt = (
+            "com.google.android.permissioncontroller".to_string(),
+            "com.android.permissioncontroller.permission.ui.GrantPermissionsActivity".to_string(),
+        );
+        let own = ("com.example.app".to_string(), ".MainActivity".to_string());
+        // The prompt a stopped app left behind (PILOT-1562).
+        assert_eq!(
+            android_task_without_app("com.example.app", Some(false), Some(&prompt)).as_deref(),
+            Some(
+                "com.google.android.permissioncontroller/com.android.permissioncontroller.permission.ui.GrantPermissionsActivity"
+            )
+        );
+        // A running app's task comes back as a launcher tap brings it,
+        // whatever is on top (a share sheet it opened).
+        assert_eq!(
+            android_task_without_app("com.example.app", Some(true), Some(&prompt)),
+            None
+        );
+        // A killed app's own activity on top: Android starts its process.
+        assert_eq!(
+            android_task_without_app("com.example.app", Some(false), Some(&own)),
+            None
+        );
+        // Unknown either way: launch as before.
+        assert_eq!(
+            android_task_without_app("com.example.app", None, Some(&prompt)),
+            None
+        );
+        assert_eq!(
+            android_task_without_app("com.example.app", Some(false), None),
+            None
+        );
+    }
+
+    #[test]
+    fn the_clearing_launcher_intent_is_the_launcher_tap_on_a_cleared_task() {
+        let cmd = android_launcher_intent_cmd_clearing_task("com.example.app", ".MainActivity");
+        assert_eq!(
+            cmd,
+            "am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER \
+             -f 0x10200000 --activity-clear-task -n 'com.example.app/.MainActivity'"
+        );
+        // No force-stop: the app is not running.
+        assert!(!cmd.contains(" -S"));
+    }
+
+    #[test]
+    fn the_app_did_not_start_error_names_the_screen_in_its_place() {
+        let message = app_did_not_start_message(
+            "com.example.app",
+            "com.google.android.permissioncontroller/com.android.permissioncontroller.permission.ui.GrantPermissionsActivity",
+            "the intent was delivered to that screen again",
+        );
+        assert!(message.starts_with("Failed to launch app com.example.app: "));
+        assert!(message.contains("GrantPermissionsActivity"));
+        assert!(message.contains("the intent was delivered to that screen again"));
     }
 
     #[test]
