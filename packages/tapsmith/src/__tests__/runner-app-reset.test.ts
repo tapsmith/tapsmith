@@ -1464,44 +1464,22 @@ describe('runner app reset (declared isolation)', () => {
       expect(resetCalls(d)).toEqual(['resetApp:warm', 'resetApp:warm']);
     });
 
-    it('a warm reset run in place of a clear does not count as a clear for the next scope', async () => {
-      const { d, opts } = promptedSession(makeConfig(), { _prepared: new Map() });
+    it('a file entry reset that learns the hooks still clears; the next scope resolves warm', async () => {
+      const { d, opts } = promptedSession(makeConfig());
       pushContext();
-      tapsmithDescribe('cleared', () => {
-        tapsmithTest.use({ appState: '' });
-        tapsmithTest('fresh install', async () => {});
+      tapsmithTest('home', async () => {});
+      tapsmithDescribe('settings', () => {
+        tapsmithTest('toggles', async () => {});
       });
       const ctx = popContext();
 
       const result = await runSuiteContext(ctx, '', [], [], opts);
 
-      expect(collectResults(result).map((t) => t.status)).toEqual(['passed']);
-      // The root's auto reset runs warm; `appState: ''` still gets its clear.
-      expect(resetCalls(d)).toEqual(['resetApp:warm', 'resetApp:clear']);
+      expect(collectResults(result).map((t) => t.status)).toEqual(['passed', 'passed']);
+      expect(resetCalls(d)).toEqual(['resetApp:clear', 'resetApp:warm']);
     });
 
-    it('a retry inside a describe that declares a clear clears again, though the root\'s reset now runs warm', async () => {
-      const { d, opts } = promptedSession(makeConfig({ retries: 1 }));
-      let attempts = 0;
-      pushContext();
-      tapsmithDescribe('onboarding', () => {
-        tapsmithTest.use({ appReset: 'clear' });
-        tapsmithTest('fresh install', async () => {
-          attempts += 1;
-          if (attempts === 1) throw new Error('flaky');
-        });
-      });
-      const ctx = popContext();
-
-      const result = await runSuiteContext(ctx, '', [], [], opts);
-
-      expect(collectResults(result).map((t) => t.status)).toEqual(['passed']);
-      expect(attempts).toBe(2);
-      // Root warm, the describe's clear; the retry rebuilds both.
-      expect(resetCalls(d)).toEqual(['resetApp:warm', 'resetApp:clear', 'resetApp:warm', 'resetApp:clear']);
-    });
-
-    it('a describe that declares a clear still clears after a root reset that ran warm', async () => {
+    it('a describe that declares a clear still clears once the hooks are known', async () => {
       const { d, opts } = promptedSession(makeConfig());
       pushContext();
       tapsmithTest('home', async () => {});
@@ -1517,8 +1495,7 @@ describe('runner app reset (declared isolation)', () => {
       const result = await runSuiteContext(ctx, '', [], [], opts);
 
       expect(collectResults(result).map((t) => t.status)).toEqual(['passed', 'passed', 'passed']);
-      // A describe that declares nothing now resolves warm, which the root ran: no reset.
-      expect(resetCalls(d)).toEqual(['resetApp:warm', 'resetApp:clear']);
+      expect(resetCalls(d)).toEqual(['resetApp:clear', 'resetApp:warm', 'resetApp:clear']);
     });
   });
 

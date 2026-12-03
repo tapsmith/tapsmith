@@ -565,7 +565,7 @@ async function handlePrepare(msg: UIWorkerPrepareMessage): Promise<void> {
     const durationMs = Date.now() - startedAt;
     targets.forEach((s, i) => {
       s.prepared = {
-        // What ran: an `auto` clear runs warm on an app whose hooks the session knows.
+        // What ran: a per-test `auto` clear runs warm on an app whose hooks the session knows.
         policy: reports[i].policy, preparedAt: startedAt + durationMs, durationMs, source: 'background preparation',
         // The test that consumes it starts on screens this reset may have kept.
         inAppReset: reports[i].inAppReset === true,

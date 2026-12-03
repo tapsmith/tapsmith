@@ -2318,11 +2318,11 @@ async function runRetryRebuild(
     if (step.resetPolicy) {
       // Nothing prepared survives a failed attempt.
       opts._prepared?.clear();
-      const reports = await runTracedAppReset(collector, opts, step.resetPolicy, {
+      await runTracedAppReset(collector, opts, step.resetPolicy, {
         phase,
         forceCold: true,
       });
-      if (opts._applied) opts._applied.current = policyThatRan(step.resetPolicy, reports);
+      if (opts._applied) opts._applied.current = step.resetPolicy;
     }
     if (step.beforeAll.length > 0) {
       opts._prepared?.clear();
@@ -2484,21 +2484,6 @@ async function runTracedAppReset(
   }
 }
 
-/**
- * A scope that declares a clear under a parent whose clear `auto` chose, in a
- * session that knows the app's hooks or may learn them before a retry (a
- * permission prompt hid them): the parent's reset then runs warm, so its
- * replay before a retry does not stand in for this scope's clear.
- */
-function declaresClearUnderAutoClear(
-  policy: AppResetPolicy,
-  parentPolicy: AppResetPolicy | undefined,
-  caps: ResetCapabilities | undefined,
-): boolean {
-  return policy.mode === 'clear' && !policy.clearUntilHooks && parentPolicy?.clearUntilHooks === true
-    && !!(caps?.hooksDetected || caps?.hooksBehindPrompt);
-}
-
 function relaunchCounts(opts: RunOptions): Map<string, number> {
   return new Map(resettableDevices(opts).map((rd) => [rd.name, rd.sessionContext.relaunches.count]));
 }
@@ -2549,19 +2534,6 @@ async function reopenStartRouteAfterRelaunch(opts: RunOptions, before: Map<strin
 
 
 /**
- * The policy a scope's reset left the devices in: the declared one, unless a
- * device ran it differently (an `auto` clear runs warm once the session knows
- * the app's hooks). A later scope that declares a clear then sees a change
- * and resets.
- */
-function policyThatRan(policy: AppResetPolicy, reports: ReadonlyMap<string, AppResetReport>): AppResetPolicy {
-  for (const report of reports.values()) {
-    if (!appResetPolicyEquals(report.policy, policy)) return report.policy;
-  }
-  return policy;
-}
-
-/**
  * After a scope-entry reset: every device now holds exactly this policy's
  * state, and nothing has touched the app since — so the reset doubles as
  * preparation for the next reset in the file. A reset that was itself
@@ -2580,8 +2552,8 @@ function recordPreparedAfterReset(
       opts._prepared.delete(name);
       continue;
     }
-    // The policy the device's reset actually ran: an `auto` clear runs warm
-    // once the session has seen the app's hooks (PILOT-1569).
+    // The policy the device's reset actually ran: a per-test `auto` clear runs
+    // warm once the session has seen the app's hooks.
     opts._prepared.set(name, report.satisfiedBy ?? {
       policy: report.policy,
       preparedAt: Date.now(),
@@ -2634,7 +2606,7 @@ async function runSuiteContext(
   // `appState` skipped its own entry reset, but its retry must restore it.
   const freshWorkerReset = canReset && (
     policy.scope === 'file'
-      ? (isRoot || !appResetPolicyEquals(policy, parentPolicy) || declaresClearUnderAutoClear(policy, parentPolicy, opts.resetCapabilities))
+      ? (isRoot || !appResetPolicyEquals(policy, parentPolicy))
       : ctx.beforeAll.length > 0
   );
   // An earlier test failed and nothing has started fresh since: before this
@@ -2801,7 +2773,7 @@ async function runSuiteContext(
           if (isRoot) fileEntryResetError = err instanceof Error ? err : new Error(String(err));
           throw err;
         }
-        if (opts._applied) opts._applied.current = policyThatRan(policy, reports);
+        if (opts._applied) opts._applied.current = policy;
         // Without this, `test.use({ appResetScope: 'test' })` inside a
         // describe pays twice at file entry: the root's file-scoped reset,
         // then the first per-test reset a moment later. `satisfies()` turns

@@ -1055,10 +1055,14 @@ export async function executeAppReset(
         delete caps.hooksBehindPrompt;
       });
     }
-    // `auto` is warm on an app with hooks. The scope resolved clear before
-    // the session saw them (this read, or the re-read after an earlier clear
-    // in the scope), and its later resets would clear the grant again.
-    if (ctx.capabilities?.hooksDetected) {
+    // `auto` is warm on an app with hooks. A per-test reset runs warm as soon
+    // as the session knows them (this read, or the re-read after an earlier
+    // clear): the scope resolved its policy before, and every later test would
+    // clear the grant again. Nothing else relies on what a per-test reset ran.
+    // A file-scoped reset keeps the policy its scope resolved, which nested
+    // scopes, retries and prepared states are compared against; the next
+    // scope resolves warm.
+    if (policy.scope === 'test' && ctx.capabilities?.hooksDetected) {
       const { clearUntilHooks: _, ...rest } = policy;
       policy = { ...rest, mode: 'warm' };
       action = { kind: 'warm' };
@@ -1295,6 +1299,10 @@ export async function executeAppReset(
     action.kind !== 'warm'
     && (ctx.config.appReset ?? 'auto') === 'auto'
     && ctx.capabilities?.hooksDetected !== true
+    // A session whose last look met a permission prompt reads the screen the
+    // test leaves before its next reset instead: right after a clear the
+    // prompt is back.
+    && !ctx.capabilities?.hooksBehindPrompt
   ) {
     // `auto` resolved to clear because the session-level probe never saw the
     // marker (the app may have taken longer than its budget to mount), or

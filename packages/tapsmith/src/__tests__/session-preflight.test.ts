@@ -2665,6 +2665,7 @@ describe('session-preflight', () => {
       };
       /** What `appReset: 'auto'` resolves before the session has seen the hooks. */
       const AUTO_CLEAR: AppResetPolicy = { ...CLEAR_FILE, clearUntilHooks: true };
+      const AUTO_CLEAR_TEST: AppResetPolicy = { mode: 'clear', scope: 'test', clearUntilHooks: true };
       const resetModes = (ctx: ReturnType<typeof makeContext>) =>
         vi.mocked(ctx.device._resetApp).mock.calls.map(([, opts]) => opts.mode);
 
@@ -2706,19 +2707,32 @@ describe('session-preflight', () => {
         expect(hooked.capabilities).toEqual({ hooksDetected: true, hooksUrlPrefix: 'exp://x/' });
       });
 
-      it('a reset reads the screen the test left, and resets warm when the marker shows', async () => {
+      it('a per-test reset reads the screen the test left, and resets warm when the marker shows', async () => {
         const ctx = androidCtx({ hooksBehindPrompt: true });
         vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(MARKER_SCREEN));
 
-        const report = await executeAppReset(ctx, AUTO_CLEAR, { phase: 'file reset' });
+        const report = await executeAppReset(ctx, AUTO_CLEAR_TEST, { phase: 'before test' });
 
         // A clear would revoke the grant and bring the prompt back.
         expect(resetModes(ctx)).toEqual(['warm']);
         expect(vi.mocked(ctx.device._resetApp).mock.calls[0][1]).toMatchObject({ fallbackToClear: true });
         expect(report.modeUsed).toBe('warm');
-        expect(report.policy).toEqual(WARM_FILE);
+        expect(report.policy).toEqual(WARM_TEST);
         expect(ctx.capabilities).toEqual({ hooksDetected: true, hooksUrlPrefix: 'exp://x/' });
         expect(report.steps.map((s) => s.name)).toContain('readHooksMarker');
+      });
+
+      it('a file-scoped reset learns the hooks but keeps the clear its scope resolved', async () => {
+        // Nested scopes, retries and prepared states are compared against it;
+        // the next scope resolves warm.
+        const ctx = androidCtx({ hooksBehindPrompt: true });
+        vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(MARKER_SCREEN));
+
+        const report = await executeAppReset(ctx, AUTO_CLEAR, { phase: 'file reset' });
+
+        expect(resetModes(ctx)).toEqual(['clear']);
+        expect(report.policy).toEqual(AUTO_CLEAR);
+        expect(ctx.capabilities?.hooksDetected).toBe(true);
       });
 
       it('stays on clear, and never concludes there are no hooks, when the test left another screen up', async () => {
@@ -2745,7 +2759,7 @@ describe('session-preflight', () => {
         const ctx = androidCtx({ hooksDetected: true, hooksUrlPrefix: 'exp://x/' });
         vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(MARKER_SCREEN));
 
-        const report = await executeAppReset(ctx, { mode: 'clear', scope: 'test', clearUntilHooks: true }, { phase: 'before test' });
+        const report = await executeAppReset(ctx, AUTO_CLEAR_TEST, { phase: 'before test' });
 
         expect(resetModes(ctx)).toEqual(['warm']);
         expect(report.policy).toEqual(WARM_TEST);
@@ -2801,8 +2815,6 @@ describe('session-preflight', () => {
         vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(MARKER_SCREEN));
         await executeAppReset(ctx, AUTO_CLEAR, { phase: 'file reset' });
         expect(ctx.capabilities?.hooksDetected).toBe(true);
-        await executeAppReset(ctx, AUTO_CLEAR, { phase: 'file reset' });
-        expect(resetModes(ctx)).toEqual(['clear', 'warm']);
         expect(ctx.notices.filter((n) => n.kind === 'hooks-missing')).toEqual([]);
       });
 
@@ -2820,7 +2832,7 @@ describe('session-preflight', () => {
         expect(ctx.capabilities?.hooksUrlPrefix).toBeUndefined();
       });
 
-      it('end to end: prompt at startup, answered by the test, then every reset is warm with no warning', async () => {
+      it('end to end: prompt at startup, answered by the test, then every per-test reset is warm with no warning', async () => {
         const ctx = androidCtx();
         vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(PROMPT));
         await probeResetCapabilities(ctx, { pollMs: 3_000 });
@@ -2828,8 +2840,8 @@ describe('session-preflight', () => {
 
         // The test answers the prompt; the app shows its marker from then on.
         vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(MARKER_SCREEN));
-        await executeAppReset(ctx, AUTO_CLEAR, { phase: 'file reset' });
-        await executeAppReset(ctx, AUTO_CLEAR, { phase: 'file reset' });
+        await executeAppReset(ctx, AUTO_CLEAR_TEST, { phase: 'before test' });
+        await executeAppReset(ctx, AUTO_CLEAR_TEST, { phase: 'before test' });
 
         expect(resetModes(ctx)).toEqual(['warm', 'warm']);
         expect(ctx.notices.filter((n) => n.kind === 'hooks-missing')).toEqual([]);

@@ -26,9 +26,9 @@ export interface AppResetPolicy {
   scope: ResolvedAppResetScope;
   /**
    * `mode` is `clear` only because `appReset: 'auto'` saw no reset hooks when
-   * the scope resolved it: a reset that runs once the session knows the hooks
-   * resets warm instead. Never set on a declared `appReset: 'clear'`, nor
-   * with `appState` (which decides the reset itself).
+   * the scope resolved it: a per-test reset that runs once the session knows
+   * the hooks resets warm instead. Never set on a declared
+   * `appReset: 'clear'`, nor with `appState` (which decides the reset itself).
    */
   clearUntilHooks?: true;
   /**
