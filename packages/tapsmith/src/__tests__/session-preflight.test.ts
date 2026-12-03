@@ -2799,6 +2799,16 @@ describe('session-preflight', () => {
         }
       });
 
+      it('a restore, which keeps the grant, reads the hooks after it', async () => {
+        const ctx = androidCtx({ hooksBehindPrompt: true });
+        vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(MARKER_SCREEN));
+
+        await executeAppReset(ctx, { ...CLEAR_FILE, appState: '/abs/auth.tar.gz' }, { phase: 'file reset' });
+
+        expect(ctx.device.restoreAppState).toHaveBeenCalled();
+        expect(ctx.capabilities?.hooksDetected).toBe(true);
+      });
+
       it('a session adopted before the app was launched concludes nothing from the launcher (MCP)', async () => {
         // Headless MCP's test child adopts the session before anything launched the app.
         // A project that depends on the hooks, so the missing-hooks check runs.

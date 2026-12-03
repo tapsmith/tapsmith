@@ -1301,8 +1301,8 @@ export async function executeAppReset(
     && ctx.capabilities?.hooksDetected !== true
     // A session whose last look met a permission prompt reads the screen the
     // test leaves before its next reset instead: right after a clear the
-    // prompt is back.
-    && !ctx.capabilities?.hooksBehindPrompt
+    // prompt is back. A restore or restart keeps the grant, so it reads here.
+    && !(action.kind === 'clear' && ctx.capabilities?.hooksBehindPrompt)
   ) {
     // `auto` resolved to clear because the session-level probe never saw the
     // marker (the app may have taken longer than its budget to mount), or
