@@ -2484,6 +2484,21 @@ async function runTracedAppReset(
   }
 }
 
+/**
+ * A scope that declares a clear under a parent whose clear `auto` chose, in a
+ * session that knows the app's hooks or may learn them before a retry (a
+ * permission prompt hid them): the parent's reset then runs warm, so its
+ * replay before a retry does not stand in for this scope's clear.
+ */
+function declaresClearUnderAutoClear(
+  policy: AppResetPolicy,
+  parentPolicy: AppResetPolicy | undefined,
+  caps: ResetCapabilities | undefined,
+): boolean {
+  return policy.mode === 'clear' && !policy.clearUntilHooks && parentPolicy?.clearUntilHooks === true
+    && !!(caps?.hooksDetected || caps?.hooksBehindPrompt);
+}
+
 function relaunchCounts(opts: RunOptions): Map<string, number> {
   return new Map(resettableDevices(opts).map((rd) => [rd.name, rd.sessionContext.relaunches.count]));
 }
@@ -2534,13 +2549,6 @@ async function reopenStartRouteAfterRelaunch(opts: RunOptions, before: Map<strin
 
 
 /**
- * After a scope-entry reset: every device now holds exactly this policy's
- * state, and nothing has touched the app since — so the reset doubles as
- * preparation for the next reset in the file. A reset that was itself
- * satisfied by a prepared device carries the original preparation forward, so
- * the trace keeps naming its source.
- */
-/**
  * The policy a scope's reset left the devices in: the declared one, unless a
  * device ran it differently (an `auto` clear runs warm once the session knows
  * the app's hooks). A later scope that declares a clear then sees a change
@@ -2553,6 +2561,13 @@ function policyThatRan(policy: AppResetPolicy, reports: ReadonlyMap<string, AppR
   return policy;
 }
 
+/**
+ * After a scope-entry reset: every device now holds exactly this policy's
+ * state, and nothing has touched the app since — so the reset doubles as
+ * preparation for the next reset in the file. A reset that was itself
+ * satisfied by a prepared device carries the original preparation forward, so
+ * the trace keeps naming its source.
+ */
 function recordPreparedAfterReset(
   opts: RunOptions,
   policy: AppResetPolicy,
@@ -2619,7 +2634,7 @@ async function runSuiteContext(
   // `appState` skipped its own entry reset, but its retry must restore it.
   const freshWorkerReset = canReset && (
     policy.scope === 'file'
-      ? (isRoot || !appResetPolicyEquals(policy, parentPolicy))
+      ? (isRoot || !appResetPolicyEquals(policy, parentPolicy) || declaresClearUnderAutoClear(policy, parentPolicy, opts.resetCapabilities))
       : ctx.beforeAll.length > 0
   );
   // An earlier test failed and nothing has started fresh since: before this

@@ -280,9 +280,9 @@ async function readHooksMarker(ctx: SessionPreflightContext, options: { strict?:
     const h = await ctx.client.getUiHierarchy();
     // The daemon answers a failed dump with an error and no hierarchy rather
     // than throwing. Strict callers (the missing-hooks check) count that as
-    // no read. The probe keeps counting it as a read without the marker: its
-    // `false` is what lets the next clear reset re-read and upgrade a hooked
-    // app whose startup dumps all failed.
+    // no read; on Android so does every caller, since such a dump holds none
+    // of the app's nodes. A session left without an answer is re-read after
+    // its next clear (executeAppReset), not upgraded through a recorded `false`.
     if (options.strict && (h.errorMessage || !h.hierarchyXml)) return undefined;
     if (androidDumpMissesApp(ctx, h.hierarchyXml)) return undefined;
     const marker = parseHooksMarker(h.hierarchyXml);
