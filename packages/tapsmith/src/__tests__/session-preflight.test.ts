@@ -1190,7 +1190,7 @@ describe('session-preflight', () => {
     });
 
     it('a clear reset polls until the app has rendered content (regression: deep link lost into a booting RN app)', async () => {
-      const ctx = makeContext({ config: { package: 'com.example.app', activity: undefined, platform: 'android' } });
+      const ctx = makeContext({ config: { package: 'com.example.app', activity: undefined, platform: 'android', appReset: 'clear' } });
       // ensureSessionReady's own fetch sees the window; the readiness wait then
       // sees the splash twice before the JS bundle renders.
       vi.mocked(ctx.client.getUiHierarchy)
@@ -1226,7 +1226,7 @@ describe('session-preflight', () => {
 
     describe('agent-side readiness (PILOT-976)', () => {
       it('a clear reset asks the daemon once instead of polling dumps', async () => {
-        const ctx = makeContext({ config: { package: 'com.example.app', activity: undefined, platform: 'android' } });
+        const ctx = makeContext({ config: { package: 'com.example.app', activity: undefined, platform: 'android', appReset: 'clear' } });
         vi.mocked(ctx.client.waitForAppReady).mockResolvedValue({ requestId: '1', ready: true, supported: true });
 
         const report = await executeAppReset(ctx, CLEAR_FILE, { phase: 'file reset' });
@@ -1239,7 +1239,7 @@ describe('session-preflight', () => {
       });
 
       it('an app that never shows text is let through with the breadcrumb, without dump polling', async () => {
-        const ctx = makeContext({ config: { package: 'com.example.app', activity: undefined, platform: 'android' } });
+        const ctx = makeContext({ config: { package: 'com.example.app', activity: undefined, platform: 'android', appReset: 'clear' } });
         vi.mocked(ctx.client.waitForAppReady).mockResolvedValue({ requestId: '1', ready: false, supported: true });
         const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
         try {
@@ -1265,7 +1265,7 @@ describe('session-preflight', () => {
       });
 
       it('a daemon that predates the RPC gets the dump polling', async () => {
-        const ctx = makeContext({ config: { package: 'com.example.app', activity: undefined, platform: 'android' } });
+        const ctx = makeContext({ config: { package: 'com.example.app', activity: undefined, platform: 'android', appReset: 'clear' } });
         vi.mocked(ctx.client.waitForAppReady).mockRejectedValue(Object.assign(new Error('12 UNIMPLEMENTED: unknown method'), { code: 12 }));
         vi.mocked(ctx.client.getUiHierarchy)
           .mockResolvedValueOnce(splash)
@@ -1278,7 +1278,7 @@ describe('session-preflight', () => {
       });
 
       it('a failed wait falls back to dump polling for what is left of the budget', async () => {
-        const ctx = makeContext({ config: { package: 'com.example.app', activity: undefined, platform: 'android' } });
+        const ctx = makeContext({ config: { package: 'com.example.app', activity: undefined, platform: 'android', appReset: 'clear' } });
         vi.mocked(ctx.client.waitForAppReady).mockRejectedValue(new Error('14 UNAVAILABLE: connection dropped'));
         vi.mocked(ctx.client.getUiHierarchy)
           .mockResolvedValueOnce(splash)
@@ -2619,7 +2619,8 @@ describe('session-preflight', () => {
       ctx.capabilities = {};
       vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue({ requestId: '1', hierarchyXml: '', errorMessage: 'Interrupting test' });
       await probeResetCapabilities(ctx, { pollMs: 0 });
-      expect(ctx.capabilities).toEqual({ hooksDetected: false });
+      // No read of the app: the hooks stay unknown, and the clear re-reads.
+      expect(ctx.capabilities).toEqual({});
 
       vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue({
         requestId: '1',
@@ -2782,6 +2783,41 @@ describe('session-preflight', () => {
           expect(reads.every((order) => order > vi.mocked(ctx.device._resetApp).mock.invocationCallOrder[0])).toBe(true);
           expect(resetModes(ctx)).toEqual(['clear']);
         }
+      });
+
+      it('a session adopted before the app was launched concludes nothing from the launcher (MCP)', async () => {
+        // Headless MCP's test child adopts the session before anything launched the app.
+        // A project that depends on the hooks, so the missing-hooks check runs.
+        const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tapsmith-1569-'));
+        fs.writeFileSync(path.join(rootDir, 'package.json'), JSON.stringify({ dependencies: { '@tapsmith/react-native': '^0.9.0' } }));
+        const ctx = androidCtx({}, { rootDir });
+        vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(LAUNCHER));
+        await probeResetCapabilities(ctx, { pollMs: 0 });
+        await checkMissingResetHooks(ctx, 0);
+        expect(ctx.capabilities).toEqual({});
+        expect(ctx.notices.filter((n) => n.kind === 'hooks-missing')).toEqual([]);
+
+        // The first clear launches the app; the read after it finds the hooks.
+        vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(MARKER_SCREEN));
+        await executeAppReset(ctx, AUTO_CLEAR, { phase: 'file reset' });
+        expect(ctx.capabilities?.hooksDetected).toBe(true);
+        await executeAppReset(ctx, AUTO_CLEAR, { phase: 'file reset' });
+        expect(resetModes(ctx)).toEqual(['clear', 'warm']);
+        expect(ctx.notices.filter((n) => n.kind === 'hooks-missing')).toEqual([]);
+      });
+
+      it('another app\'s marker says nothing about this app', async () => {
+        const ctx = androidCtx({ hooksBehindPrompt: true });
+        // The test left another hooked app in front; the clear brings the prompt back.
+        vi.mocked(ctx.client.getUiHierarchy)
+          .mockResolvedValueOnce(dump('<hierarchy><node package="com.other.app" text="tapsmith-hooks:1;epoch=0;url=other:///" /></hierarchy>'))
+          .mockResolvedValue(dump(PROMPT));
+
+        await executeAppReset(ctx, AUTO_CLEAR, { phase: 'file reset' });
+
+        expect(resetModes(ctx)).toEqual(['clear']);
+        expect(ctx.capabilities?.hooksDetected).toBeUndefined();
+        expect(ctx.capabilities?.hooksUrlPrefix).toBeUndefined();
       });
 
       it('end to end: prompt at startup, answered by the test, then every reset is warm with no warning', async () => {
