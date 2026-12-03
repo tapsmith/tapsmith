@@ -221,11 +221,23 @@ export async function probeResetCapabilities(
   let mayStopEarly: boolean | undefined;
   for (;;) {
     const read = await readHooksMarkerAndContent(ctx);
-    const seen = read?.seen;
-    if (seen === false) readWithoutMarker = true;
-    if (seen) {
+    if (read?.seen) {
       caps.hooksDetected = true;
+      delete caps.hooksBehindPrompt;
       return caps;
+    }
+    // A system permission prompt hides the app's nodes, marker included, and
+    // only the test will answer it: looking again until the budget runs out
+    // sees the same prompt (PILOT-1569). Nor do the reads before it count:
+    // they were launch frames from before the app raised it. The next reset
+    // looks at the screen the test leaves instead (executeAppReset).
+    if (read?.prompt) {
+      caps.hooksBehindPrompt = true;
+      return caps;
+    }
+    if (read) {
+      readWithoutMarker = true;
+      delete caps.hooksBehindPrompt;
     }
     // A session that already knows the answer has nothing to wait for. One
     // that has never seen the marker keeps looking for the budget: right
@@ -257,10 +269,10 @@ export async function probeResetCapabilities(
 
 /**
  * One look at the hierarchy for a usable hooks marker: `true` seen, `false` a
- * hierarchy read without one, `undefined` the read failed (threw; with
- * `strict`, also an error response with no hierarchy; with or without it, a
- * no-marker dump showing a system permission prompt, which hides the app's
- * nodes and so says nothing about its hooks, PILOT-1561) — which says nothing about the app, and neither
+ * hierarchy read without one, `undefined` no read of the app: the read failed
+ * (threw; with `strict`, also an error response with no hierarchy), or, on
+ * Android, the dump holds none of the app's nodes (another app or the
+ * launcher in front, or a permission prompt hiding the app) — which neither
  * confirms nor rules out the hooks.
  */
 async function readHooksMarker(ctx: SessionPreflightContext, options: { strict?: boolean } = {}): Promise<boolean | undefined> {
@@ -268,15 +280,13 @@ async function readHooksMarker(ctx: SessionPreflightContext, options: { strict?:
     const h = await ctx.client.getUiHierarchy();
     // The daemon answers a failed dump with an error and no hierarchy rather
     // than throwing. Strict callers (the missing-hooks check) count that as
-    // no read. The probe keeps counting it as a read without the marker: its
-    // `false` is what lets the next clear reset re-read and upgrade a hooked
-    // app whose startup dumps all failed.
+    // no read; on Android so does every caller, since such a dump holds none
+    // of the app's nodes. A session left without an answer is re-read after
+    // its next clear (executeAppReset), not upgraded through a recorded `false`.
     if (options.strict && (h.errorMessage || !h.hierarchyXml)) return undefined;
+    if (androidDumpMissesApp(ctx, h.hierarchyXml)) return undefined;
     const marker = parseHooksMarker(h.hierarchyXml);
-    if (!marker?.urlPrefix) {
-      // A permission prompt hides the app's nodes, marker included: no read of the app.
-      return androidPermissionPromptShowing(h.hierarchyXml) ? undefined : false;
-    }
+    if (!marker?.urlPrefix) return false;
     recordMarkerCapabilities(ctx, marker);
     return true;
   } catch {
@@ -294,21 +304,38 @@ function recordMarkerCapabilities(ctx: SessionPreflightContext, marker: NonNulla
 
 /**
  * {@link readHooksMarker} for the probe, with whether the read showed the
- * app's own rendered UI (`rendered`); undefined when the read failed.
+ * app's own rendered UI (`rendered`); undefined when it was no read of the
+ * app (as there), except that a permission prompt hiding the app comes back
+ * as `prompt`.
  */
-async function readHooksMarkerAndContent(ctx: SessionPreflightContext): Promise<{ seen: boolean; rendered: boolean } | undefined> {
+async function readHooksMarkerAndContent(ctx: SessionPreflightContext): Promise<{ seen: boolean; rendered: boolean; prompt: boolean } | undefined> {
   let xml: string;
   try {
     xml = (await ctx.client.getUiHierarchy()).hierarchyXml ?? '';
   } catch {
     return undefined;
   }
+  if (androidDumpMissesApp(ctx, xml)) {
+    return androidPermissionPromptShowing(xml) ? { seen: false, rendered: false, prompt: true } : undefined;
+  }
   const marker = parseHooksMarker(xml);
   if (marker?.urlPrefix) recordMarkerCapabilities(ctx, marker);
   const rendered = ctx.config.platform === 'ios'
     ? iosHierarchyHasRenderedContent(xml)
     : !!ctx.config.package && androidHierarchyHasRenderedContent(xml, ctx.config.package);
-  return { seen: !!marker && marker.urlPrefix.length > 0, rendered };
+  return { seen: !!marker && marker.urlPrefix.length > 0, rendered, prompt: false };
+}
+
+/**
+ * Android: the dump holds none of the configured app's nodes, so it says
+ * nothing about the app's hooks. Another app or the launcher is in front (a
+ * session adopted before the app was launched, a test that ended elsewhere),
+ * a permission prompt hides the app, or the dump failed. Its marker, if it
+ * has one, is another app's. iOS dumps only the app under test.
+ */
+function androidDumpMissesApp(ctx: SessionPreflightContext, hierarchyXml: string): boolean {
+  const pkg = ctx.config.package;
+  return ctx.config.platform !== 'ios' && !!pkg && !hierarchyContainsPackage(hierarchyXml, pkg);
 }
 
 /**
@@ -937,9 +964,12 @@ export interface ExecuteAppResetOptions {
  */
 export async function executeAppReset(
   ctx: SessionPreflightContext,
-  policy: AppResetPolicy,
+  declaredPolicy: AppResetPolicy,
   options: ExecuteAppResetOptions,
 ): Promise<AppResetReport> {
+  // The report carries the policy this reset ran: an `auto` clear runs warm
+  // once the session knows the app has hooks (below).
+  let policy = declaredPolicy;
   const started = Date.now();
   const steps: AppResetStep[] = [];
   const step = async (name: string, fn: () => Promise<void>, detail?: string): Promise<void> => {
@@ -959,7 +989,7 @@ export async function executeAppReset(
     ...partial,
   });
 
-  const action = appResetAction(policy);
+  let action = appResetAction(policy);
 
   // On iOS, first answer a system alert an earlier test or run left up (a
   // permission prompt it never answered): before any step below can launch
@@ -1009,6 +1039,34 @@ export async function executeAppReset(
   if (action.kind === 'none') {
     await step('ensureSessionReady', () => ensureSessionReady(ctx, options.phase));
     return finish({ origin: 'skipped', modeUsed: 'none', fellBack: false, reason: 'appReset: none' });
+  }
+
+  if (policy.clearUntilHooks) {
+    // The last look for the hooks found a permission prompt hiding the app
+    // (PILOT-1569). Look at the screen the test left, the prompt answered by
+    // now: a clear would revoke the grant and bring the prompt back on every
+    // launch, so no read after one ever sees the app. Upgrade only: the
+    // screen may be another app, which says nothing about this one's hooks.
+    if (ctx.capabilities?.hooksBehindPrompt && !ctx.capabilities.hooksDetected) {
+      await step('readHooksMarker', async () => {
+        if (!(await readHooksMarker(ctx))) return;
+        const caps = (ctx.capabilities ??= {});
+        caps.hooksDetected = true;
+        delete caps.hooksBehindPrompt;
+      });
+    }
+    // `auto` is warm on an app with hooks. A per-test reset runs warm as soon
+    // as the session knows them (this read, or the re-read after an earlier
+    // clear): the scope resolved its policy before, and every later test would
+    // clear the grant again. Nothing else relies on what a per-test reset ran.
+    // A file-scoped reset keeps the policy its scope resolved, which nested
+    // scopes, retries and prepared states are compared against; the next
+    // scope resolves warm.
+    if (policy.scope === 'test' && ctx.capabilities?.hooksDetected) {
+      const { clearUntilHooks: _, ...rest } = policy;
+      policy = { ...rest, mode: 'warm' };
+      action = { kind: 'warm' };
+    }
   }
 
   const pkg = ctx.config.package;
@@ -1240,21 +1298,25 @@ export async function executeAppReset(
   if (
     action.kind !== 'warm'
     && (ctx.config.appReset ?? 'auto') === 'auto'
-    && ctx.capabilities?.hooksDetected === false
+    && ctx.capabilities?.hooksDetected !== true
+    // A session whose last look met a permission prompt reads the screen the
+    // test leaves before its next reset instead: right after a clear the
+    // prompt is back. A restore or restart keeps the grant, so it reads here.
+    && !(action.kind === 'clear' && ctx.capabilities?.hooksBehindPrompt)
   ) {
     // `auto` resolved to clear because the session-level probe never saw the
-    // marker (the app may have taken longer than its budget to mount). The
+    // marker (the app may have taken longer than its budget to mount), or
+    // never read the app at all (a session adopted before the app was
+    // launched, a prompt over it, failed dumps). The
     // app is freshly relaunched and rendering now: one read here is the
-    // upgrade path — the next scope resolves warm. A hookless app pays one
+    // upgrade path — the next reset runs warm. A hookless app pays one
     // hierarchy read per clear reset; a hooked one upgrades on the first.
     await probeResetCapabilities(ctx, { pollMs: 0 });
     if (action.kind === 'clear') await checkMissingResetHooks(ctx, options.hooksProbeMs ?? HOOKS_PROBE_POLL_MS);
   }
   if (recordIfHooksAppearFor !== undefined) {
-    // The relaunched app is rendering now; the read above covered a session
-    // that already missed the hooks (`false`), this covers one that never
-    // looked (`undefined`).
-    if (ctx.capabilities?.hooksDetected === undefined) await probeResetCapabilities(ctx, { pollMs: 0 });
+    // The relaunched app is rendering now, and the read above looked for the
+    // hooks (a restore only records this under `appReset: 'auto'`).
     if (ctx.capabilities?.hooksDetected === true) recordBaselineFor = recordIfHooksAppearFor;
   }
   if (recordBaselineFor !== undefined) {

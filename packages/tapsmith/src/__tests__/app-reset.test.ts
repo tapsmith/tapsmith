@@ -21,7 +21,7 @@ const base = { rootDir: '/proj' };
 
 describe('resolveAppResetPolicy', () => {
   it('defaults to clear · per file with no hooks (today\'s behaviour, zero config)', () => {
-    expect(resolveAppResetPolicy(undefined, base)).toEqual({ mode: 'clear', scope: 'file' });
+    expect(resolveAppResetPolicy(undefined, base)).toEqual({ mode: 'clear', scope: 'file', clearUntilHooks: true });
   });
 
   it('a configured reset deep link makes auto resolve to warm · per file', () => {

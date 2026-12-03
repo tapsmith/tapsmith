@@ -30,7 +30,7 @@ function input(overrides: Partial<CandidateInput> = {}): CandidateInput {
 
 describe('policyForFile', () => {
   it('defaults to clear · per file and resolves appState against rootDir', () => {
-    expect(policyForFile(A, undefined, input())).toEqual({ mode: 'clear', scope: 'file' });
+    expect(policyForFile(A, undefined, input())).toEqual({ mode: 'clear', scope: 'file', clearUntilHooks: true });
     const withState = input({ fileUse: new Map([[AUTH, { appState: './auth.tar.gz' }]]) });
     expect(policyForFile(AUTH, undefined, withState)).toEqual({ mode: 'clear', scope: 'file', appState: '/proj/auth.tar.gz' });
   });

@@ -1434,6 +1434,71 @@ describe('runner app reset (declared isolation)', () => {
     ]);
   });
 
+  describe('a hooked app behind a permission prompt at startup (PILOT-1569)', () => {
+    /** The startup probe met the prompt; the test has answered it, so the marker shows. */
+    function promptedSession(config: TapsmithConfig, extra: Partial<RunOptions> = {}) {
+      const d = makeDevice();
+      d.client.getUiHierarchy.mockResolvedValue({
+        requestId: '1',
+        hierarchyXml: '<hierarchy><node package="com.example.app" text="Home" /><node package="com.example.app" text="tapsmith-hooks:1;epoch=0;url=exp://x/" /></hierarchy>',
+        errorMessage: '',
+      });
+      const opts = makeOpts(d, config, extra);
+      const caps = { hooksBehindPrompt: true };
+      // Embedders share one object between the session and the runner.
+      opts.resetCapabilities = caps;
+      opts.devices![0].sessionContext!.capabilities = caps;
+      return { d, opts };
+    }
+
+    it('per-test resets run warm from the first, though the scope resolved clear', async () => {
+      const { d, opts } = promptedSession(makeConfig({ appResetScope: 'test' }));
+      pushContext();
+      tapsmithTest('one', async () => {});
+      tapsmithTest('two', async () => {});
+      const ctx = popContext();
+
+      const result = await runSuiteContext(ctx, '', [], [], opts);
+
+      expect(collectResults(result).map((t) => t.status)).toEqual(['passed', 'passed']);
+      expect(resetCalls(d)).toEqual(['resetApp:warm', 'resetApp:warm']);
+    });
+
+    it('a file entry reset that learns the hooks still clears, and its describes keep the parent\'s state', async () => {
+      const { d, opts } = promptedSession(makeConfig());
+      const order: string[] = [];
+      pushContext();
+      tapsmithBeforeAll(async () => { order.push('sign in'); });
+      tapsmithTest('home', async () => {});
+      tapsmithDescribe('settings', () => {
+        // Resolves warm now that the hooks are known: the root's clear satisfies it.
+        tapsmithTest('toggles', async () => {});
+      });
+      const ctx = popContext();
+
+      const result = await runSuiteContext(ctx, '', [], [], opts);
+
+      expect(collectResults(result).map((t) => t.status)).toEqual(['passed', 'passed']);
+      expect(resetCalls(d)).toEqual(['resetApp:clear']);
+      expect(opts.resetCapabilities.hooksDetected).toBe(true);
+    });
+
+    it('a describe that declares warm still resets on entry', async () => {
+      const { d, opts } = promptedSession(makeConfig());
+      pushContext();
+      tapsmithTest('home', async () => {});
+      tapsmithDescribe('in-app', () => {
+        tapsmithTest.use({ appReset: 'warm' });
+        tapsmithTest('toggles', async () => {});
+      });
+      const ctx = popContext();
+
+      await runSuiteContext(ctx, '', [], [], opts);
+
+      expect(resetCalls(d)).toEqual(['resetApp:clear', 'resetApp:warm']);
+    });
+  });
+
   it('a nested describe with appState restores (never pm clear) and resolves the path against rootDir', async () => {
     const d = makeDevice();
     pushContext();
@@ -1513,7 +1578,7 @@ describe('runner app reset (declared isolation)', () => {
     const onTestStart = vi.fn(async () => {});
     await runSuiteContext(popContext(), '', [], [], makeOpts(d, makeConfig(), { onTestStart }));
     expect(onTestStart.mock.calls).toEqual([
-      ['toggles > one', { policy: { mode: 'clear', scope: 'test', appState: undefined } }],
+      ['toggles > one', { policy: { mode: 'clear', scope: 'test', clearUntilHooks: true, appState: undefined } }],
     ]);
 
     // A root-level test is announced under the file policy; the describe's
@@ -1528,8 +1593,8 @@ describe('runner app reset (declared isolation)', () => {
     const onTestStart2 = vi.fn(async () => {});
     await runSuiteContext(popContext(), '', [], [], makeOpts(d2, makeConfig(), { onTestStart: onTestStart2 }));
     expect(onTestStart2.mock.calls).toEqual([
-      ['root-level', { policy: { mode: 'clear', scope: 'file', appState: undefined } }],
-      ['toggles > one', { policy: { mode: 'clear', scope: 'test', appState: undefined } }],
+      ['root-level', { policy: { mode: 'clear', scope: 'file', clearUntilHooks: true, appState: undefined } }],
+      ['toggles > one', { policy: { mode: 'clear', scope: 'test', clearUntilHooks: true, appState: undefined } }],
     ]);
   });
 
@@ -1554,7 +1619,7 @@ describe('runner app reset (declared isolation)', () => {
         trace: { mode: 'on', network: false, screenshots: false, snapshots: false, sources: false },
       }), { onTestStart }));
       expect(onTestStart.mock.calls[0]).toEqual(
-        ['b > b1', { policy: { mode: 'clear', scope: 'test', appState: undefined } }],
+        ['b > b1', { policy: { mode: 'clear', scope: 'test', clearUntilHooks: true, appState: undefined } }],
       );
       expect(onTestStart.mock.calls.map((c) => (c as unknown[])[0])).not.toContain('root-level');
       expect(onTestStart.mock.calls.map((c) => (c as unknown[])[0])).not.toContain('a > a1');
