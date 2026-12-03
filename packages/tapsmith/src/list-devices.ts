@@ -393,6 +393,8 @@ export async function listDevicesFromDaemon(
     readyTimeoutMs?: number;
     connect?: (address: string) => TapsmithGrpcClient;
     spawnDaemon?: typeof spawn;
+    /** How long a daemon that ignores SIGTERM gets before SIGKILL. Default 3 s. */
+    killGraceMs?: number;
   } = {},
 ): Promise<DeviceInfoProto[]> {
   let bin: string;
@@ -471,7 +473,7 @@ export async function listDevicesFromDaemon(
     }
   } finally {
     client?.close();
-    stopDaemon(child);
+    stopDaemon(child, opts.killGraceMs);
   }
 }
 

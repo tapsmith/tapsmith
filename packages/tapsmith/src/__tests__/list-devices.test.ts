@@ -411,20 +411,29 @@ describe('listDevicesFromDaemon failure codes', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tapsmith-list-devices-'));
     const pidFile = path.join(dir, 'pid');
     const bin = path.join(dir, 'fake-core');
-    fs.writeFileSync(bin, `#!/bin/sh\n${trap}echo $$ > '${pidFile}'\nexec sleep 30\n`, { mode: 0o755 });
+    // Publish the pid atomically (write, then rename): a plain `echo > file`
+    // leaves a window where the file exists but is empty, and Number('') is 0,
+    // which process.kill(0, 0) answers as "alive" for the test's own group.
+    // Outlives the 30 s poll below, so only the daemon's own kill ends it.
+    fs.writeFileSync(bin, `#!/bin/sh\n${trap}echo $$ > '${pidFile}.tmp' && mv '${pidFile}.tmp' '${pidFile}'\nexec sleep 300\n`, { mode: 0o755 });
     try {
       const err = await listDevicesFromDaemon({
         findBin: () => bin,
+        // The real grace is 3 s; the SIGKILL path only needs it to be finite.
+        killGraceMs: 100,
         connect: () => {
-          // Wait for the child to record its pid, then fail as a missing proto file would.
-          const deadline = Date.now() + 5_000;
+          // Wait for the child to record its pid (after its trap is armed, so
+          // the SIGTERM below cannot beat it), then fail as a missing proto
+          // file would. The bound only caps a hung child, not a timing check.
+          const deadline = Date.now() + 30_000;
           while (!fs.existsSync(pidFile) && Date.now() < deadline) { /* spin */ }
           throw new Error('ENOENT: tapsmith.proto');
         },
       }).catch((e: unknown) => e);
       expect(err).toMatchObject({ message: 'ENOENT: tapsmith.proto' });
       const pid = Number(fs.readFileSync(pidFile, 'utf8'));
-      const deadline = Date.now() + 6_000;
+      expect(pid).toBeGreaterThan(1);
+      const deadline = Date.now() + 30_000;
       let alive = true;
       while (alive && Date.now() < deadline) {
         try { process.kill(pid, 0); await new Promise((r) => setTimeout(r, 20)); } catch { alive = false; }
@@ -433,7 +442,7 @@ describe('listDevicesFromDaemon failure codes', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
-  }, 15_000);
+  }, 90_000);
 
   it('DAEMON_START_FAILED with the reinstall fix when spawn() throws (ENOEXEC, EBADARCH)', async () => {
     const spawnDaemon = (() => { throw Object.assign(new Error('spawn ENOEXEC'), { code: 'ENOEXEC' }); }) as unknown as typeof import('node:child_process').spawn;
