@@ -2484,6 +2484,20 @@ async function runTracedAppReset(
   }
 }
 
+/**
+ * Whether a nested scope's policy asks for nothing beyond `earlier` (its
+ * parent's, or the one applied last). The same `auto` policy resolves to a
+ * clear (`clearUntilHooks`) before the session has seen the app's hooks and
+ * to warm once it has: when that happens mid-file, the earlier clear already
+ * satisfies the warm, and a reset on entry would wipe what the parent's
+ * `beforeAll` set up.
+ */
+function sameIsolation(policy: AppResetPolicy, earlier: AppResetPolicy | undefined, config: TapsmithConfig): boolean {
+  if (appResetPolicyEquals(policy, earlier)) return true;
+  return (config.appReset ?? 'auto') === 'auto' && policy.mode === 'warm' && earlier?.clearUntilHooks === true
+    && appResetPolicyEquals({ ...policy, mode: 'clear' }, earlier);
+}
+
 function relaunchCounts(opts: RunOptions): Map<string, number> {
   return new Map(resettableDevices(opts).map((rd) => [rd.name, rd.sessionContext.relaunches.count]));
 }
@@ -2606,7 +2620,7 @@ async function runSuiteContext(
   // `appState` skipped its own entry reset, but its retry must restore it.
   const freshWorkerReset = canReset && (
     policy.scope === 'file'
-      ? (isRoot || !appResetPolicyEquals(policy, parentPolicy))
+      ? (isRoot || !sameIsolation(policy, parentPolicy, opts.config))
       : ctx.beforeAll.length > 0
   );
   // An earlier test failed and nothing has started fresh since: before this
@@ -2624,7 +2638,7 @@ async function runSuiteContext(
   // A fresh start leaves the parent's policy applied (or, under a chain that
   // does not reset, has this scope's own reset run as its fresh start).
   const appliedPolicy = freshStartAtEntry ? parentPolicy : (opts._applied?.current ?? parentPolicy);
-  const policyChanged = !isRoot && !appResetPolicyEquals(policy, appliedPolicy);
+  const policyChanged = !isRoot && !sameIsolation(policy, appliedPolicy, opts.config);
   // A test-scoped policy resets before every test, so its scope only needs an
   // entry reset when beforeAll hooks expect the declared state first; a mere
   // policy change is covered by the first per-test reset.

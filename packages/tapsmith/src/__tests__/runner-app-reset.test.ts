@@ -1464,11 +1464,14 @@ describe('runner app reset (declared isolation)', () => {
       expect(resetCalls(d)).toEqual(['resetApp:warm', 'resetApp:warm']);
     });
 
-    it('a file entry reset that learns the hooks still clears; the next scope resolves warm', async () => {
+    it('a file entry reset that learns the hooks still clears, and its describes keep the parent\'s state', async () => {
       const { d, opts } = promptedSession(makeConfig());
+      const order: string[] = [];
       pushContext();
+      tapsmithBeforeAll(async () => { order.push('sign in'); });
       tapsmithTest('home', async () => {});
       tapsmithDescribe('settings', () => {
+        // Resolves warm now that the hooks are known: the root's clear satisfies it.
         tapsmithTest('toggles', async () => {});
       });
       const ctx = popContext();
@@ -1476,26 +1479,23 @@ describe('runner app reset (declared isolation)', () => {
       const result = await runSuiteContext(ctx, '', [], [], opts);
 
       expect(collectResults(result).map((t) => t.status)).toEqual(['passed', 'passed']);
-      expect(resetCalls(d)).toEqual(['resetApp:clear', 'resetApp:warm']);
+      expect(resetCalls(d)).toEqual(['resetApp:clear']);
+      expect(opts.resetCapabilities.hooksDetected).toBe(true);
     });
 
-    it('a describe that declares a clear still clears once the hooks are known', async () => {
+    it('a describe that declares warm still resets on entry', async () => {
       const { d, opts } = promptedSession(makeConfig());
       pushContext();
       tapsmithTest('home', async () => {});
-      tapsmithDescribe('settings', () => {
+      tapsmithDescribe('in-app', () => {
+        tapsmithTest.use({ appReset: 'warm' });
         tapsmithTest('toggles', async () => {});
-      });
-      tapsmithDescribe('onboarding', () => {
-        tapsmithTest.use({ appReset: 'clear' });
-        tapsmithTest('fresh install', async () => {});
       });
       const ctx = popContext();
 
-      const result = await runSuiteContext(ctx, '', [], [], opts);
+      await runSuiteContext(ctx, '', [], [], opts);
 
-      expect(collectResults(result).map((t) => t.status)).toEqual(['passed', 'passed', 'passed']);
-      expect(resetCalls(d)).toEqual(['resetApp:clear', 'resetApp:warm', 'resetApp:clear']);
+      expect(resetCalls(d)).toEqual(['resetApp:clear', 'resetApp:warm']);
     });
   });
 
