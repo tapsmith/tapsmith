@@ -7556,18 +7556,37 @@ const ANDROID_APP_PROCESS_START_TIMEOUT: Duration = Duration::from_secs(10);
 const ANDROID_APP_PROCESS_POLL_INTERVAL: Duration = Duration::from_millis(100);
 
 /// Wait up to [`ANDROID_APP_PROCESS_START_TIMEOUT`] for `package_name` to
-/// have a process: `false` when it was seen not running until the end,
-/// `true` when it started or a check could not answer. Each check gets only
-/// what is left of the wait, so a stalled `adb` can't stretch it.
+/// have a process ([`wait_for_app_process`]).
 async fn android_app_process_started(serial: &str, package_name: &str) -> bool {
-    let deadline = tokio::time::Instant::now() + ANDROID_APP_PROCESS_START_TIMEOUT;
+    wait_for_app_process(ANDROID_APP_PROCESS_START_TIMEOUT, |budget| {
+        android_app_has_process(serial, package_name, budget)
+    })
+    .await
+}
+
+/// Poll `probe` until it sees the app's process or `timeout` runs out:
+/// `true` when it started, or when a check could not answer (a launch is
+/// never failed on a check that can't tell); `false` when it was seen not
+/// running until the end. Each check is given only what is left of the
+/// wait, so a stalled `adb` can't stretch it; a check that wait cut off
+/// did not see the process, so it counts as not running, not as unknown.
+async fn wait_for_app_process<F, Fut>(timeout: Duration, mut probe: F) -> bool
+where
+    F: FnMut(Duration) -> Fut,
+    Fut: std::future::Future<Output = Option<bool>>,
+{
+    let deadline = tokio::time::Instant::now() + timeout;
     loop {
         let Some(remaining) = remaining_budget(deadline, tokio::time::Instant::now()) else {
             return false;
         };
-        match android_app_has_process(serial, package_name, remaining).await {
+        match probe(remaining).await {
+            Some(true) => return true,
             Some(false) => {}
-            Some(true) | None => return true,
+            None if remaining_budget(deadline, tokio::time::Instant::now()).is_none() => {
+                return false;
+            }
+            None => return true,
         }
         let Some(remaining) = remaining_budget(deadline, tokio::time::Instant::now()) else {
             return false;
@@ -11007,6 +11026,72 @@ mod tests {
             remaining_budget(deadline, deadline + Duration::from_secs(30)),
             None
         );
+    }
+
+    type ProbeFuture = std::pin::Pin<Box<dyn std::future::Future<Output = Option<bool>>>>;
+
+    /// A probe that takes `latency` (cut off at its budget, as adb's
+    /// timeout cuts it) and then answers `answer`, counting its calls.
+    fn timed_probe(
+        latency: Duration,
+        answer: impl Fn(u32) -> Option<bool> + 'static,
+    ) -> (
+        std::sync::Arc<std::sync::atomic::AtomicU32>,
+        impl FnMut(Duration) -> ProbeFuture,
+    ) {
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let counter = calls.clone();
+        let answer = std::rc::Rc::new(answer);
+        let probe = move |budget: Duration| {
+            let n = counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+            let answer = answer.clone();
+            Box::pin(async move {
+                if latency > budget {
+                    tokio::time::sleep(budget).await;
+                    return None;
+                }
+                tokio::time::sleep(latency).await;
+                answer(n)
+            }) as ProbeFuture
+        };
+        (calls, probe)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_process_that_never_starts_fails_the_wait_even_when_its_last_check_is_cut_off() {
+        // Every check takes 350 ms, so with the 100 ms pauses the last one
+        // starts 100 ms before the deadline and is cut off by it: that is
+        // not "can't tell" (PILOT-1562 review).
+        let (_, probe) = timed_probe(Duration::from_millis(350), |_| Some(false));
+        let start = tokio::time::Instant::now();
+        assert!(!wait_for_app_process(Duration::from_secs(10), probe).await);
+        assert_eq!(start.elapsed(), Duration::from_secs(10));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_process_wait_ends_when_the_process_appears() {
+        let (calls, probe) = timed_probe(Duration::from_millis(200), |n| Some(n >= 3));
+        let start = tokio::time::Instant::now();
+        assert!(wait_for_app_process(Duration::from_secs(10), probe).await);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_check_that_cannot_answer_in_time_does_not_fail_the_launch() {
+        // adb fails at once: unknowable, so the launch goes on.
+        let (_, probe) = timed_probe(Duration::from_millis(50), |_| None);
+        assert!(wait_for_app_process(Duration::from_secs(10), probe).await);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_check_cannot_stretch_the_wait() {
+        // One check stalls far past the budget: the wait still ends at 10 s.
+        let (calls, probe) = timed_probe(Duration::from_secs(30), |_| Some(true));
+        let start = tokio::time::Instant::now();
+        assert!(!wait_for_app_process(Duration::from_secs(10), probe).await);
+        assert_eq!(start.elapsed(), Duration::from_secs(10));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]
