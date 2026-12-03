@@ -262,6 +262,10 @@ pub struct TapsmithServiceImpl {
     /// so when CoreSimulatorService wedges and the live lookup times out, a
     /// previously resolved path still works for tar/clear operations.
     ios_app_container_cache: Arc<RwLock<std::collections::HashMap<String, String>>>,
+    /// Whether each iOS app the render wait has seen is a React Native app
+    /// (PILOT-1567), keyed by `udid\0bundle_id`. Only answers that were
+    /// actually read from the app's bundle are kept.
+    ios_react_native_apps: Arc<RwLock<std::collections::HashMap<String, bool>>>,
     /// Simulator UDID whose trust store already has this session's MITM CA.
     /// `simctl keychain add-root-cert` talks to the sim's securityd/trustd —
     /// re-running it every capture start is wasted work and was observed
@@ -547,6 +551,7 @@ impl TapsmithServiceImpl {
             #[cfg(target_os = "macos")]
             ios_ne_pending: Arc::new(RwLock::new(None)),
             ios_app_container_cache: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            ios_react_native_apps: Arc::new(RwLock::new(std::collections::HashMap::new())),
             ios_ca_cert_installed: Arc::new(RwLock::new(std::collections::HashSet::new())),
             ios_agent_config: Arc::new(RwLock::new(None)),
             started_agent_config: Arc::new(RwLock::new(None)),
@@ -1734,6 +1739,7 @@ impl TapsmithServiceImpl {
                     &AgentCommand::WaitForAppReady {
                         package: package_name.to_string(),
                         timeout_ms: remaining_ms,
+                        still_screen: None,
                     },
                     remaining_ms + ANDROID_RENDER_READY_TRANSPORT_SLACK_MS,
                 )
@@ -1801,6 +1807,10 @@ impl TapsmithServiceImpl {
     /// and falls back to a cold relaunch, and the hooks marker is not there
     /// to read.
     ///
+    /// A first screen with no content at all (a canvas, a game, an empty
+    /// screen) also ends the wait once it has held still (PILOT-1567), except
+    /// in a React Native app ([`Self::ios_still_screen_counts`]).
+    ///
     /// `Some(ready)` is the agent's answer (`false` when the budget passed
     /// first, or every call failed); `None` means the agent predates the
     /// command, and the caller uses its own readiness check. Bounded and
@@ -1812,6 +1822,7 @@ impl TapsmithServiceImpl {
     ) -> Option<bool> {
         let started = tokio::time::Instant::now();
         let deadline = started + timeout;
+        let still_screen = self.ios_still_screen_counts(package_name).await;
         loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             let remaining_ms = remaining.as_millis() as u64;
@@ -1820,6 +1831,7 @@ impl TapsmithServiceImpl {
                     &AgentCommand::WaitForAppReady {
                         package: package_name.to_string(),
                         timeout_ms: remaining_ms,
+                        still_screen: Some(still_screen),
                     },
                     remaining_ms + IOS_RENDER_READY_TRANSPORT_SLACK_MS,
                 )
@@ -1838,12 +1850,80 @@ impl TapsmithServiceImpl {
                 }
             };
             crate::timing::timing_log!(
-                "kind=app_ready name={:?} dur_ms={} ready={:?}",
+                "kind=app_ready name={:?} reason={} still_screen={} dur_ms={} ready={:?}",
                 answer,
+                agent_ready_reason(&result),
+                still_screen,
                 started.elapsed().as_millis(),
                 ready
             );
             return ready;
+        }
+    }
+
+    /// Whether a still, text-free screen may end the iOS render wait for
+    /// `bundle_id` (PILOT-1567): not in a React Native app, which shows a
+    /// bare, still shell while its bundle loads, before it can take a deep
+    /// link or show the hooks marker. An app whose bundle cannot be read is
+    /// taken as native, as the Android agent does.
+    async fn ios_still_screen_counts(&self, bundle_id: &str) -> bool {
+        !self
+            .ios_app_is_react_native(bundle_id)
+            .await
+            .unwrap_or(false)
+    }
+
+    /// Whether `bundle_id` is a React Native app, read from its installed
+    /// `.app` bundle and remembered for the session; `None` when no bundle
+    /// could be found.
+    async fn ios_app_is_react_native(&self, bundle_id: &str) -> Option<bool> {
+        let serial = self
+            .device_manager
+            .read()
+            .await
+            .active_device()
+            .map(|d| d.serial.clone())
+            .unwrap_or_default();
+        let key = format!("{serial}\u{0}{bundle_id}");
+        if let Some(known) = self.ios_react_native_apps.read().await.get(&key) {
+            return Some(*known);
+        }
+        let bundle = self.ios_app_bundle_path(&serial, bundle_id).await?;
+        let react_native = ios_bundle_is_react_native(std::path::Path::new(&bundle));
+        debug!(
+            bundle_id,
+            bundle, react_native, "read whether the iOS app is React Native"
+        );
+        self.ios_react_native_apps
+            .write()
+            .await
+            .insert(key, react_native);
+        Some(react_native)
+    }
+
+    /// The `.app` bundle of `bundle_id`: the session's `app` when it is that
+    /// app, else on a simulator the installed one.
+    async fn ios_app_bundle_path(&self, serial: &str, bundle_id: &str) -> Option<String> {
+        let configured = self
+            .ios_agent_config
+            .read()
+            .await
+            .as_ref()
+            .filter(|c| c.target_package == bundle_id)
+            .and_then(|c| c.app_path.clone())
+            .filter(|p| std::path::Path::new(p).is_dir());
+        if configured.is_some() {
+            return configured;
+        }
+        if serial.is_empty() || self.is_active_ios_physical().await {
+            return None;
+        }
+        match ios::device::get_app_bundle_path(serial, bundle_id).await {
+            Ok(path) => Some(path),
+            Err(e) => {
+                debug!(bundle_id, error = %e, "could not find the iOS app's bundle");
+                None
+            }
         }
     }
 
@@ -7723,6 +7803,23 @@ fn classify_agent_ready_answer(result: &Result<AgentResponse, Status>) -> AgentR
     }
 }
 
+/// Whether the iOS `.app` bundle at `bundle` is a React Native app
+/// (PILOT-1567): React Native and Hermes ship as frameworks (`React`,
+/// `hermes`, `hermesvm`), a release build embeds `main.jsbundle`, and
+/// React Native's pods add their resource bundles.
+fn ios_bundle_is_react_native(bundle: &std::path::Path) -> bool {
+    const MARKERS: [&str; 7] = [
+        "Frameworks/React.framework",
+        "Frameworks/hermes.framework",
+        "Frameworks/hermesvm.framework",
+        "main.jsbundle",
+        "React-Core_privacy.bundle",
+        "React-cxxreact_privacy.bundle",
+        "RCTI18nStrings.bundle",
+    ];
+    MARKERS.iter().any(|m| bundle.join(m).exists())
+}
+
 /// Which signal ended the agent's `waitForAppReady`, for the timing log:
 /// `content`, `still` (PILOT-1564), or `-` (not ready, or an older agent).
 fn agent_ready_reason(result: &Result<AgentResponse, Status>) -> &str {
@@ -10002,15 +10099,30 @@ mod tests {
     async fn service_with_mock_agent(
         respond: impl Fn(&str, usize) -> Value + Send + Sync + 'static,
     ) -> (TapsmithServiceImpl, Arc<std::sync::Mutex<Vec<String>>>) {
+        let (svc, seen, _) = service_with_recording_mock_agent(respond).await;
+        (svc, seen)
+    }
+
+    /// [`service_with_mock_agent`] that also keeps each request's params.
+    async fn service_with_recording_mock_agent(
+        respond: impl Fn(&str, usize) -> Value + Send + Sync + 'static,
+    ) -> (
+        TapsmithServiceImpl,
+        Arc<std::sync::Mutex<Vec<String>>>,
+        Arc<std::sync::Mutex<Vec<Value>>>,
+    ) {
         use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let seen_by_agent = seen.clone();
+        let params = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let params_by_agent = params.clone();
         let respond = Arc::new(respond);
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
                 let seen = seen_by_agent.clone();
+                let params = params_by_agent.clone();
                 let respond = respond.clone();
                 tokio::spawn(async move {
                     let (read_half, mut write_half) = stream.into_split();
@@ -10025,6 +10137,7 @@ mod tests {
                     while let Ok(Some(line)) = lines.next_line().await {
                         let req: Value = serde_json::from_str(&line).unwrap();
                         let method = req["method"].as_str().unwrap_or("").to_string();
+                        params.lock().unwrap().push(req["params"].clone());
                         let count = {
                             let mut seen = seen.lock().unwrap();
                             seen.push(method.clone());
@@ -10054,7 +10167,7 @@ mod tests {
             Arc::new(RwLock::new(AgentConnection::connected_for_test(port))),
             crate::daemon_log_bus::DaemonLogBus::new(16),
         );
-        (svc, seen)
+        (svc, seen, params)
     }
 
     /// Each touch RPC against an agent that answers it `touch`, and
@@ -10758,6 +10871,103 @@ mod tests {
             Some(true)
         );
         assert_eq!(*seen.lock().unwrap(), vec!["waitForAppReady"]);
+    }
+
+    /// An `.app` directory holding `markers`, for the React Native check.
+    fn fake_app_bundle(markers: &[&str]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Frameworks")).unwrap();
+        for m in markers {
+            let path = dir.path().join(m);
+            if m.ends_with(".jsbundle") {
+                std::fs::write(&path, "x").unwrap();
+            } else {
+                std::fs::create_dir_all(&path).unwrap();
+            }
+        }
+        dir
+    }
+
+    #[test]
+    fn ios_bundle_is_react_native_reads_the_bundles_markers() {
+        // PILOT-1567. Measured bundles: an Expo app (React + hermesvm
+        // frameworks), the e2e test app's release build (plus main.jsbundle),
+        // and an older CocoaPods build (hermes.framework, React-Core_privacy).
+        for markers in [
+            vec![
+                "Frameworks/React.framework",
+                "Frameworks/hermesvm.framework",
+            ],
+            vec!["Frameworks/hermes.framework"],
+            vec!["main.jsbundle"],
+            vec!["React-Core_privacy.bundle"],
+            vec!["React-cxxreact_privacy.bundle"],
+            vec!["RCTI18nStrings.bundle"],
+        ] {
+            let app = fake_app_bundle(&markers);
+            assert!(ios_bundle_is_react_native(app.path()), "{markers:?}");
+        }
+        // A native app: other frameworks and resource bundles.
+        let native = fake_app_bundle(&["Frameworks/SDWebImage.framework", "Assets.bundle"]);
+        assert!(!ios_bundle_is_react_native(native.path()));
+        assert!(!ios_bundle_is_react_native(std::path::Path::new(
+            "/nonexistent/App.app"
+        )));
+    }
+
+    /// A service whose iOS agent was started for `com.example.app` with the
+    /// `.app` at `app_path`.
+    async fn set_ios_app(svc: &TapsmithServiceImpl, app_path: &std::path::Path) {
+        *svc.ios_agent_config.write().await = Some(IosAgentConfig {
+            xctestrun_path: String::new(),
+            target_package: "com.example.app".into(),
+            app_path: Some(app_path.to_string_lossy().into_owned()),
+        });
+    }
+
+    #[tokio::test]
+    async fn ios_rendered_content_wait_lets_a_native_app_end_on_a_still_screen() {
+        let (svc, _, params) =
+            service_with_recording_mock_agent(|_, _| json!({"result": {"ready": true}})).await;
+        let app = fake_app_bundle(&["Frameworks/SDWebImage.framework"]);
+        set_ios_app(&svc, app.path()).await;
+        svc.wait_for_ios_rendered_content("com.example.app", Duration::from_secs(5))
+            .await;
+        assert_eq!(params.lock().unwrap()[0]["stillScreen"], true);
+    }
+
+    #[tokio::test]
+    async fn ios_rendered_content_wait_keeps_a_react_native_app_on_content() {
+        let (svc, _, params) =
+            service_with_recording_mock_agent(|_, _| json!({"result": {"ready": true}})).await;
+        let app = fake_app_bundle(&[
+            "Frameworks/React.framework",
+            "Frameworks/hermesvm.framework",
+        ]);
+        set_ios_app(&svc, app.path()).await;
+        svc.wait_for_ios_rendered_content("com.example.app", Duration::from_secs(5))
+            .await;
+        // Remembered for the session: a second wait asks the same.
+        std::fs::remove_dir_all(app.path().join("Frameworks")).unwrap();
+        svc.wait_for_ios_rendered_content("com.example.app", Duration::from_secs(5))
+            .await;
+        let params = params.lock().unwrap();
+        assert_eq!(params[0]["stillScreen"], false);
+        assert_eq!(params[1]["stillScreen"], false);
+    }
+
+    #[tokio::test]
+    async fn ios_rendered_content_wait_takes_an_app_it_cannot_read_as_native() {
+        // No device selected and no `app` for this bundle id: nothing to
+        // read, so the still screen counts, as on Android.
+        let (svc, _, params) =
+            service_with_recording_mock_agent(|_, _| json!({"result": {"ready": true}})).await;
+        let app = fake_app_bundle(&["Frameworks/React.framework"]);
+        set_ios_app(&svc, app.path()).await;
+        svc.wait_for_ios_rendered_content("com.other.app", Duration::from_secs(5))
+            .await;
+        assert_eq!(params.lock().unwrap()[0]["stillScreen"], true);
+        assert!(svc.ios_react_native_apps.read().await.is_empty());
     }
 
     #[tokio::test]
