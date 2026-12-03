@@ -82,8 +82,7 @@ enum AppReadiness {
             hasher.combine(frame.size.width)
             hasher.combine(frame.size.height)
             hasher.combine(children.count)
-            if children.isEmpty, !node.isApplication, !node.isWindow,
-               frame.width > 0, frame.height > 0 {
+            if !node.isApplication, !node.isWindow, frame.width > 0, frame.height > 0 {
                 drawn = true
             }
             stack.append(contentsOf: children.reversed())

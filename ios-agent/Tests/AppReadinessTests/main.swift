@@ -157,6 +157,9 @@ do {
     expect("empty window: no screen", AppReadiness.inspect(app([])) == blank)
     // A view with no area has drawn nothing.
     expect("zero-area view: no screen", AppReadiness.inspect(app([other(.zero)])) == blank)
+    expect("zero-area views only: no screen", AppReadiness.inspect(app([other(.zero, [other(.zero)])])) == blank)
+    // A view with an area counts even when its only children have none.
+    expect("view over zero-area children: a screen", AppReadiness.inspect(app([other(.init(x: 0, y: 0, width: 440, height: 956), [other(.zero)])])).screen != nil)
     // An empty screen is a plain view, which XCTest shows as a canvas is shown.
     expect("empty screen: a screen", AppReadiness.inspect(app([other()])).screen != nil)
 }

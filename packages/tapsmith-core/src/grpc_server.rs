@@ -1822,7 +1822,8 @@ impl TapsmithServiceImpl {
     ) -> Option<bool> {
         let started = tokio::time::Instant::now();
         let deadline = started + timeout;
-        let still_screen = self.ios_still_screen_counts(package_name).await;
+        let still_screen =
+            still_screen_within(deadline, self.ios_still_screen_counts(package_name)).await;
         loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             let remaining_ms = remaining.as_millis() as u64;
@@ -1873,9 +1874,19 @@ impl TapsmithServiceImpl {
             .unwrap_or(false)
     }
 
+    /// Store the iOS agent's launch config, and forget which apps are React
+    /// Native: a new config may name a different `.app` for the same bundle
+    /// id, and the reinstalls that follow (clearAppData, restoreAppState on a
+    /// physical device) install that one.
+    async fn set_ios_agent_config(&self, config: IosAgentConfig) {
+        *self.ios_agent_config.write().await = Some(config);
+        self.ios_react_native_apps.write().await.clear();
+    }
+
     /// Whether `bundle_id` is a React Native app, read from its installed
-    /// `.app` bundle and remembered for the session; `None` when no bundle
-    /// could be found.
+    /// `.app` bundle and remembered until the agent is next started
+    /// ([`Self::set_ios_agent_config`]); `None` when no bundle could be
+    /// found.
     async fn ios_app_is_react_native(&self, bundle_id: &str) -> Option<bool> {
         let serial = self
             .device_manager
@@ -7782,6 +7793,19 @@ enum AgentReadyAnswer {
     Failed,
 }
 
+/// `read` (whether a still screen may end the iOS render wait), or `true` if
+/// it is not known by `deadline`: finding the app's bundle on a simulator
+/// asks `simctl`, which can stall well past the wait's own budget, and an app
+/// the wait cannot classify is taken as native, as an unreadable bundle is.
+async fn still_screen_within(
+    deadline: tokio::time::Instant,
+    read: impl std::future::Future<Output = bool>,
+) -> bool {
+    tokio::time::timeout_at(deadline, read)
+        .await
+        .unwrap_or(true)
+}
+
 fn classify_agent_ready_answer(result: &Result<AgentResponse, Status>) -> AgentReadyAnswer {
     match result {
         Ok(resp) if resp.success => {
@@ -10918,11 +10942,47 @@ mod tests {
     /// A service whose iOS agent was started for `com.example.app` with the
     /// `.app` at `app_path`.
     async fn set_ios_app(svc: &TapsmithServiceImpl, app_path: &std::path::Path) {
-        *svc.ios_agent_config.write().await = Some(IosAgentConfig {
+        svc.set_ios_agent_config(IosAgentConfig {
             xctestrun_path: String::new(),
             target_package: "com.example.app".into(),
             app_path: Some(app_path.to_string_lossy().into_owned()),
-        });
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn ios_rendered_content_wait_reads_the_app_again_after_the_agent_restarts() {
+        // A new StartAgent can name another `.app` for the same bundle id
+        // (a React Native build in place of a native one); the reinstalls
+        // that follow install it, so the remembered answer must go.
+        let (svc, _, params) =
+            service_with_recording_mock_agent(|_, _| json!({"result": {"ready": true}})).await;
+        let native = fake_app_bundle(&["Frameworks/SDWebImage.framework"]);
+        set_ios_app(&svc, native.path()).await;
+        svc.wait_for_ios_rendered_content("com.example.app", Duration::from_secs(5))
+            .await;
+        let react_native = fake_app_bundle(&["Frameworks/React.framework"]);
+        set_ios_app(&svc, react_native.path()).await;
+        svc.wait_for_ios_rendered_content("com.example.app", Duration::from_secs(5))
+            .await;
+        let params = params.lock().unwrap();
+        assert_eq!(params[0]["stillScreen"], true);
+        assert_eq!(params[1]["stillScreen"], false);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn still_screen_within_takes_an_app_it_cannot_classify_in_time_as_native() {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        // Known in time: the answer stands.
+        assert!(!still_screen_within(deadline, async { false }).await);
+        // A bundle lookup that outlasts the wait's budget (a stalled simctl).
+        let started = tokio::time::Instant::now();
+        let slow = async {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            false
+        };
+        assert!(still_screen_within(deadline, slow).await);
+        assert_eq!(started.elapsed(), Duration::from_secs(10));
     }
 
     #[tokio::test]
