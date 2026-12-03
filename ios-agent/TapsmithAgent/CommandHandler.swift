@@ -248,16 +248,8 @@ class CommandHandler {
     /// user-meaningful element: text, input or control, or a labelled or
     /// identified container (`AppReadiness.isRenderedContent`).
     private func snapshotContainsContent(_ snapshot: XCUIElementSnapshot) -> Bool {
-        let isContentType: Bool
-        switch snapshot.elementType {
-        case .staticText, .textField, .secureTextField, .textView, .searchField,
-             .button, .link, .image, .switch:
-            isContentType = true
-        default:
-            isContentType = false
-        }
         if AppReadiness.isRenderedContent(
-            isContentType,
+            Self.isReadinessContentType(snapshot.elementType),
             snapshot.elementType == .application,
             snapshot.label,
             snapshot.identifier
@@ -268,6 +260,30 @@ class CommandHandler {
             return true
         }
         return false
+    }
+
+    /// The element types that count as drawn content on their own.
+    static func isReadinessContentType(_ type: XCUIElement.ElementType) -> Bool {
+        switch type {
+        case .staticText, .textField, .secureTextField, .textView, .searchField,
+             .button, .link, .image, .switch:
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// One `waitForAppReady` check (PILOT-1567): the app's snapshot read for
+    /// content and fingerprinted for a still screen (`AppReadiness.inspect`).
+    /// `nil` when the snapshot could not be read, which the wait counts as a
+    /// change.
+    private func appReadinessCheck(_ app: XCUIApplication) -> AppReadiness.Check? {
+        var check: AppReadiness.Check?
+        _ = ObjCExceptionCatcher.catchException {
+            guard let snapshot = try? app.snapshot() else { return }
+            check = AppReadiness.inspect(ReadinessSnapshot(snapshot: snapshot))
+        }
+        return check
     }
 
     /// Wait between polls by running the main RunLoop rather than blocking
@@ -3339,8 +3355,9 @@ class CommandHandler {
             return ["state": state]
 
         // Has the app drawn real content yet (PILOT-1058)? Read with the
-        // warm deep-link path's own test (`snapshotContainsContent`), so
-        // "ready" means a warm delivery right after it is applicable. Never
+        // warm deep-link path's own test (`AppReadiness.isRenderedContent`),
+        // so "ready" on content means a warm delivery right after it is
+        // applicable; or has its text-free screen held still (PILOT-1567). Never
         // launches the app: a snapshot of one that is not running reads as
         // "not yet". Running out of time is `ready: false`, not an error.
         case "waitForAppReady":
@@ -3359,14 +3376,22 @@ class CommandHandler {
             // Thread.sleep, and read through a fresh binding each check. With
             // either alone, 1–4 of 20 such relaunches read no content for the
             // whole wait while the app was rendered (PILOT-1062 spike).
+            // The daemon says whether a still, text-free screen may end the
+            // wait (PILOT-1567): not for a React Native app, whose loading
+            // shell is just as still. Absent (an older daemon): content only.
+            let stillCounts = (params["stillScreen"] as? Bool) ?? false
             let outcome = AppReadiness.wait(
                 timeoutMs: timeoutMs,
                 now: { Date() },
                 sleep: { RunLoop.current.run(until: Date(timeIntervalSinceNow: $0)) },
-                check: { appHasRenderedContent(XCUIApplication(bundleIdentifier: bundleId)) }
+                stillCounts: stillCounts,
+                check: { appReadinessCheck(XCUIApplication(bundleIdentifier: bundleId)) }
             )
-            NSLog("[Tapsmith] waitForAppReady ready=\(outcome.ready) in \(outcome.elapsedMs)ms (\(outcome.checks) checks)")
-            return ["ready": outcome.ready, "elapsedMs": outcome.elapsedMs, "checks": outcome.checks]
+            let reason = outcome.reason?.rawValue ?? "-"
+            NSLog("[Tapsmith] waitForAppReady ready=\(outcome.ready) reason=\(reason) stillScreen=\(stillCounts) in \(outcome.elapsedMs)ms (\(outcome.checks) checks)")
+            var answer: [String: Any] = ["ready": outcome.ready, "elapsedMs": outcome.elapsedMs, "checks": outcome.checks]
+            if let reason = outcome.reason { answer["reason"] = reason.rawValue }
+            return answer
 
         case "currentPackage":
             // On iOS, report the target app's bundle ID
@@ -4221,4 +4246,18 @@ class CommandHandler {
         }
         return false
     }
+}
+
+/// An `XCUIElementSnapshot` as `AppReadiness.inspect` reads it.
+private struct ReadinessSnapshot: AppReadiness.Node {
+    let snapshot: XCUIElementSnapshot
+
+    var isContentType: Bool { CommandHandler.isReadinessContentType(snapshot.elementType) }
+    var isApplication: Bool { snapshot.elementType == .application }
+    var isWindow: Bool { snapshot.elementType == .window }
+    var typeCode: UInt { snapshot.elementType.rawValue }
+    var label: String { snapshot.label }
+    var identifier: String { snapshot.identifier }
+    var frame: CGRect { snapshot.frame }
+    var childNodes: [AppReadiness.Node] { snapshot.children.map { ReadinessSnapshot(snapshot: $0) } }
 }

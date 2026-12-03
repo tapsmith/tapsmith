@@ -713,10 +713,13 @@ pub enum AgentCommand {
     },
     /// Wait up to `timeout_ms` for the app to show text or a description
     /// (Android agent, PILOT-976). Answers `{ready: bool}`; running out of
-    /// time is `ready: false`, not an error.
+    /// time is `ready: false`, not an error. `still_screen` (iOS agent,
+    /// PILOT-1567) says whether a still, text-free screen may also end the
+    /// wait; the Android agent decides that itself, and it is not sent there.
     WaitForAppReady {
         package: String,
         timeout_ms: u64,
+        still_screen: Option<bool>,
     },
     CaptureTraceState {
         screenshot: bool,
@@ -1218,10 +1221,14 @@ impl AgentCommand {
             AgentCommand::WaitForAppReady {
                 package,
                 timeout_ms,
-            } => (
-                "waitForAppReady",
-                json!({ "package": package, "timeout": timeout_ms }),
-            ),
+                still_screen,
+            } => {
+                let mut p = json!({ "package": package, "timeout": timeout_ms });
+                if let Some(still) = still_screen {
+                    p["stillScreen"] = json!(still);
+                }
+                ("waitForAppReady", p)
+            }
             AgentCommand::CaptureTraceState {
                 screenshot,
                 hierarchy,
@@ -1971,6 +1978,7 @@ mod tests {
             AgentCommand::WaitForAppReady {
                 package: "p".into(),
                 timeout_ms: 1,
+                still_screen: None,
             },
             AgentCommand::AcceptOpenInAppDialog { timeout_ms: None },
             AgentCommand::GetClipboard {},
@@ -2016,11 +2024,27 @@ mod tests {
         let j = AgentCommand::WaitForAppReady {
             package: "com.example".into(),
             timeout_ms: 7_500,
+            still_screen: None,
         }
         .to_json("r");
         assert_eq!(j["method"], "waitForAppReady");
         assert_eq!(j["params"]["package"], "com.example");
         assert_eq!(j["params"]["timeout"], 7_500);
+        assert!(j["params"].get("stillScreen").is_none());
+    }
+
+    #[test]
+    fn to_json_wait_for_app_ready_still_screen() {
+        // PILOT-1567: the iOS agent ends on a still screen only when told to.
+        for still in [true, false] {
+            let j = AgentCommand::WaitForAppReady {
+                package: "com.example".into(),
+                timeout_ms: 7_500,
+                still_screen: Some(still),
+            }
+            .to_json("r");
+            assert_eq!(j["params"]["stillScreen"], still);
+        }
     }
 
     #[test]

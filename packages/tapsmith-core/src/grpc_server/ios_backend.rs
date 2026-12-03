@@ -1850,11 +1850,13 @@ impl DeviceBackend for IosBackend<'_> {
         }
 
         // Store config for potential agent restart in launchApp
-        *self.svc.ios_agent_config.write().await = Some(IosAgentConfig {
-            xctestrun_path: req.ios_xctestrun_path.clone(),
-            target_package: req.target_package.clone(),
-            app_path: (!req.ios_app_path.is_empty()).then(|| req.ios_app_path.clone()),
-        });
+        self.svc
+            .set_ios_agent_config(IosAgentConfig {
+                xctestrun_path: req.ios_xctestrun_path.clone(),
+                target_package: req.target_package.clone(),
+                app_path: (!req.ios_app_path.is_empty()).then(|| req.ios_app_path.clone()),
+            })
+            .await;
         Ok(AgentLaunched {
             app_launched_fresh: started.app_launched_fresh,
         })

@@ -1294,6 +1294,26 @@ pub async fn is_app_installed(udid: &str, bundle_id: &str) -> Result<bool> {
     Ok(output.status.success())
 }
 
+/// The installed `.app` bundle's path on a simulator (`simctl
+/// get_app_container … app`), as opposed to [`get_app_container`]'s data
+/// container.
+#[instrument]
+pub async fn get_app_bundle_path(udid: &str, bundle_id: &str) -> Result<String> {
+    let output = bounded_output(
+        "simctl get_app_container",
+        Command::new("xcrun").args(["simctl", "get_app_container", udid, bundle_id, "app"]),
+        SIMCTL_TIMEOUT,
+    )
+    .await?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("Failed to get app bundle for {bundle_id} on {udid}: {stderr}");
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
 /// Get the app container path on a simulator.
 #[instrument]
 pub async fn get_app_container(udid: &str, bundle_id: &str) -> Result<String> {
