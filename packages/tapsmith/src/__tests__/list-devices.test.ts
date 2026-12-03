@@ -414,7 +414,8 @@ describe('listDevicesFromDaemon failure codes', () => {
     // Publish the pid atomically (write, then rename): a plain `echo > file`
     // leaves a window where the file exists but is empty, and Number('') is 0,
     // which process.kill(0, 0) answers as "alive" for the test's own group.
-    fs.writeFileSync(bin, `#!/bin/sh\n${trap}echo $$ > '${pidFile}.tmp' && mv '${pidFile}.tmp' '${pidFile}'\nexec sleep 30\n`, { mode: 0o755 });
+    // Outlives the 30 s poll below, so only the daemon's own kill ends it.
+    fs.writeFileSync(bin, `#!/bin/sh\n${trap}echo $$ > '${pidFile}.tmp' && mv '${pidFile}.tmp' '${pidFile}'\nexec sleep 300\n`, { mode: 0o755 });
     try {
       const err = await listDevicesFromDaemon({
         findBin: () => bin,
