@@ -65,6 +65,15 @@ export interface ResetCapabilities {
    */
   hooksRemount?: boolean;
   /**
+   * The last look for the hooks marker found a system permission prompt
+   * hiding the app (Android, an app that asks for a permission as it starts).
+   * Until the hooks are seen, a reset that `appReset: 'auto'` resolved to
+   * clear first reads the screen the test left, where the prompt has been
+   * answered (PILOT-1569): the clear itself revokes the grant, so every read
+   * after it lands on the prompt again.
+   */
+  hooksBehindPrompt?: boolean;
+  /**
    * The saved app state the last cold restore put on the device, with the
    * hooks marker's `boot` token and `writes` count read right after it. While
    * the app is still that process and its write count has not moved, the data
@@ -100,6 +109,7 @@ export function forgetBuildCapabilities(caps: ResetCapabilities): void {
   delete caps.hooksDetected;
   delete caps.hooksUrlPrefix;
   delete caps.hooksRemount;
+  delete caps.hooksBehindPrompt;
   delete caps.devClientSeen;
   if (caps.appStateKeep) {
     delete caps.appStateKeep.noWrites;

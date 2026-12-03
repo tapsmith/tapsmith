@@ -221,11 +221,23 @@ export async function probeResetCapabilities(
   let mayStopEarly: boolean | undefined;
   for (;;) {
     const read = await readHooksMarkerAndContent(ctx);
-    const seen = read?.seen;
-    if (seen === false) readWithoutMarker = true;
-    if (seen) {
+    if (read?.seen) {
       caps.hooksDetected = true;
+      delete caps.hooksBehindPrompt;
       return caps;
+    }
+    // A system permission prompt hides the app's nodes, marker included, and
+    // only the test will answer it: looking again until the budget runs out
+    // sees the same prompt (PILOT-1569). Nor do the reads before it count:
+    // they were launch frames from before the app raised it. The next reset
+    // looks at the screen the test leaves instead (executeAppReset).
+    if (read?.prompt) {
+      caps.hooksBehindPrompt = true;
+      return caps;
+    }
+    if (read) {
+      readWithoutMarker = true;
+      delete caps.hooksBehindPrompt;
     }
     // A session that already knows the answer has nothing to wait for. One
     // that has never seen the marker keeps looking for the budget: right
@@ -294,9 +306,10 @@ function recordMarkerCapabilities(ctx: SessionPreflightContext, marker: NonNulla
 
 /**
  * {@link readHooksMarker} for the probe, with whether the read showed the
- * app's own rendered UI (`rendered`); undefined when the read failed.
+ * app's own rendered UI (`rendered`) and, when it found no marker, whether a
+ * system permission prompt hid the app (`prompt`); undefined when the read failed.
  */
-async function readHooksMarkerAndContent(ctx: SessionPreflightContext): Promise<{ seen: boolean; rendered: boolean } | undefined> {
+async function readHooksMarkerAndContent(ctx: SessionPreflightContext): Promise<{ seen: boolean; rendered: boolean; prompt: boolean } | undefined> {
   let xml: string;
   try {
     xml = (await ctx.client.getUiHierarchy()).hierarchyXml ?? '';
@@ -305,10 +318,11 @@ async function readHooksMarkerAndContent(ctx: SessionPreflightContext): Promise<
   }
   const marker = parseHooksMarker(xml);
   if (marker?.urlPrefix) recordMarkerCapabilities(ctx, marker);
+  const seen = !!marker && marker.urlPrefix.length > 0;
   const rendered = ctx.config.platform === 'ios'
     ? iosHierarchyHasRenderedContent(xml)
     : !!ctx.config.package && androidHierarchyHasRenderedContent(xml, ctx.config.package);
-  return { seen: !!marker && marker.urlPrefix.length > 0, rendered };
+  return { seen, rendered, prompt: !seen && androidPermissionPromptShowing(xml) };
 }
 
 /**
@@ -468,6 +482,15 @@ export function checkExpoGo(ctx: Pick<SessionPreflightContext, 'config' | 'notic
       + `Recommended: test a build of your app instead, with ${build}. https://tapsmith.dev/getting-started/#react-native-and-expo`,
     timestamp: Date.now(),
   });
+}
+
+/**
+ * Whether `policy` is a clear only because `appReset: 'auto'` resolved it
+ * that way (no hooks seen yet): not a declared `appReset: 'clear'`, and not
+ * an `appState` scope.
+ */
+function clearResolvedByAuto(config: SessionPreflightContext['config'], policy: AppResetPolicy): boolean {
+  return policy.mode === 'clear' && policy.appState === undefined && (config.appReset ?? 'auto') === 'auto';
 }
 
 /** Marker poll cadence inside {@link probeResetCapabilities}. */
@@ -937,9 +960,12 @@ export interface ExecuteAppResetOptions {
  */
 export async function executeAppReset(
   ctx: SessionPreflightContext,
-  policy: AppResetPolicy,
+  declaredPolicy: AppResetPolicy,
   options: ExecuteAppResetOptions,
 ): Promise<AppResetReport> {
+  // The report carries the policy this reset ran: an `auto` clear runs warm
+  // once the session knows the app has hooks (below).
+  let policy = declaredPolicy;
   const started = Date.now();
   const steps: AppResetStep[] = [];
   const step = async (name: string, fn: () => Promise<void>, detail?: string): Promise<void> => {
@@ -959,7 +985,7 @@ export async function executeAppReset(
     ...partial,
   });
 
-  const action = appResetAction(policy);
+  let action = appResetAction(policy);
 
   // On iOS, first answer a system alert an earlier test or run left up (a
   // permission prompt it never answered): before any step below can launch
@@ -1009,6 +1035,29 @@ export async function executeAppReset(
   if (action.kind === 'none') {
     await step('ensureSessionReady', () => ensureSessionReady(ctx, options.phase));
     return finish({ origin: 'skipped', modeUsed: 'none', fellBack: false, reason: 'appReset: none' });
+  }
+
+  if (action.kind === 'clear' && clearResolvedByAuto(ctx.config, policy)) {
+    // The last look for the hooks found a permission prompt hiding the app
+    // (PILOT-1569). Look at the screen the test left, the prompt answered by
+    // now: a clear would revoke the grant and bring the prompt back on every
+    // launch, so no read after one ever sees the app. Upgrade only: the
+    // screen may be another app, which says nothing about this one's hooks.
+    if (ctx.capabilities?.hooksBehindPrompt && !ctx.capabilities.hooksDetected) {
+      await step('readHooksMarker', async () => {
+        if (!(await readHooksMarker(ctx))) return;
+        const caps = (ctx.capabilities ??= {});
+        caps.hooksDetected = true;
+        delete caps.hooksBehindPrompt;
+      });
+    }
+    // `auto` is warm on an app with hooks. The scope resolved clear before
+    // the session saw them (this read, or the re-read after an earlier clear
+    // in the scope), and its later resets would clear the grant again.
+    if (ctx.capabilities?.hooksDetected) {
+      policy = { ...policy, mode: 'warm' };
+      action = { kind: 'warm' };
+    }
   }
 
   const pkg = ctx.config.package;
@@ -1245,7 +1294,7 @@ export async function executeAppReset(
     // `auto` resolved to clear because the session-level probe never saw the
     // marker (the app may have taken longer than its budget to mount). The
     // app is freshly relaunched and rendering now: one read here is the
-    // upgrade path — the next scope resolves warm. A hookless app pays one
+    // upgrade path — the next reset runs warm. A hookless app pays one
     // hierarchy read per clear reset; a hooked one upgrades on the first.
     await probeResetCapabilities(ctx, { pollMs: 0 });
     if (action.kind === 'clear') await checkMissingResetHooks(ctx, options.hooksProbeMs ?? HOOKS_PROBE_POLL_MS);

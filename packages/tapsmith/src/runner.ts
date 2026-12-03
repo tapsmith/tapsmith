@@ -2552,8 +2552,10 @@ function recordPreparedAfterReset(
       opts._prepared.delete(name);
       continue;
     }
+    // The policy the device's reset actually ran: an `auto` clear runs warm
+    // once the session has seen the app's hooks (PILOT-1569).
     opts._prepared.set(name, report.satisfiedBy ?? {
-      policy,
+      policy: report.policy,
       preparedAt: Date.now(),
       durationMs: report.durationMs,
       source,

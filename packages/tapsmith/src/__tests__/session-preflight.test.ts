@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { androidHierarchyHasRenderedContent, androidHierarchyHasText, collectAnsweredSystemDialogs, androidPermissionPromptShowing, describeHierarchyForDiagnostics, ensureSessionReady, executeAppReset, launchConfiguredApp, probeResetCapabilities, startAndroidLaunchEarly } from '../session-preflight.js';
+import { androidHierarchyHasRenderedContent, androidHierarchyHasText, checkMissingResetHooks, collectAnsweredSystemDialogs, androidPermissionPromptShowing, describeHierarchyForDiagnostics, ensureSessionReady, executeAppReset, launchConfiguredApp, probeResetCapabilities, startAndroidLaunchEarly } from '../session-preflight.js';
 import type { AppResetPolicy } from '../app-reset.js';
 import { onActionProgress, type ActionProgressEvent } from '../action-progress.js';
 import { isRecoverableInfrastructureError } from '../worker-protocol.js';
@@ -620,7 +620,8 @@ describe('session-preflight', () => {
 
     it('clear, restart and restore policies open the route once the app is ready', async () => {
       for (const policy of [CLEAR_FILE, { mode: 'restart' as const, scope: 'test' as const }, { ...CLEAR_FILE, appState: '/abs/auth.tar.gz' }]) {
-        const ctx = hooked();
+        // A declared clear: under `auto` a hooked session resets warm.
+        const ctx = hooked({ config: { package: 'com.example.app', activity: '.MainActivity', appReset: 'clear' } });
         const report = await executeAppReset(ctx, route(policy, '/profile'), { phase: 'file reset' });
 
         expect(vi.mocked(ctx.device._resetApp).mock.calls.every(([, o]) => !('target' in o))).toBe(true);
@@ -2647,27 +2648,152 @@ describe('session-preflight', () => {
       expect(ctx.capabilities.hooksDetected).toBe(true);
     });
 
-    it('a clear reset re-reads the marker when the startup probe only saw a permission prompt (PILOT-1561)', async () => {
-      const ctx = makeContext({
-        config: { package: 'com.example.app', activity: '.MainActivity', platform: 'android' },
-      });
-      ctx.capabilities = {};
-      vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue({
-        requestId: '1',
-        hierarchyXml: '<hierarchy><node package="com.google.android.permissioncontroller" text="Allow" /></hierarchy>',
-        errorMessage: '',
-      });
-      await probeResetCapabilities(ctx, { pollMs: 0 });
-      expect(ctx.capabilities).toEqual({ hooksDetected: false });
+    describe('a hooked app that shows a permission prompt on every launch (PILOT-1569)', () => {
+      const PROMPT = '<hierarchy><node package="com.android.systemui" /><node package="com.google.android.permissioncontroller" text="Allow" /></hierarchy>';
+      const MARKER_SCREEN = '<hierarchy><node package="com.example.app" text="Home" /><node package="com.example.app" text="tapsmith-hooks:1;epoch=0;url=exp://x/" /></hierarchy>';
+      const SPLASH = '<hierarchy><node package="com.example.app" /></hierarchy>';
+      const LAUNCHER = '<hierarchy><node package="com.google.android.apps.nexuslauncher" text="Phone" /></hierarchy>';
+      const dump = (hierarchyXml: string) => ({ requestId: '1', hierarchyXml, errorMessage: '' });
+      const androidCtx = (caps: import('../app-reset.js').ResetCapabilities = {}, config: Record<string, unknown> = {}) => {
+        const ctx = makeContext({
+          config: { package: 'com.example.app', activity: '.MainActivity', platform: 'android', ...config },
+        });
+        ctx.capabilities = caps;
+        // The daemon's render wait, which counts the prompt as the app (PILOT-1561).
+        vi.mocked(ctx.client.waitForAppReady).mockResolvedValue({ requestId: '1', ready: true, supported: true });
+        return ctx;
+      };
+      const resetModes = (ctx: ReturnType<typeof makeContext>) =>
+        vi.mocked(ctx.device._resetApp).mock.calls.map(([, opts]) => opts.mode);
 
-      vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue({
-        requestId: '1',
-        hierarchyXml: '<hierarchy><node package="com.example.app" text="tapsmith-hooks:1;epoch=0;url=exp://x/" /></hierarchy>',
-        errorMessage: '',
-      });
-      await executeAppReset(ctx, CLEAR_FILE, { phase: 'file reset' });
+      it('the startup probe stops at the prompt and leaves the hooks unknown', async () => {
+        const ctx = androidCtx();
+        vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(PROMPT));
 
-      expect(ctx.capabilities.hooksDetected).toBe(true);
+        const started = Date.now();
+        await probeResetCapabilities(ctx, { pollMs: 3_000 });
+
+        // Only the test answers the prompt: polling behind it only spent the budget.
+        expect(Date.now() - started).toBeLessThan(1_000);
+        expect(ctx.client.getUiHierarchy).toHaveBeenCalledTimes(1);
+        expect(ctx.capabilities).toEqual({ hooksBehindPrompt: true });
+        expect(ctx.notices).toEqual([]);
+      });
+
+      it('launch frames read before the prompt arrived do not count as the app without hooks', async () => {
+        const ctx = androidCtx();
+        vi.mocked(ctx.client.getUiHierarchy)
+          .mockResolvedValueOnce(dump(SPLASH))
+          .mockResolvedValue(dump(PROMPT));
+
+        await probeResetCapabilities(ctx, { pollMs: 3_000 });
+
+        expect(ctx.client.getUiHierarchy).toHaveBeenCalledTimes(2);
+        expect(ctx.capabilities).toEqual({ hooksBehindPrompt: true });
+      });
+
+      it('a later read of the app itself ends the prompt state', async () => {
+        const ctx = androidCtx({ hooksBehindPrompt: true });
+        vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump('<hierarchy><node package="com.example.app" text="Home" /></hierarchy>'));
+        await probeResetCapabilities(ctx, { pollMs: 0 });
+        expect(ctx.capabilities).toEqual({ hooksDetected: false });
+
+        const hooked = androidCtx({ hooksBehindPrompt: true });
+        vi.mocked(hooked.client.getUiHierarchy).mockResolvedValue(dump(MARKER_SCREEN));
+        await probeResetCapabilities(hooked, { pollMs: 0 });
+        expect(hooked.capabilities).toEqual({ hooksDetected: true, hooksUrlPrefix: 'exp://x/' });
+      });
+
+      it('a reset reads the screen the test left, and resets warm when the marker shows', async () => {
+        const ctx = androidCtx({ hooksBehindPrompt: true });
+        vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(MARKER_SCREEN));
+
+        const report = await executeAppReset(ctx, CLEAR_FILE, { phase: 'file reset' });
+
+        // A clear would revoke the grant and bring the prompt back.
+        expect(resetModes(ctx)).toEqual(['warm']);
+        expect(vi.mocked(ctx.device._resetApp).mock.calls[0][1]).toMatchObject({ fallbackToClear: true });
+        expect(report.modeUsed).toBe('warm');
+        expect(report.policy).toEqual(WARM_FILE);
+        expect(ctx.capabilities).toEqual({ hooksDetected: true, hooksUrlPrefix: 'exp://x/' });
+        expect(report.steps.map((s) => s.name)).toContain('readHooksMarker');
+      });
+
+      it('stays on clear, and never concludes there are no hooks, when the test left another screen up', async () => {
+        // LAUNCHER: the test left another app up. HOME: a hookless app that prompts on every launch.
+        for (const leftOn of [LAUNCHER, PROMPT, '<hierarchy><node package="com.example.app" text="Home" /></hierarchy>']) {
+          const ctx = androidCtx({ hooksBehindPrompt: true });
+          // The screen the test left, then the prompt the clear brings back.
+          vi.mocked(ctx.client.getUiHierarchy)
+            .mockResolvedValueOnce(dump(leftOn))
+            .mockResolvedValue(dump(PROMPT));
+
+          const report = await executeAppReset(ctx, CLEAR_FILE, { phase: 'file reset' });
+
+          expect(resetModes(ctx)).toEqual(['clear']);
+          expect(report.policy).toEqual(CLEAR_FILE);
+          expect(ctx.capabilities).toMatchObject({ hooksBehindPrompt: true });
+          expect(ctx.capabilities?.hooksDetected).toBeUndefined();
+          expect(ctx.notices.filter((n) => n.kind === 'hooks-missing')).toEqual([]);
+        }
+      });
+
+      it('a session that knows the hooks resets warm even under a scope that resolved clear', async () => {
+        // Per-test resets keep the policy their scope resolved before the hooks showed up.
+        const ctx = androidCtx({ hooksDetected: true, hooksUrlPrefix: 'exp://x/' });
+        vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(MARKER_SCREEN));
+
+        const report = await executeAppReset(ctx, { mode: 'clear', scope: 'test' }, { phase: 'before test' });
+
+        expect(resetModes(ctx)).toEqual(['warm']);
+        expect(report.policy).toEqual(WARM_TEST);
+      });
+
+      it('a declared clear stays a clear', async () => {
+        const cases: Array<[Record<string, unknown>, AppResetPolicy]> = [
+          [{ appReset: 'clear' }, CLEAR_FILE],
+          [{}, { ...CLEAR_FILE, appState: '' }],
+        ];
+        for (const [config, policy] of cases) {
+          const ctx = androidCtx({ hooksBehindPrompt: true }, config);
+          vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(MARKER_SCREEN));
+
+          const report = await executeAppReset(ctx, policy, { phase: 'file reset' });
+
+          expect(resetModes(ctx)).toEqual(['clear']);
+          expect(report.policy).toEqual(policy);
+        }
+        const known = androidCtx({ hooksDetected: true }, { appReset: 'clear' });
+        await executeAppReset(known, CLEAR_FILE, { phase: 'file reset' });
+        expect(resetModes(known)).toEqual(['clear']);
+      });
+
+      it('an app with no prompt pays no extra read before its clear resets', async () => {
+        for (const caps of [{ hooksDetected: false }, {}]) {
+          const ctx = androidCtx(caps);
+          vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(MARKER_SCREEN));
+          await executeAppReset(ctx, CLEAR_FILE, { phase: 'file reset' });
+
+          const reads = vi.mocked(ctx.client.getUiHierarchy).mock.invocationCallOrder;
+          expect(reads.every((order) => order > vi.mocked(ctx.device._resetApp).mock.invocationCallOrder[0])).toBe(true);
+          expect(resetModes(ctx)).toEqual(['clear']);
+        }
+      });
+
+      it('end to end: prompt at startup, answered by the test, then every reset is warm with no warning', async () => {
+        const ctx = androidCtx();
+        vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(PROMPT));
+        await probeResetCapabilities(ctx, { pollMs: 3_000 });
+        await checkMissingResetHooks(ctx, 0);
+
+        // The test answers the prompt; the app shows its marker from then on.
+        vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(MARKER_SCREEN));
+        await executeAppReset(ctx, CLEAR_FILE, { phase: 'file reset' });
+        await executeAppReset(ctx, CLEAR_FILE, { phase: 'file reset' });
+
+        expect(resetModes(ctx)).toEqual(['warm', 'warm']);
+        expect(ctx.notices.filter((n) => n.kind === 'hooks-missing')).toEqual([]);
+      });
     });
 
     describe('warning when @tapsmith/react-native is installed but its hooks never show up (PILOT-774)', () => {

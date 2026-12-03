@@ -1434,6 +1434,53 @@ describe('runner app reset (declared isolation)', () => {
     ]);
   });
 
+  describe('a hooked app behind a permission prompt at startup (PILOT-1569)', () => {
+    /** The startup probe met the prompt; the test has answered it, so the marker shows. */
+    function promptedSession(config: TapsmithConfig, extra: Partial<RunOptions> = {}) {
+      const d = makeDevice();
+      d.client.getUiHierarchy.mockResolvedValue({
+        requestId: '1',
+        hierarchyXml: '<hierarchy><node package="com.example.app" text="Home" /><node package="com.example.app" text="tapsmith-hooks:1;epoch=0;url=exp://x/" /></hierarchy>',
+        errorMessage: '',
+      });
+      const opts = makeOpts(d, config, extra);
+      const caps = { hooksBehindPrompt: true };
+      // Embedders share one object between the session and the runner.
+      opts.resetCapabilities = caps;
+      opts.devices![0].sessionContext!.capabilities = caps;
+      return { d, opts };
+    }
+
+    it('per-test resets run warm from the first, though the scope resolved clear', async () => {
+      const { d, opts } = promptedSession(makeConfig({ appResetScope: 'test' }));
+      pushContext();
+      tapsmithTest('one', async () => {});
+      tapsmithTest('two', async () => {});
+      const ctx = popContext();
+
+      const result = await runSuiteContext(ctx, '', [], [], opts);
+
+      expect(collectResults(result).map((t) => t.status)).toEqual(['passed', 'passed']);
+      expect(resetCalls(d)).toEqual(['resetApp:warm', 'resetApp:warm']);
+    });
+
+    it('a warm reset run in place of a clear does not count as a clear for the next scope', async () => {
+      const { d, opts } = promptedSession(makeConfig(), { _prepared: new Map() });
+      pushContext();
+      tapsmithDescribe('cleared', () => {
+        tapsmithTest.use({ appState: '' });
+        tapsmithTest('fresh install', async () => {});
+      });
+      const ctx = popContext();
+
+      const result = await runSuiteContext(ctx, '', [], [], opts);
+
+      expect(collectResults(result).map((t) => t.status)).toEqual(['passed']);
+      // The root's auto reset runs warm; `appState: ''` still gets its clear.
+      expect(resetCalls(d)).toEqual(['resetApp:warm', 'resetApp:clear']);
+    });
+  });
+
   it('a nested describe with appState restores (never pm clear) and resolves the path against rootDir', async () => {
     const d = makeDevice();
     pushContext();
