@@ -25,6 +25,13 @@ export interface AppResetPolicy {
   mode: ResolvedAppResetMode;
   scope: ResolvedAppResetScope;
   /**
+   * `mode` is `clear` only because `appReset: 'auto'` saw no reset hooks when
+   * the scope resolved it: a reset that runs once the session knows the hooks
+   * resets warm instead. Never set on a declared `appReset: 'clear'`, nor
+   * with `appState` (which decides the reset itself).
+   */
+  clearUntilHooks?: true;
+  /**
    * Saved app state to restore (absolute path). `''` means "clear app data"
    * (an explicit fresh, unauthenticated start); `undefined` means the scope
    * declared no app state and `mode` alone applies.
@@ -69,8 +76,8 @@ export interface ResetCapabilities {
    * hiding the app (Android, an app that asks for a permission as it starts).
    * Until the hooks are seen, a reset that `appReset: 'auto'` resolved to
    * clear first reads the screen the test left, where the prompt has been
-   * answered (PILOT-1569): the clear itself revokes the grant, so every read
-   * after it lands on the prompt again.
+   * answered: the clear itself revokes the grant, so every read after it
+   * lands on the prompt again.
    */
   hooksBehindPrompt?: boolean;
   /**
@@ -241,6 +248,8 @@ export function resolveAppResetPolicy(
     policy.appState = appState === ''
       ? ''
       : (path.isAbsolute(appState) ? appState : path.resolve(config.rootDir, appState));
+  } else if (requestedMode === 'auto' && mode === 'clear') {
+    policy.clearUntilHooks = true;
   }
   return policy;
 }

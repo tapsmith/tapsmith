@@ -1479,6 +1479,26 @@ describe('runner app reset (declared isolation)', () => {
       // The root's auto reset runs warm; `appState: ''` still gets its clear.
       expect(resetCalls(d)).toEqual(['resetApp:warm', 'resetApp:clear']);
     });
+
+    it('a describe that declares a clear still clears after a root reset that ran warm', async () => {
+      const { d, opts } = promptedSession(makeConfig());
+      pushContext();
+      tapsmithTest('home', async () => {});
+      tapsmithDescribe('settings', () => {
+        tapsmithTest('toggles', async () => {});
+      });
+      tapsmithDescribe('onboarding', () => {
+        tapsmithTest.use({ appReset: 'clear' });
+        tapsmithTest('fresh install', async () => {});
+      });
+      const ctx = popContext();
+
+      const result = await runSuiteContext(ctx, '', [], [], opts);
+
+      expect(collectResults(result).map((t) => t.status)).toEqual(['passed', 'passed', 'passed']);
+      // A describe that declares nothing now resolves warm, which the root ran: no reset.
+      expect(resetCalls(d)).toEqual(['resetApp:warm', 'resetApp:clear']);
+    });
   });
 
   it('a nested describe with appState restores (never pm clear) and resolves the path against rootDir', async () => {
@@ -1560,7 +1580,7 @@ describe('runner app reset (declared isolation)', () => {
     const onTestStart = vi.fn(async () => {});
     await runSuiteContext(popContext(), '', [], [], makeOpts(d, makeConfig(), { onTestStart }));
     expect(onTestStart.mock.calls).toEqual([
-      ['toggles > one', { policy: { mode: 'clear', scope: 'test', appState: undefined } }],
+      ['toggles > one', { policy: { mode: 'clear', scope: 'test', clearUntilHooks: true, appState: undefined } }],
     ]);
 
     // A root-level test is announced under the file policy; the describe's
@@ -1575,8 +1595,8 @@ describe('runner app reset (declared isolation)', () => {
     const onTestStart2 = vi.fn(async () => {});
     await runSuiteContext(popContext(), '', [], [], makeOpts(d2, makeConfig(), { onTestStart: onTestStart2 }));
     expect(onTestStart2.mock.calls).toEqual([
-      ['root-level', { policy: { mode: 'clear', scope: 'file', appState: undefined } }],
-      ['toggles > one', { policy: { mode: 'clear', scope: 'test', appState: undefined } }],
+      ['root-level', { policy: { mode: 'clear', scope: 'file', clearUntilHooks: true, appState: undefined } }],
+      ['toggles > one', { policy: { mode: 'clear', scope: 'test', clearUntilHooks: true, appState: undefined } }],
     ]);
   });
 
@@ -1601,7 +1621,7 @@ describe('runner app reset (declared isolation)', () => {
         trace: { mode: 'on', network: false, screenshots: false, snapshots: false, sources: false },
       }), { onTestStart }));
       expect(onTestStart.mock.calls[0]).toEqual(
-        ['b > b1', { policy: { mode: 'clear', scope: 'test', appState: undefined } }],
+        ['b > b1', { policy: { mode: 'clear', scope: 'test', clearUntilHooks: true, appState: undefined } }],
       );
       expect(onTestStart.mock.calls.map((c) => (c as unknown[])[0])).not.toContain('root-level');
       expect(onTestStart.mock.calls.map((c) => (c as unknown[])[0])).not.toContain('a > a1');

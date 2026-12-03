@@ -11,7 +11,7 @@ import type { UIWorkerChildMessage, UIWorkerMessage } from '../ui-mode/ui-protoc
 
 const mocks = vi.hoisted(() => ({
   sessions: [] as DeviceSession[],
-  executeAppReset: vi.fn(async (_ctx: unknown, _policy: unknown, _opts?: unknown) => ({ steps: [] as unknown[], satisfiedBy: undefined })),
+  executeAppReset: vi.fn(async (_ctx: unknown, policy: unknown, _opts?: unknown) => ({ policy, steps: [] as unknown[], satisfiedBy: undefined })),
 }));
 
 vi.mock('../device-session.js', async (importOriginal) => {
@@ -101,7 +101,7 @@ async function settled(prepareId: string): Promise<void> {
 
 beforeEach(() => {
   mocks.executeAppReset.mockClear();
-  mocks.executeAppReset.mockImplementation(async () => ({ steps: [], satisfiedBy: undefined }));
+  mocks.executeAppReset.mockImplementation(async (_ctx, policy) => ({ policy, steps: [], satisfiedBy: undefined }));
 });
 
 describe('ui-worker prepared records', () => {
@@ -112,6 +112,17 @@ describe('ui-worker prepared records', () => {
     await settled(id);
     expect(mocks.executeAppReset).not.toHaveBeenCalled();
     expect(s.prepared?.source).toBe('startup launch');
+  });
+
+  it('records the policy the reset ran, not the one asked for', async () => {
+    // An `auto` clear runs warm on an app whose hooks the session knows: a
+    // record saying clear would satisfy a later file that declares a clear.
+    const s = fakeSession('alice');
+    await init([s]);
+    mocks.executeAppReset.mockImplementationOnce(async () => ({ policy: { mode: 'warm', scope: 'file' }, steps: [], satisfiedBy: undefined }));
+    const id = prepare();
+    await settled(id);
+    expect(s.prepared?.policy).toEqual({ mode: 'warm', scope: 'file' });
   });
 
   it('after the device is touched, the next preparation really resets it', async () => {
@@ -130,7 +141,7 @@ describe('ui-worker prepared records', () => {
     await init([s]);
     let release!: () => void;
     mocks.executeAppReset.mockImplementationOnce(() => new Promise((resolve) => {
-      release = () => resolve({ steps: [], satisfiedBy: undefined });
+      release = () => resolve({ policy: CLEAR, steps: [], satisfiedBy: undefined });
     }));
     const id = prepare();
     await vi.waitFor(() => expect(mocks.executeAppReset).toHaveBeenCalledTimes(1));

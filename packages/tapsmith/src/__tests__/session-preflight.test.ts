@@ -620,8 +620,7 @@ describe('session-preflight', () => {
 
     it('clear, restart and restore policies open the route once the app is ready', async () => {
       for (const policy of [CLEAR_FILE, { mode: 'restart' as const, scope: 'test' as const }, { ...CLEAR_FILE, appState: '/abs/auth.tar.gz' }]) {
-        // A declared clear: under `auto` a hooked session resets warm.
-        const ctx = hooked({ config: { package: 'com.example.app', activity: '.MainActivity', appReset: 'clear' } });
+        const ctx = hooked();
         const report = await executeAppReset(ctx, route(policy, '/profile'), { phase: 'file reset' });
 
         expect(vi.mocked(ctx.device._resetApp).mock.calls.every(([, o]) => !('target' in o))).toBe(true);
@@ -2663,6 +2662,8 @@ describe('session-preflight', () => {
         vi.mocked(ctx.client.waitForAppReady).mockResolvedValue({ requestId: '1', ready: true, supported: true });
         return ctx;
       };
+      /** What `appReset: 'auto'` resolves before the session has seen the hooks. */
+      const AUTO_CLEAR: AppResetPolicy = { ...CLEAR_FILE, clearUntilHooks: true };
       const resetModes = (ctx: ReturnType<typeof makeContext>) =>
         vi.mocked(ctx.device._resetApp).mock.calls.map(([, opts]) => opts.mode);
 
@@ -2708,7 +2709,7 @@ describe('session-preflight', () => {
         const ctx = androidCtx({ hooksBehindPrompt: true });
         vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(MARKER_SCREEN));
 
-        const report = await executeAppReset(ctx, CLEAR_FILE, { phase: 'file reset' });
+        const report = await executeAppReset(ctx, AUTO_CLEAR, { phase: 'file reset' });
 
         // A clear would revoke the grant and bring the prompt back.
         expect(resetModes(ctx)).toEqual(['warm']);
@@ -2728,10 +2729,10 @@ describe('session-preflight', () => {
             .mockResolvedValueOnce(dump(leftOn))
             .mockResolvedValue(dump(PROMPT));
 
-          const report = await executeAppReset(ctx, CLEAR_FILE, { phase: 'file reset' });
+          const report = await executeAppReset(ctx, AUTO_CLEAR, { phase: 'file reset' });
 
           expect(resetModes(ctx)).toEqual(['clear']);
-          expect(report.policy).toEqual(CLEAR_FILE);
+          expect(report.policy).toEqual(AUTO_CLEAR);
           expect(ctx.capabilities).toMatchObject({ hooksBehindPrompt: true });
           expect(ctx.capabilities?.hooksDetected).toBeUndefined();
           expect(ctx.notices.filter((n) => n.kind === 'hooks-missing')).toEqual([]);
@@ -2743,36 +2744,39 @@ describe('session-preflight', () => {
         const ctx = androidCtx({ hooksDetected: true, hooksUrlPrefix: 'exp://x/' });
         vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(MARKER_SCREEN));
 
-        const report = await executeAppReset(ctx, { mode: 'clear', scope: 'test' }, { phase: 'before test' });
+        const report = await executeAppReset(ctx, { mode: 'clear', scope: 'test', clearUntilHooks: true }, { phase: 'before test' });
 
         expect(resetModes(ctx)).toEqual(['warm']);
         expect(report.policy).toEqual(WARM_TEST);
       });
 
       it('a declared clear stays a clear', async () => {
+        // Declared at the root, in a project or file `use` (the policy then says
+        // so even where the session's own config is the root's `auto`), or as
+        // `appState: ''`.
         const cases: Array<[Record<string, unknown>, AppResetPolicy]> = [
           [{ appReset: 'clear' }, CLEAR_FILE],
+          [{}, CLEAR_FILE],
           [{}, { ...CLEAR_FILE, appState: '' }],
         ];
         for (const [config, policy] of cases) {
-          const ctx = androidCtx({ hooksBehindPrompt: true }, config);
-          vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(MARKER_SCREEN));
+          for (const caps of [{ hooksBehindPrompt: true }, { hooksDetected: true }]) {
+            const ctx = androidCtx({ ...caps }, config);
+            vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(MARKER_SCREEN));
 
-          const report = await executeAppReset(ctx, policy, { phase: 'file reset' });
+            const report = await executeAppReset(ctx, policy, { phase: 'file reset' });
 
-          expect(resetModes(ctx)).toEqual(['clear']);
-          expect(report.policy).toEqual(policy);
+            expect(resetModes(ctx)).toEqual(['clear']);
+            expect(report.policy).toEqual(policy);
+          }
         }
-        const known = androidCtx({ hooksDetected: true }, { appReset: 'clear' });
-        await executeAppReset(known, CLEAR_FILE, { phase: 'file reset' });
-        expect(resetModes(known)).toEqual(['clear']);
       });
 
       it('an app with no prompt pays no extra read before its clear resets', async () => {
         for (const caps of [{ hooksDetected: false }, {}]) {
           const ctx = androidCtx(caps);
           vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(MARKER_SCREEN));
-          await executeAppReset(ctx, CLEAR_FILE, { phase: 'file reset' });
+          await executeAppReset(ctx, AUTO_CLEAR, { phase: 'file reset' });
 
           const reads = vi.mocked(ctx.client.getUiHierarchy).mock.invocationCallOrder;
           expect(reads.every((order) => order > vi.mocked(ctx.device._resetApp).mock.invocationCallOrder[0])).toBe(true);
@@ -2788,8 +2792,8 @@ describe('session-preflight', () => {
 
         // The test answers the prompt; the app shows its marker from then on.
         vi.mocked(ctx.client.getUiHierarchy).mockResolvedValue(dump(MARKER_SCREEN));
-        await executeAppReset(ctx, CLEAR_FILE, { phase: 'file reset' });
-        await executeAppReset(ctx, CLEAR_FILE, { phase: 'file reset' });
+        await executeAppReset(ctx, AUTO_CLEAR, { phase: 'file reset' });
+        await executeAppReset(ctx, AUTO_CLEAR, { phase: 'file reset' });
 
         expect(resetModes(ctx)).toEqual(['warm', 'warm']);
         expect(ctx.notices.filter((n) => n.kind === 'hooks-missing')).toEqual([]);

@@ -484,15 +484,6 @@ export function checkExpoGo(ctx: Pick<SessionPreflightContext, 'config' | 'notic
   });
 }
 
-/**
- * Whether `policy` is a clear only because `appReset: 'auto'` resolved it
- * that way (no hooks seen yet): not a declared `appReset: 'clear'`, and not
- * an `appState` scope.
- */
-function clearResolvedByAuto(config: SessionPreflightContext['config'], policy: AppResetPolicy): boolean {
-  return policy.mode === 'clear' && policy.appState === undefined && (config.appReset ?? 'auto') === 'auto';
-}
-
 /** Marker poll cadence inside {@link probeResetCapabilities}. */
 const HOOKS_PROBE_POLL_INTERVAL_MS = 250;
 /**
@@ -1037,7 +1028,7 @@ export async function executeAppReset(
     return finish({ origin: 'skipped', modeUsed: 'none', fellBack: false, reason: 'appReset: none' });
   }
 
-  if (action.kind === 'clear' && clearResolvedByAuto(ctx.config, policy)) {
+  if (policy.clearUntilHooks) {
     // The last look for the hooks found a permission prompt hiding the app
     // (PILOT-1569). Look at the screen the test left, the prompt answered by
     // now: a clear would revoke the grant and bring the prompt back on every
@@ -1055,7 +1046,8 @@ export async function executeAppReset(
     // the session saw them (this read, or the re-read after an earlier clear
     // in the scope), and its later resets would clear the grant again.
     if (ctx.capabilities?.hooksDetected) {
-      policy = { ...policy, mode: 'warm' };
+      const { clearUntilHooks: _, ...rest } = policy;
+      policy = { ...rest, mode: 'warm' };
       action = { kind: 'warm' };
     }
   }

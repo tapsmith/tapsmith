@@ -2318,11 +2318,11 @@ async function runRetryRebuild(
     if (step.resetPolicy) {
       // Nothing prepared survives a failed attempt.
       opts._prepared?.clear();
-      await runTracedAppReset(collector, opts, step.resetPolicy, {
+      const reports = await runTracedAppReset(collector, opts, step.resetPolicy, {
         phase,
         forceCold: true,
       });
-      if (opts._applied) opts._applied.current = step.resetPolicy;
+      if (opts._applied) opts._applied.current = policyThatRan(step.resetPolicy, reports);
     }
     if (step.beforeAll.length > 0) {
       opts._prepared?.clear();
@@ -2540,6 +2540,19 @@ async function reopenStartRouteAfterRelaunch(opts: RunOptions, before: Map<strin
  * satisfied by a prepared device carries the original preparation forward, so
  * the trace keeps naming its source.
  */
+/**
+ * The policy a scope's reset left the devices in: the declared one, unless a
+ * device ran it differently (an `auto` clear runs warm once the session knows
+ * the app's hooks). A later scope that declares a clear then sees a change
+ * and resets.
+ */
+function policyThatRan(policy: AppResetPolicy, reports: ReadonlyMap<string, AppResetReport>): AppResetPolicy {
+  for (const report of reports.values()) {
+    if (!appResetPolicyEquals(report.policy, policy)) return report.policy;
+  }
+  return policy;
+}
+
 function recordPreparedAfterReset(
   opts: RunOptions,
   policy: AppResetPolicy,
@@ -2773,7 +2786,7 @@ async function runSuiteContext(
           if (isRoot) fileEntryResetError = err instanceof Error ? err : new Error(String(err));
           throw err;
         }
-        if (opts._applied) opts._applied.current = policy;
+        if (opts._applied) opts._applied.current = policyThatRan(policy, reports);
         // Without this, `test.use({ appResetScope: 'test' })` inside a
         // describe pays twice at file entry: the root's file-scoped reset,
         // then the first per-test reset a moment later. `satisfies()` turns
