@@ -1173,7 +1173,7 @@ export async function openDeviceSession(
 
 /**
  * An `onPhase` sink whose failure details say any gRPC status in words: they
- * are the ✗ rows a slow start ends on (PILOT-1591). The thrown errors keep
+ * are the ✗ rows a slow start ends on. The thrown errors keep
  * gRPC's text for the retry and recovery checks.
  */
 function withReadableFailures(

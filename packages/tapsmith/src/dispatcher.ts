@@ -323,7 +323,7 @@ export function isProgrammingError(err: unknown): err is Error {
   return err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError;
 }
 
-/** A start failure's message, any gRPC status in it said in words (PILOT-1591). */
+/** A start failure's message, any gRPC status in it said in words. */
 function messageFromUnknown(err: unknown): string {
   return startFailureMessage(err);
 }

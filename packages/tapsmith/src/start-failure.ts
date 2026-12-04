@@ -1,5 +1,5 @@
 /**
- * Start failures in words (PILOT-1591). A device target or worker that could
+ * Start failures in words. A device target or worker that could
  * not start used to report the gRPC status the daemon call ended with —
  * `4 DEADLINE_EXCEEDED: Deadline exceeded after 76.213s,metadata filters: …`
  * — which says neither what was slow nor why.
