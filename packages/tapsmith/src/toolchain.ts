@@ -90,6 +90,49 @@ export function adbOffPathDir(overrides: Partial<ToolchainDeps> = {}): string | 
 }
 
 /**
+ * Set by {@link ensureAdbOnPath} to the `platform-tools` directory it added to
+ * PATH, so `doctor` can say where adb came from — in this process and every
+ * one it starts, since they inherit the environment.
+ */
+export const ADB_FROM_SDK_ENV = 'TAPSMITH_ADB_FROM_SDK';
+
+/**
+ * Puts an Android SDK's `platform-tools` on this process's PATH when adb is
+ * not on PATH but the SDK has it — the usual Android Studio install, which
+ * sets neither ANDROID_HOME nor PATH. Tapsmith runs adb by name everywhere
+ * (here, and in the daemon, which inherits this environment), so the CLI calls
+ * this once before it starts anything, as it stamps the session environment
+ * (PILOT-516). The SDK roots are checked as for the emulator binary:
+ * ANDROID_HOME, ANDROID_SDK_ROOT, then the OS default.
+ *
+ * Appended, never prepended: an adb the user has on PATH always wins, and
+ * then nothing changes. Returns the directory added, or undefined.
+ */
+export function ensureAdbOnPath(overrides: Partial<ToolchainDeps> = {}): string | undefined {
+  const deps = hostDeps(overrides);
+  if (isOnPath('adb', deps.env, deps.platform, deps.isFile)) return undefined;
+  const where = locateAdb(deps);
+  if (where.kind !== 'off-path') return undefined;
+  const win = deps.platform === 'win32';
+  // Windows spells it `Path`; process.env there is case-insensitive, a plain object is not.
+  const key = win && deps.env.PATH === undefined && deps.env.Path !== undefined ? 'Path' : 'PATH';
+  const current = deps.env[key] ?? '';
+  deps.env[key] = current.length > 0 ? `${current}${win ? ';' : ':'}${where.platformTools}` : where.platformTools;
+  deps.env[ADB_FROM_SDK_ENV] = where.platformTools;
+  return where.platformTools;
+}
+
+/**
+ * doctor's detail for an adb that {@link ensureAdbOnPath} found in an SDK: the
+ * user's own shell still has no adb, so it says where Tapsmith's comes from.
+ * Undefined when adb is on the user's PATH.
+ */
+export function adbFromSdkDetail(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const dir = env[ADB_FROM_SDK_ENV];
+  return dir ? `from ${dir}, which is not on your PATH: Tapsmith adds it for its own runs` : undefined;
+}
+
+/**
  * doctor's fix for an unset ANDROID_HOME (and ANDROID_SDK_ROOT): the SDK
  * found at the OS default location, where Android Studio installs it
  * without setting either, else the generic advice.
@@ -120,7 +163,8 @@ export function adbMissingFix(overrides: Partial<ToolchainDeps> = {}): string {
 /**
  * Why no Android device can be reached on this machine, with the fix —
  * undefined when adb is on PATH (Tapsmith and its daemon run `adb` from
- * PATH). No trailing period, like `androidStateBlocker`.
+ * PATH, which the CLI extends with an SDK's platform-tools first:
+ * {@link ensureAdbOnPath}). No trailing period, like `androidStateBlocker`.
  */
 export function androidToolchainBlocker(overrides: Partial<ToolchainDeps> = {}): string | undefined {
   const deps = hostDeps(overrides);

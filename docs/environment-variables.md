@@ -67,7 +67,7 @@ See [Telemetry](telemetry.md) for exactly what is (and is not) collected.
 
 | Variable | Description |
 |---|---|
-| `ANDROID_HOME` | Path to the Android SDK. Used to find `adb`, `emulator`, and `avdmanager` binaries. Falls back to `ANDROID_SDK_ROOT`. |
+| `ANDROID_HOME` | Path to the Android SDK. Used to find `adb` (when it is not on `PATH`), `emulator`, and `avdmanager` binaries. Falls back to `ANDROID_SDK_ROOT`, and for `adb` and `emulator` then to Android Studio's default SDK location (`~/Library/Android/sdk` on macOS, `~/Android/Sdk` on Linux, `%LOCALAPPDATA%\Android\Sdk` on Windows). |
 | `ANDROID_SDK_ROOT` | Alternate path to the Android SDK (deprecated by Google in favor of `ANDROID_HOME`, but still supported as a fallback). |
 | `JAVA_HOME` | The JDK `tapsmith create-avd` runs the SDK's `sdkmanager` and `avdmanager` with. When it is unset and `java` is not on `PATH`, Tapsmith uses Android Studio's bundled JDK. |
 

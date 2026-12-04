@@ -26,7 +26,9 @@ ADB comes with the Android SDK. If you don't have one yet, install
 [Android Studio](https://developer.android.com/studio) (or the Android command-line tools, then
 `sdkmanager platform-tools`), set `ANDROID_HOME` to the SDK location (Android Studio's default is
 `~/Library/Android/sdk` on macOS and `~/Android/Sdk` on Linux), and add `$ANDROID_HOME/platform-tools`
-to `PATH`.
+to `PATH`. When `adb` is not on `PATH`, Tapsmith uses the one in the SDK's `platform-tools`
+(`$ANDROID_HOME`, then `$ANDROID_SDK_ROOT`, then Android Studio's default location), so a stock
+Android Studio install works as it is; `PATH` is still where your own shell finds `adb`.
 
 If you are using a single emulator or device, you can start it yourself and let
 Tapsmith detect it automatically. Tapsmith can also launch emulator instances for you:

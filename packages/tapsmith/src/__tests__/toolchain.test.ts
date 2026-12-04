@@ -4,7 +4,10 @@ import {
   adbMissingFix,
   androidHomeUnsetFix,
   androidToolchainBlocker,
+  ADB_FROM_SDK_ENV,
+  adbFromSdkDetail,
   assertAdbForEmulatorLaunch,
+  ensureAdbOnPath,
   iosToolchainBlocker,
   XCODE_FIX,
   type ToolchainDeps,
@@ -125,5 +128,73 @@ describe('androidHomeUnsetFix() (PILOT-832)', () => {
 
   it('keeps the generic advice when no SDK is at the default location', () => {
     expect(androidHomeUnsetFix(host({ env: {} }))).toBe('Set ANDROID_HOME to your Android SDK location');
+  });
+});
+
+// A stock Android Studio install has adb in the SDK but neither ANDROID_HOME
+// nor platform-tools on PATH. Every adb Tapsmith and its daemon run is a bare
+// `adb`, so the CLI puts the SDK's platform-tools on its own PATH (PILOT-516).
+describe('ensureAdbOnPath() (PILOT-516)', () => {
+  const tools = path.posix.join(DEFAULT_SDK, 'platform-tools');
+
+  it('appends the default SDK\'s platform-tools to PATH when adb is only there, and records it', () => {
+    const deps = host({ env: { PATH: '/usr/bin:/bin' }, dirs: [DEFAULT_SDK], files: [`${tools}/adb`] });
+    expect(ensureAdbOnPath(deps)).toBe(tools);
+    expect(deps.env.PATH).toBe(`/usr/bin:/bin:${tools}`);
+    expect(deps.env[ADB_FROM_SDK_ENV]).toBe(tools);
+    // The run paths' checks now see adb, and doctor says where it came from.
+    expect(androidToolchainBlocker(deps)).toBeUndefined();
+    expect(adbFromSdkDetail(deps.env)).toBe(`from ${tools}, which is not on your PATH: Tapsmith adds it for its own runs`);
+  });
+
+  it('leaves PATH alone when adb is already on it, even with an SDK that has one too', () => {
+    const deps = host({ env: { PATH: '/tools:/usr/bin' }, dirs: [DEFAULT_SDK], files: ['/tools/adb', `${tools}/adb`] });
+    expect(ensureAdbOnPath(deps)).toBeUndefined();
+    expect(deps.env.PATH).toBe('/tools:/usr/bin');
+    expect(deps.env[ADB_FROM_SDK_ENV]).toBeUndefined();
+    expect(adbFromSdkDetail(deps.env)).toBeUndefined();
+  });
+
+  it('is idempotent: a second call (a re-exec, a forked child) adds nothing and keeps the record', () => {
+    const deps = host({ env: { PATH: '/usr/bin' }, dirs: [DEFAULT_SDK], files: [`${tools}/adb`] });
+    ensureAdbOnPath(deps);
+    expect(ensureAdbOnPath(deps)).toBeUndefined();
+    expect(deps.env.PATH).toBe(`/usr/bin:${tools}`);
+    expect(deps.env[ADB_FROM_SDK_ENV]).toBe(tools);
+  });
+
+  it('takes the first SDK root whose platform-tools has adb (an ANDROID_HOME without it falls through)', () => {
+    const deps = host({ env: { PATH: '/usr/bin', ANDROID_HOME: '/sdk' }, dirs: ['/sdk', DEFAULT_SDK], files: [`${tools}/adb`] });
+    expect(ensureAdbOnPath(deps)).toBe(tools);
+    const home = host({ env: { PATH: '/usr/bin', ANDROID_HOME: '/sdk' }, dirs: ['/sdk', DEFAULT_SDK], files: ['/sdk/platform-tools/adb', `${tools}/adb`] });
+    expect(ensureAdbOnPath(home)).toBe('/sdk/platform-tools');
+  });
+
+  it('sets PATH to the directory alone when PATH is empty or unset', () => {
+    const empty = host({ env: { PATH: '' }, dirs: [DEFAULT_SDK], files: [`${tools}/adb`] });
+    ensureAdbOnPath(empty);
+    expect(empty.env.PATH).toBe(tools);
+    const unset = host({ env: {}, dirs: [DEFAULT_SDK], files: [`${tools}/adb`] });
+    ensureAdbOnPath(unset);
+    expect(unset.env.PATH).toBe(tools);
+  });
+
+  it('changes nothing with no SDK, or an SDK without platform-tools: the existing advice stands', () => {
+    const none = host();
+    expect(ensureAdbOnPath(none)).toBeUndefined();
+    expect(none.env.PATH).toBe('/usr/bin:/bin');
+    expect(androidToolchainBlocker(none)).toMatch(/no Android SDK was found/);
+    const noTools = host({ dirs: [DEFAULT_SDK] });
+    expect(ensureAdbOnPath(noTools)).toBeUndefined();
+    expect(androidToolchainBlocker(noTools)).toBe(`ADB is not on PATH, so Tapsmith cannot reach any Android device: ${ADB_FIX}`);
+  });
+
+  it('on Windows, finds adb.exe and appends with ; to the Path key the environment uses', () => {
+    const local = 'C:\\Users\\me\\AppData\\Local';
+    const winTools = `${local}\\Android\\Sdk\\platform-tools`;
+    const deps = host({ env: { Path: 'C:\\Windows', LOCALAPPDATA: local }, platform: 'win32', files: [`${winTools}\\adb.exe`] });
+    expect(ensureAdbOnPath(deps)).toBe(winTools);
+    expect(deps.env.Path).toBe(`C:\\Windows;${winTools}`);
+    expect(deps.env.PATH).toBeUndefined();
   });
 });

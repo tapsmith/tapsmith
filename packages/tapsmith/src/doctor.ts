@@ -23,7 +23,7 @@ import { isTapsmithNotInstalledError, primaryDevicePin, resolveDeviceGroup, reso
 import { MIN_NODE_MAJOR, isSupportedNodeVersion } from './node-runtime.js';
 import { emulatorNotFoundMessage, getRunningAvdName, resolveEmulatorBinary, type EmulatorBinary } from './emulator.js';
 import { hostArch, nodeUnderRosetta, ROSETTA_NODE_FIX } from './host-arch.js';
-import { adbMissingFix, androidHomeUnsetFix, XCODE_FIX } from './toolchain.js';
+import { adbFromSdkDetail, adbMissingFix, androidHomeUnsetFix, XCODE_FIX } from './toolchain.js';
 import { mitmproxyRedirectorSource } from './setup-ios.js';
 import { readIosAppInfo, type IosAppInfo } from './ios-app-bundle.js';
 import { isSimulatorUdid } from './ios-devicectl.js';
@@ -256,7 +256,8 @@ function checkAdb(report: Reporter, required: boolean, targeted: boolean): boole
   if (versionOutput !== undefined) {
     const versionMatch = versionOutput.match(/Version\s+([\d.]+)/);
     const version = versionMatch ? versionMatch[1] : 'unknown';
-    pass(report, 'adb', `ADB ${version}`);
+    // Found in an SDK rather than on PATH (PILOT-516): say where, since the user's shell still lacks it.
+    pass(report, 'adb', `ADB ${version}`, adbFromSdkDetail());
     return true;
   }
   // Install an SDK, install platform-tools, or add them to PATH: whichever is missing.
