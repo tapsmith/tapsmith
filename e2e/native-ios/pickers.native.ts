@@ -23,6 +23,9 @@ describe("Native: date pickers", () => {
     await expect(pickers.shownDate("2 Mar 2027")).toHaveCount(2)
     // A date and time picker's text is its parts, each a button of its own.
     await expect(device.getByText("09:30", { exact: true })).toHaveCount(1)
+    // A row's text holds the date its picker shows: "Due"'s and "Reminder"'s.
+    await expect(pickers.row("15 Jan 2027")).toHaveCount(2)
+    await expect(pickers.row("Due")).toContainText("15 Jan 2027")
   })
 
   test("a hidden caption labels its picker but is no text", async ({ device, pickers }) => {

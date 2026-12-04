@@ -90,6 +90,14 @@ check("a calendar shows no one value",
 check("a button with no value shows nothing",
       DatePickerCaption.shownValue(of: node(.datePicker, [node(.button, label: "Date Picker")])), nil)
 
+// ─── A container's text ───
+
+check("a row's text reads its picker's date",
+      DescendantText.collect(node(.cell, [node(.staticText, label: "Due"), compact(value: "15 Jan 2027")])),
+      "Due 15 Jan 2027")
+check("a labelsHidden picker's caption is not its row's text",
+      DescendantText.collect(node(.cell, [compact(label: "Due", value: "15 Jan 2027")])), "15 Jan 2027")
+
 // ─── Marking a tree ───
 
 // A Form row: the caption and the picker side by side.
@@ -136,6 +144,17 @@ for device in ["iphone-16-pro-18.5", "iphone-16-pro-27.2"] {
     check("\(device): the buttons showing them are the pickers'",
           all(screen, .button).filter { DatePickerCaption.isInDatePicker($0) }.map { $0["value"] as? String ?? "" },
           ["15 Jan 2027", "09:30, 15 Jan 2027", "2 Mar 2027", "2 Mar 2027"])
+
+    // A row's text, which filter({ hasText }) and toHaveText read, holds
+    // the date its picker shows, not the picker's hidden caption.
+    let cells = all(screen, .cell).map { DescendantText.collect($0) }
+    check("\(device): a row's text holds its picker's date",
+          cells.contains("Due 15 Jan 2027"), true)
+    check("\(device): a date and time picker's row holds both",
+          cells.contains("Reminder 09:30, 15 Jan 2027"), true)
+    check("\(device): a row of two pickers holds both dates, not the hidden caption",
+          cells.contains { $0.hasPrefix("Start 2 Mar 2027") && $0.hasSuffix("2 Mar 2027") && !$0.contains("Hidden") },
+          true)
 
     let popover = marked(HierarchyFixture.load("\(fixturesDir)/\(device)/pickers-popover.xml"))
     let calendar = all(popover, .datePicker).first ?? [:]

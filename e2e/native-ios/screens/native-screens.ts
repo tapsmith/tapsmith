@@ -69,6 +69,8 @@ export class NativePickersScreen {
   /** The full-screen region under an open calendar popover; a tap on it outside the calendar closes it. */
   get dismissRegion() { return this.device.getByRole("button", { name: "dismiss popup" }) }
   chosen(text: string) { return this.device.getByText(`Chosen: ${text}`, { exact: true }) }
+  /** A Form row by its text, which includes the date its picker shows. */
+  row(text: string) { return this.device.getByRole("listitem").filter({ hasText: text }) }
   /** A menu Picker: a button named by its caption and its choice ("Flavour, Vanilla"). */
   menu(name: string) { return this.device.getByRole("button", { name }) }
 }
