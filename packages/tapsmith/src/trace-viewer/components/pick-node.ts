@@ -6,7 +6,7 @@
  */
 
 import type { HierarchyNode, Bounds } from './hierarchy-utils.js';
-import { getNodeBounds, getNodeRole, hitTest, isInAppBrowserRoot } from './hierarchy-utils.js';
+import { datePickerName, getNodeBounds, getNodeRole, hitTest, isInAppBrowserRoot } from './hierarchy-utils.js';
 import { findBetterDescendant, hasGoodSelectors } from './selector-generation.js';
 import { isHooksMarkerCarrier, isNonAppSubtree, isSwitchPartNode } from './non-app-nodes.js';
 
@@ -34,6 +34,19 @@ function owningSwitch(roots: HierarchyNode[], part: HierarchyNode): HierarchyNod
     current = findParent(roots, current);
   }
   return current;
+}
+
+/**
+ * The named date picker a node is the date button of (PILOT-1590): an iOS
+ * compact date picker's direct child button, which covers it and is named
+ * only "Date Picker". A pick there picks the picker, which getByLabel finds
+ * by its caption, rather than one of several "Date Picker" buttons by
+ * position. Null for any other node, and for a picker no label reaches.
+ */
+function owningDatePicker(roots: HierarchyNode[], node: HierarchyNode): HierarchyNode | null {
+  if ((node.attributes.get('type') ?? node.tagName) !== 'XCUIElementTypeButton') return null;
+  const parent = findParent(roots, node);
+  return parent && datePickerName(parent) && getNodeBounds(parent) ? parent : null;
 }
 
 /** WebView roles a pick stays on: the control the user clicked, even inside another one. */
@@ -99,7 +112,7 @@ export function pickNodeAt(
     }
   }
   if (!betterNode) betterNode = hitNode;
-  betterNode = owningWebViewControl(roots, betterNode) ?? betterNode;
+  betterNode = owningWebViewControl(roots, betterNode) ?? owningDatePicker(roots, betterNode) ?? betterNode;
   const bounds = getNodeBounds(betterNode);
   return bounds ? { node: betterNode, bounds } : null;
 }

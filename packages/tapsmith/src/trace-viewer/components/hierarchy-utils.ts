@@ -227,6 +227,27 @@ export const IOS_LABEL_FIELD_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * The name getByLabel finds an iOS date picker by (PILOT-1590): its own label
+ * with `.labelsHidden()`, else the caption the agent found before it
+ * (`tapsmith-label`). Empty for any other node, and for a date picker with
+ * neither, which no label reaches.
+ */
+export function datePickerName(node: HierarchyNode): string {
+  if ((node.attributes.get('type') ?? node.tagName) !== 'XCUIElementTypeDatePicker') return '';
+  return node.attributes.get('label') || node.attributes.get('tapsmith-label') || '';
+}
+
+/** The date an iOS compact date picker shows: its first child button's value, as the agent reads it. */
+export function datePickerShownValue(node: HierarchyNode): string {
+  for (const child of node.children) {
+    if ((child.attributes.get('type') ?? child.tagName) !== 'XCUIElementTypeButton') continue;
+    const value = child.attributes.get('value');
+    if (value) return value;
+  }
+  return '';
+}
+
+/**
  * The classes the Android agent's getByLabel walks (its `labelInputClassPattern`):
  * the classes of these roles in its role map, which roles.test.ts pins to
  * ANDROID_ROLE_CLASSES (the roles themselves are pinned by

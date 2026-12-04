@@ -1,5 +1,5 @@
 import type { HierarchyNode } from '../trace-viewer/components/hierarchy-utils.js';
-import { getNodeRole } from '../trace-viewer/components/hierarchy-utils.js';
+import { datePickerName, datePickerShownValue, getNodeRole } from '../trace-viewer/components/hierarchy-utils.js';
 import { isNonAppNode, isNonAppSubtree } from '../trace-viewer/components/non-app-nodes.js';
 import { isInAppBrowserRoot } from '../trace-viewer/components/hierarchy-utils.js';
 import { isNativeWebViewContainer } from '../trace-viewer/components/pick-node.js';
@@ -32,7 +32,9 @@ interface RefEntry {
 }
 
 function getText(node: HierarchyNode): string {
-  return node.attributes.get('text') ?? node.attributes.get('label') ?? '';
+  // A date picker has no label of its own: it is listed by the name
+  // getByLabel finds it by (PILOT-1590).
+  return datePickerName(node) || (node.attributes.get('text') ?? node.attributes.get('label') ?? '');
 }
 
 function getHint(node: HierarchyNode): string {
@@ -132,6 +134,8 @@ function formatNode(
     // decoded text, JS-escaped so a newline reads `\n` and the node stays on
     // one tree line. Truncate first so an escape is never cut in half.
     if (text) parts.push(` "${escapeJsString(truncate(text, 60))}"`);
+    const shown = datePickerShownValue(node);
+    if (shown && datePickerName(node)) parts.push(` value="${escapeJsString(truncate(shown, 40))}"`);
     if (states.length > 0) parts.push(` [${states.join(', ')}]`);
     if (hint) parts.push(` placeholder="${escapeJsString(truncate(hint, 40))}"`);
 
