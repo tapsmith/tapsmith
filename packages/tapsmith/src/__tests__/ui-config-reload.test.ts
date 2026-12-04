@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { ConfigReloader, applyBucketRunSettings, applyPerRunSettings, describeReload, keepRestartKeys, sessionPreferences } from '../ui-mode/config-reload.js';
+import { ConfigReloader, applyBucketRunSettings, carrySessionTargets, applyPerRunSettings, describeReload, keepRestartKeys, sessionPreferences } from '../ui-mode/config-reload.js';
 import { serializeConfig, type SerializedConfig } from '../worker-protocol.js';
-import { deviceSignature, type ResolvedProject } from '../project.js';
+import { deviceSignature, targetSessionConfig, type ResolvedProject } from '../project.js';
 import { Device } from '../device.js';
 import type { TapsmithConfig } from '../config.js';
 
@@ -213,5 +213,47 @@ describe('Device._applyConfigSettings', () => {
     device._applyConfigSettings({ timeout: 5_000, appResetColdEvery: 7, typingDelay: 40 });
     expect(device._getDefaultTimeout()).toBe(5_000);
     expect(device._getAppResetColdEvery()).toBe(7);
+  });
+});
+
+describe('carrySessionTargets', () => {
+  const project = (name: string, effective: TapsmithConfig, testFiles: string[] = ['/p/a.test.ts']): ResolvedProject => ({
+    name, testMatch: [], dependencies: [], use: {}, testFiles, effectiveConfig: effective, deviceSignature: deviceSignature(effective),
+  } as unknown as ResolvedProject);
+
+  it('keeps the session\'s device, daemon and workers on the root, and each project\'s running target', () => {
+    // Setup writes the device it picks onto a project after its signature is taken.
+    const setUp = (p: ResolvedProject, device: string, daemonAddress: string) => {
+      Object.assign(p.effectiveConfig, { device, daemonAddress });
+      return p;
+    };
+    const runningAndroid = setUp(project('android', config({ platform: 'android', apk: 'a.apk' })), 'emulator-5554', 'localhost:50151');
+    const runningIos = setUp(project('ios', config({ platform: 'ios', app: 'A.app' })), 'SIM-1', 'localhost:50152');
+    const running = config({ device: 'emulator-5554', daemonAddress: 'localhost:50051', workers: 2 });
+    const next = config({ workers: 1 });
+    const android = project('android', config({ platform: 'android', apk: 'a.apk', timeout: 5 }));
+    const ios = project('ios', config({ platform: 'ios', app: 'A.app', timeout: 5 }));
+    carrySessionTargets(next, [android, ios], running, [runningAndroid, runningIos], running);
+    expect(next).toMatchObject({ device: 'emulator-5554', daemonAddress: 'localhost:50051', workers: 2 });
+    expect(android.effectiveConfig).toMatchObject({ device: 'emulator-5554', daemonAddress: 'localhost:50151' });
+    expect(ios.effectiveConfig).toMatchObject({ device: 'SIM-1', daemonAddress: 'localhost:50152' });
+  });
+
+  it('takes the target keys from the first project with files on a running target, not the root', () => {
+    const effective = config({ package: 'com.app', resetAppDeepLink: 'app://reset' });
+    const running = project('main', effective);
+    const runningTarget = targetSessionConfig(effective, config());
+    const empty = project('empty', config({ package: 'com.app', resetAppDeepLink: 'app://empty' }), []);
+    const main = project('main', config({ package: 'com.app', resetAppDeepLink: 'app://changed' }));
+    const target = carrySessionTargets(config({ timeout: 5 }), [empty, main], config(), [running], runningTarget);
+    expect(target.resetAppDeepLink).toBe('app://changed');
+    expect(target.timeout).toBe(5);
+  });
+
+  it('without projects before, takes the target from the reloaded config itself', () => {
+    const next = config({ resetAppDeepLink: 'app://new' });
+    const synthesized = { ...project('default', next), effectiveConfig: next } as ResolvedProject;
+    const target = carrySessionTargets(next, [synthesized], config(), undefined, config({ resetAppDeepLink: 'app://old' }));
+    expect(target.resetAppDeepLink).toBe('app://new');
   });
 });

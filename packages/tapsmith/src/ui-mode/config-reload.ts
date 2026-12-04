@@ -8,7 +8,7 @@
  */
 
 import type { TapsmithConfig } from '../config.js';
-import { sharedDeviceGroup, type ResolvedProject } from '../project.js';
+import { sharedDeviceGroup, targetSessionConfig, type ResolvedProject } from '../project.js';
 import { serializeConfig, type SerializedConfig } from '../worker-protocol.js';
 import { DEFAULT_UI_PREFERENCES, type UIPreferences } from './ui-protocol.js';
 
@@ -163,6 +163,37 @@ export function keepRestartKeys(config: TapsmithConfig, running: TapsmithConfig,
     if (name in from) to[name] = from[name];
     else delete to[name];
   }
+}
+
+/**
+ * Carry onto a reloaded config what the session wrote onto its own when it
+ * set up (the device it picked, its daemon, its worker count) and, onto each
+ * reloaded project, the device and daemon of the running target it is on (or
+ * the session target's). Returns the session target's config: the root with
+ * the target keys of a project on a running target, as setup takes them (a
+ * project's `use` may hold some, `resetAppDeepLink`, the root does not).
+ */
+export function carrySessionTargets(
+  next: TapsmithConfig,
+  nextProjects: readonly ResolvedProject[],
+  running: TapsmithConfig,
+  runningProjects: readonly ResolvedProject[] | undefined,
+  runningTarget: TapsmithConfig,
+): TapsmithConfig {
+  next.device = running.device;
+  next.daemonAddress = running.daemonAddress;
+  next.workers = running.workers;
+  const runningBySignature = new Map((runningProjects ?? []).map((p) => [p.deviceSignature, p.effectiveConfig]));
+  for (const project of nextProjects) {
+    if (project.effectiveConfig === next) continue;
+    const from = runningBySignature.get(project.deviceSignature) ?? runningTarget;
+    project.effectiveConfig.device = from.device;
+    project.effectiveConfig.daemonAddress = from.daemonAddress;
+  }
+  // Without projects before, there is one target and every project is on it.
+  const onRunningTarget = (p: ResolvedProject) => runningBySignature.size === 0 || runningBySignature.has(p.deviceSignature);
+  const primary = nextProjects.find((p) => p.testFiles.length > 0 && onRunningTarget(p)) ?? nextProjects.find(onRunningTarget);
+  return targetSessionConfig(primary?.effectiveConfig ?? runningTarget, next);
 }
 
 /** The `ui` defaults a config declares. */

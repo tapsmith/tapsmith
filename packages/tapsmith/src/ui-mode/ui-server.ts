@@ -37,10 +37,10 @@ import { resolveChildLoader } from '../child-scripts.js';
 import { TapsmithGrpcClient } from '../grpc-client.js';
 import type { Device } from '../device.js';
 import type { ResolvedProject } from '../project.js';
-import { collectTransitiveDeps, projectLabel, targetSessionConfig } from '../project.js';
+import { collectTransitiveDeps, projectLabel } from '../project.js';
 import { classifyConfigChange, type ConfigChangePlan } from '../config-change.js';
 import type { TestSelection } from '../test-selection.js';
-import { ConfigReloader, applyBucketRunSettings, applyPerRunSettings, describeReload, keepRestartKeys, restartRequiredMessage, sessionPreferences } from './config-reload.js';
+import { ConfigReloader, applyBucketRunSettings, carrySessionTargets, applyPerRunSettings, describeReload, keepRestartKeys, restartRequiredMessage, sessionPreferences } from './config-reload.js';
 import { LaunchSetupError, deviceTargetLabel } from '../dispatcher.js';
 import type { ProvisionedTarget, UnavailableTargets } from '../unavailable-targets.js';
 import { STOPPED_BY_USER } from '../abort.js';
@@ -4865,31 +4865,9 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
     const running = ctx.config;
     keepRestartKeys(next, running, plan.restart);
     keepRestartKeys(loaded.declared, declaredConfig!, plan.restart);
-    // What the session wrote onto its config when it set up: the device it
-    // picked, its daemon, its worker count.
-    next.device = running.device;
-    next.daemonAddress = running.daemonAddress;
-    next.workers = running.workers;
-    // Every project runs on a device target the session already has (or the
-    // change would not be applicable): it keeps that target's device.
-    const runningBySignature = new Map((ctx.projects ?? []).map((p) => [p.deviceSignature, p.effectiveConfig]));
-    for (const project of selection.projects) {
-      if (project.effectiveConfig === next) continue;
-      const from = runningBySignature.get(project.deviceSignature) ?? ctx.targetConfig;
-      project.effectiveConfig.device = from.device;
-      project.effectiveConfig.daemonAddress = from.daemonAddress;
-    }
-
+    ctx.targetConfig = carrySessionTargets(next, selection.projects, running, ctx.projects, ctx.targetConfig);
     const projectsDeclared = next.projects !== undefined && next.projects.length > 0;
     ctx.config = next;
-    // The device target's keys from a project on it, as the session's setup
-    // took them: a project's `use` may hold some (`resetAppDeepLink`) the
-    // root does not.
-    // (Without projects before, there is one target and any project is on it.)
-    const onRunningTarget = (p: ResolvedProject) => runningBySignature.size === 0 || runningBySignature.has(p.deviceSignature);
-    const primary = selection.projects.find((p) => p.testFiles.length > 0 && onRunningTarget(p))
-      ?? selection.projects.find(onRunningTarget);
-    ctx.targetConfig = targetSessionConfig(primary?.effectiveConfig ?? ctx.targetConfig, next);
     declaredConfig = loaded.declared;
 
     let rediscovered: { added: number; removed: number; files: number } | undefined;
