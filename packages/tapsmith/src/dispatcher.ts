@@ -760,7 +760,8 @@ export async function coordinateBuckets(
   // (or thrown, when no target started).
   const failureSummary = (err: unknown): string => messageFromUnknown(err).split('\n')[0];
   const failedTargetsDetail = (): string => failuresInOrder()
-    .map(([i, err]) => `${buckets[i].label} could not start: ${failureSummary(err)}`)
+    // A worded reason ends in a full stop; joined as is it would read ".;".
+    .map(([i, err]) => `${buckets[i].label} could not start: ${failureSummary(err).replace(/\.$/, '')}`)
     .join('; ');
 
   const renderAllFailed = () => {

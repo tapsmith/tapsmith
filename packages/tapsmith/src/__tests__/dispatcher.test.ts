@@ -753,6 +753,19 @@ describe('coordinateBuckets()', () => {
     for (const text of [failed[0].error?.message ?? '', row]) expect(text).not.toMatch(/DEADLINE_EXCEEDED|remote_addr/);
   });
 
+  it('joins two worded reasons on the all-failed row without a stray full stop', async () => {
+    const progress = recordingProgress();
+    const deadline = () => Object.assign(new Error('4 DEADLINE_EXCEEDED: Deadline exceeded after 76.213s,remote_addr=127.0.0.1:50052'), { code: 4 });
+    await coordinateBuckets([
+      failingBucket('ios iPhone 15 Pro', [iosProject], deadline()),
+      failingBucket('android Pixel_6', [androidProject], deadline()),
+    ], coordination(recordingReporter(), progress)).catch(() => undefined);
+    const row = progress.log.find((e) => e.id === 'worker-devices' && e.state === 'failed')?.detail ?? '';
+    expect(row).toContain('ios iPhone 15 Pro could not start: Tapsmith\'s daemon did not answer within 76 s.');
+    expect(row).toContain('; android Pixel_6 could not start:');
+    expect(row).not.toContain('.;');
+  });
+
   it('prints a failed target\'s whole reason indented under its warning', async () => {
     const rec = recordingReporter();
     let stderr = '';
