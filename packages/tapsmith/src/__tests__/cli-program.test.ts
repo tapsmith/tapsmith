@@ -495,6 +495,11 @@ describe('commands', () => {
     expect((await usageError(['ios', 'network', command, ''])).err).toMatch(/UDID.*tapsmith ios setup-device/);
   });
 
+  it('verify takes --project, repeatable', async () => {
+    expect((await run(['verify', '--project', 'ios'])).calls).toEqual([['verify', { json: false, project: ['ios'] }]]);
+    expect((await run(['verify', '--json', '--project=ios', '--project=android'])).calls).toEqual([['verify', { json: true, project: ['ios', 'android'] }]]);
+  });
+
   it('verify and mcp-server take a config', async () => {
     expect((await run(['verify', '--json', '--config=t.mjs'])).calls).toEqual([['verify', { json: true, config: 't.mjs' }]]);
     expect((await run(['mcp-server', '-c', 'm.mjs'])).calls).toEqual([['mcpServer', { config: 'm.mjs' }]]);

@@ -3,19 +3,20 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { SpawnSyncOptions, SpawnSyncReturns } from 'node:child_process';
-import { pickVerifyTarget, formatVerifyFailure, cleanupVerifySmokeTest, scaffoldVerifySmokeTest, summarizeVerifyReport, noTestsRanError, grepRefusalError, runVerify, stderrTail, configLoadFix, runFailedFix } from '../verify.js';
+import { pickVerifyTarget, formatVerifyFailure, cleanupVerifySmokeTest, scaffoldVerifySmokeTest, summarizeVerifyReport, projectsWithoutExecutedTests, noTestsRanError, grepRefusalError, runVerify, stderrTail, configLoadFix, runFailedFix } from '../verify.js';
 import { TapsmithNotInstalledError } from '../config.js';
 
 // runVerify spawns the real `tapsmith test`; the tests below replace that
 // child with one that writes a canned JSON report. Every other spawnSync call
 // (none today) goes to the real implementation.
-const spawnSyncMock = vi.hoisted(() => ({ impl: undefined as undefined | ((opts: SpawnSyncOptions) => number) }));
+const spawnSyncMock = vi.hoisted(() => ({ impl: undefined as undefined | ((opts: SpawnSyncOptions) => number), calls: [] as string[][] }));
 vi.mock('node:child_process', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:child_process')>();
   return {
     ...actual,
     spawnSync: (cmd: string, args: readonly string[], opts: SpawnSyncOptions): SpawnSyncReturns<Buffer> => {
       if (!spawnSyncMock.impl) return actual.spawnSync(cmd, args, opts) as SpawnSyncReturns<Buffer>;
+      spawnSyncMock.calls.push([...args]);
       const status = spawnSyncMock.impl(opts);
       return { pid: 1, output: [], stdout: Buffer.from(''), stderr: Buffer.from(''), status, signal: null };
     },
@@ -145,6 +146,19 @@ describe('formatVerifyFailure()', () => {
   });
 });
 
+describe('projectsWithoutExecutedTests()', () => {
+  const r = (tests: Array<[string, Status]>) => ({
+    stats: { passed: 0, failed: 0, skipped: 0, duration: 1 },
+    suites: [{ tests: tests.map(([project, status]) => ({ fullName: 't', project, status })), suites: [] }],
+  });
+  it('names a selected project whose tests were all skipped', () => {
+    expect(projectsWithoutExecutedTests(r([['android', 'passed'], ['ios', 'skipped']]), ['android', 'ios'])).toEqual(['ios']);
+  });
+  it('is empty when every selected project executed a test', () => {
+    expect(projectsWithoutExecutedTests(r([['android', 'passed'], ['ios', 'failed']]), ['android', 'ios'])).toEqual([]);
+  });
+});
+
 describe('noTestsRanError()', () => {
   it('names an empty file', () => {
     const err = noTestsRanError(summarizeVerifyReport(reportOf([])), 'tests/a.test.ts', false);
@@ -206,6 +220,7 @@ describe('runVerify() outcome by what the run executed', () => {
 
   afterEach(() => {
     spawnSyncMock.impl = undefined;
+    spawnSyncMock.calls.length = 0;
     stdout.mockRestore();
     log.mockRestore();
     errLog.mockRestore();
@@ -225,6 +240,81 @@ describe('runVerify() outcome by what the run executed', () => {
     expect(stdout).toHaveBeenCalledTimes(1);
     return JSON.parse(String(stdout.mock.calls[0]?.[0])) as Record<string, unknown>;
   };
+
+  describe('--project (PILOT-1593)', () => {
+    const withProjects = (): void => {
+      fs.writeFileSync(path.join(dir, 'tapsmith.config.mjs'), `export default { projects: [
+        { name: 'android', testMatch: ['android/**/*.test.ts'] },
+        { name: 'ios', testMatch: ['ios/**/*.test.ts'] },
+      ] }\n`);
+      for (const sub of ['android', 'ios']) {
+        fs.mkdirSync(path.join(dir, sub));
+        fs.writeFileSync(path.join(dir, sub, 'example.test.ts'), '// test file\n');
+      }
+    };
+
+    it('runs only the named project, on that project\'s own example test', async () => {
+      withProjects();
+      childReports(['passed']);
+      await runVerify({ json: true, project: ['ios'] });
+      expect(jsonOut()).toMatchObject({ ok: true, testFile: path.join('ios', 'example.test.ts') });
+      expect(spawnSyncMock.calls[0]).toContain('--project=ios');
+      expect(spawnSyncMock.calls[0]).not.toContain('--project=android');
+    });
+
+    it('runs each named project\'s own example test, so none is verified by another\'s file', async () => {
+      withProjects();
+      childReports(['passed', 'passed']);
+      await runVerify({ json: true, project: ['android', 'ios'] });
+      const args = spawnSyncMock.calls[0];
+      expect(args).toContain(path.join(dir, 'android', 'example.test.ts'));
+      expect(args).toContain(path.join(dir, 'ios', 'example.test.ts'));
+      expect(args).toContain('--project=android');
+      expect(args).toContain('--project=ios');
+    });
+
+    it('does not report a project with no test files as verified', async () => {
+      withProjects();
+      fs.rmSync(path.join(dir, 'ios', 'example.test.ts'));
+      childReports(['passed']);
+      await runVerify({ json: true, project: ['android', 'ios'] });
+      expect(jsonOut().error).toMatchObject({ code: 'NO_TESTS_RAN', message: expect.stringContaining('project "ios" has no test files') });
+      expect(spawnSyncMock.calls).toEqual([]);
+    });
+
+    it('names every file it ran when several projects are verified', async () => {
+      withProjects();
+      childReports(['passed', 'passed']);
+      await runVerify({ json: true, project: ['android', 'ios'] });
+      expect(jsonOut().testFile).toBe(`${path.join('android', 'example.test.ts')}, ${path.join('ios', 'example.test.ts')}`);
+    });
+
+    it('accepts --project default on a config without projects, as tapsmith test does', async () => {
+      childReports(['passed']);
+      await runVerify({ json: true, project: ['default'] });
+      expect(jsonOut()).toMatchObject({ ok: true });
+      expect(spawnSyncMock.calls[0].some((a) => a.startsWith('--project'))).toBe(false);
+    });
+
+    it('refuses an unknown project with a BAD_ARGS error that lists the real ones', async () => {
+      withProjects();
+      await runVerify({ json: true, project: ['web'] });
+      expect(jsonOut().error).toMatchObject({ code: 'BAD_ARGS', message: expect.stringContaining('Available projects: android, ios') });
+      expect(spawnSyncMock.calls).toEqual([]);
+      expect(process.exitCode).toBe(1);
+    });
+
+    it('refuses --project when the config has no projects', async () => {
+      await runVerify({ json: true, project: ['ios'] });
+      expect(jsonOut().error).toMatchObject({ code: 'BAD_ARGS', message: expect.stringContaining('requires a "projects" array') });
+    });
+
+    it('passes no --project when none was asked for', async () => {
+      childReports(['passed']);
+      await runVerify({ json: true });
+      expect(spawnSyncMock.calls[0].some((a) => a.startsWith('--project'))).toBe(false);
+    });
+  });
 
   it('--json: with no config, the fix says to build the app before init (PILOT-1442)', async () => {
     fs.rmSync(path.join(dir, 'tapsmith.config.mjs'));

@@ -40,6 +40,11 @@ class ScrollStepTest {
             nowMs += 100
         }
 
+        override fun freshenTree() {
+            log += "freshen"
+            nowMs += 20
+        }
+
         override fun lastChangeAt() = changes.lastOrNull { it <= nowMs } ?: -1L
 
         override fun scrolledUnderFingerSince(since: Long) = scrolled
@@ -51,7 +56,7 @@ class ScrollStepTest {
     fun `a step drags, waits for quiet, then finds`() {
         val d = FakeDevice(listOf(listOf("visible row")))
         val r = ScrollStep.run(d, findFirst = false, isVisible = visible)
-        assertEquals(listOf("drag", "quiet 120/500", "find"), d.log)
+        assertEquals(listOf("drag", "quiet 120/500", "freshen", "find"), d.log)
         assertTrue(r.swiped)
         assertEquals(true, r.moved)
         assertEquals(listOf("visible row"), r.elements)
@@ -71,7 +76,7 @@ class ScrollStepTest {
         // PILOT-283: right after navigation the tree can lag the screen.
         val d = FakeDevice(listOf(emptyList(), listOf("visible row")))
         val r = ScrollStep.run(d, findFirst = true, isVisible = visible)
-        assertEquals(listOf("find", "quiet 500/1500", "find"), d.log)
+        assertEquals(listOf("find", "quiet 500/1500", "freshen", "find"), d.log)
         assertFalse(r.swiped)
     }
 
@@ -79,7 +84,7 @@ class ScrollStepTest {
     fun `the first step drags once its confirming find misses too`() {
         val d = FakeDevice(listOf(emptyList(), emptyList(), listOf("visible row")))
         val r = ScrollStep.run(d, findFirst = true, isVisible = visible)
-        assertEquals(listOf("find", "quiet 500/1500", "find", "drag", "quiet 120/500", "find"), d.log)
+        assertEquals(listOf("find", "quiet 500/1500", "freshen", "find", "drag", "quiet 120/500", "freshen", "find"), d.log)
         assertTrue(r.swiped)
     }
 
@@ -95,7 +100,7 @@ class ScrollStepTest {
     fun `a miss on a quiet screen is trusted`() {
         val d = FakeDevice(listOf(emptyList()))
         val r = ScrollStep.run(d, findFirst = false, isVisible = visible)
-        assertEquals(listOf("drag", "quiet 120/500", "find", "quiet 120/500"), d.log)
+        assertEquals(listOf("drag", "quiet 120/500", "freshen", "find", "quiet 120/500"), d.log)
         assertEquals(0, r.refinds)
         assertTrue(r.elements.isEmpty())
     }
@@ -115,6 +120,25 @@ class ScrollStepTest {
         val r = ScrollStep.run(d, findFirst = false, isVisible = visible)
         assertEquals(1, r.refinds)
         assertEquals(listOf("visible row"), r.elements)
+    }
+
+    @Test
+    fun `every find after a drag reads a freshened tree, refinds too`() {
+        // PILOT-1588: Compose sends no accessibility events while a lazy list
+        // scrolls, so below API 34 the cache still held the rows from before
+        // the drag and the find missed a row that was on screen.
+        val d = FakeDevice(listOf(emptyList(), listOf("visible row")), changes = listOf(200L))
+        ScrollStep.run(d, findFirst = false, isVisible = visible)
+        val finds = d.log.indices.filter { d.log[it] == "find" }
+        assertEquals(2, finds.size)
+        finds.forEach { assertEquals("freshen", d.log[it - 1]) }
+    }
+
+    @Test
+    fun `an element already on screen is answered without freshening`() {
+        val d = FakeDevice(listOf(listOf("visible row")))
+        ScrollStep.run(d, findFirst = true, isVisible = visible)
+        assertFalse(d.log.contains("freshen"))
     }
 
     @Test

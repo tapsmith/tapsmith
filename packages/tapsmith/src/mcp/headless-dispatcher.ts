@@ -342,7 +342,6 @@ export class HeadlessTestDispatcher implements TestDispatcher {
 
   async runAll(): Promise<TestRunResult> {
     await this.refreshTestFiles();
-    await this.ensureDevicesReady();
     if (this._isRunning) {
       return runInProgressResult();
     }
@@ -352,11 +351,15 @@ export class HeadlessTestDispatcher implements TestDispatcher {
     // exists to prevent.
     this._startRunRequest();
 
+    // Running from here, before the first await: resolving devices takes
+    // seconds on a first run, and a stop or a second run arriving meanwhile
+    // must meet the running state (as in runFiles).
     beginTestRun();
     this._isRunning = true;
     this._stopRequested = false;
     this._testResults.clear();
     try {
+      await this.ensureDevicesReady();
       let totalPassed = 0, totalFailed = 0, totalSkipped = 0, totalDuration = 0;
       let totalInterrupted = 0;
 
