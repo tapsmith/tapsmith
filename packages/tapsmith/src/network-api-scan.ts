@@ -21,7 +21,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { parse, type Node } from 'acorn';
-import { build, transform, type Loader, type Plugin } from 'esbuild';
+import { build, context, transform, type Loader, type Metafile, type Plugin } from 'esbuild';
 
 /** Methods that start network capture whatever their arguments. */
 const NETWORK_METHODS = new Set(['route', 'waitForRequest', 'waitForResponse']);
@@ -75,26 +75,81 @@ const unresolvedAsExternal: Plugin = {
  * cannot build them (a syntax error, a missing entry).
  */
 async function localModules(entries: string[]): Promise<string[]> {
-  // Inputs come back relative to the working directory the build ran in.
+  return (await buildGraph(entries)).inputs.map((input) => input.path);
+}
+
+/**
+ * The import graph of the local modules `entries` load: each module and the
+ * local modules it imports directly. Throws as {@link localModules} does.
+ */
+export async function localImportGraph(entries: string[], timeoutMs: number): Promise<Map<string, string[]>> {
+  // One bundle for all of them (a module the entries share is linked once)
+  // rather than one per entry, which grows with files times closure size, and
+  // without `unresolvedAsExternal`, whose resolve per import costs far more
+  // than the bundle (an import it cannot resolve fails the build instead).
   const cwd = process.cwd();
-  const result = await build({
+  const ctx = await context({
+    ...graphOptions(cwd),
+    stdin: { contents: entries.map((e) => `import ${JSON.stringify(e)};`).join('\n'), resolveDir: cwd, loader: 'js' },
+    // What Metro resolves and esbuild does not: a platform's own file
+    // (`Button.ios.tsx` for `./Button`), and images by their base name when
+    // only `@2x`/`@3x` files exist.
+    resolveExtensions: [
+      ...['.ios', '.android', '.native'].flatMap((platform) => ['.tsx', '.ts', '.jsx', '.js'].map((ext) => platform + ext)),
+      '.tsx', '.ts', '.jsx', '.js', '.json',
+    ],
+    external: ['*.png', '*.jpg', '*.jpeg', '*.gif', '*.webp', '*.bmp', '*.svg', '*.ttf', '*.otf', '*.mp3', '*.mp4', '*.wav', '*.m4a'],
+    plugins: [emptyAssets],
+  });
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('import graph timed out')), timeoutMs);
+      timer.unref();
+    });
+    const result = await Promise.race([ctx.rebuild(), timeout]);
+    const inputs = graphInputs(cwd, result.metafile!).filter((input) => !input.path.endsWith(`${path.sep}<stdin>`));
+    return new Map(inputs.map((input) => [input.path, input.imports]));
+  } finally {
+    clearTimeout(timer);
+    // Stops a build still running after the timeout.
+    await ctx.dispose();
+  }
+}
+
+function graphOptions(cwd: string) {
+  return {
     absWorkingDir: cwd,
-    entryPoints: entries,
+    // React Native projects write JSX in `.js` files.
+    loader: { '.js': 'jsx' } as Record<string, Loader>,
     bundle: true,
     write: false,
     metafile: true,
     outdir: 'tapsmith-network-api-scan',
-    format: 'esm',
-    platform: 'node',
-    packages: 'external',
-    logLevel: 'silent',
-    plugins: [unresolvedAsExternal, emptyAssets],
-  });
-  return Object.keys(result.metafile.inputs)
-    // Inputs are relative to the working directory; namespaced ones (`ns:…`)
-    // are esbuild's own.
-    .filter((input) => !/^[a-z-]+:/.test(input))
-    .map((input) => path.resolve(cwd, input));
+    format: 'esm' as const,
+    platform: 'node' as const,
+    packages: 'external' as const,
+    logLevel: 'silent' as const,
+  };
+}
+
+async function buildGraph(entries: string[]): Promise<{ inputs: Array<{ path: string; imports: string[] }> }> {
+  // Inputs come back relative to the working directory the build ran in.
+  const cwd = process.cwd();
+  const result = await build({ ...graphOptions(cwd), entryPoints: entries, plugins: [unresolvedAsExternal, emptyAssets] });
+  return { inputs: graphInputs(cwd, result.metafile!) };
+}
+
+function graphInputs(cwd: string, metafile: Metafile): Array<{ path: string; imports: string[] }> {
+  // Inputs are relative to the working directory; namespaced ones (`ns:…`)
+  // are esbuild's own.
+  const local = (input: string) => !/^[a-z-]+:/.test(input);
+  return Object.entries(metafile.inputs)
+    .filter(([input]) => local(input))
+    .map(([input, meta]) => ({
+      path: path.resolve(cwd, input),
+      imports: meta.imports.filter((i) => !i.external && local(i.path)).map((i) => path.resolve(cwd, i.path)),
+    }));
 }
 
 function loaderFor(file: string): Loader | undefined {

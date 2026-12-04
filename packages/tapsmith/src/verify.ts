@@ -25,6 +25,8 @@ import { NO_TESTS_MATCH_FILTER_PREFIX } from './test-filter.js';
 export interface VerifyArgs {
   json: boolean;
   config?: string;
+  /** Only verify these projects of the config (as `tapsmith test --project`). */
+  project?: string[];
 }
 
 /** init's example test (PILOT-554), then the name an older init gave it. */
@@ -109,6 +111,25 @@ export function summarizeVerifyReport(report: VerifyReport): VerifySummary {
     duration: report.stats.duration,
     failures,
   };
+}
+
+/**
+ * The selected projects in which no test executed (all skipped, or none
+ * ran): a pass in one project must not vouch for another's setup.
+ */
+export function projectsWithoutExecutedTests(report: VerifyReport, selected: string[]): string[] {
+  const ran = new Set<string>();
+  let attributed = false;
+  const walk = (suite: ReportSuite): void => {
+    for (const t of suite.tests) {
+      if (t.project) attributed = true;
+      if (t.project && t.status !== 'skipped') ran.add(t.project);
+    }
+    suite.suites.forEach(walk);
+  };
+  report.suites.forEach(walk);
+  // A report that names no project cannot be split by one.
+  return attributed ? selected.filter((name) => !ran.has(name)) : [];
 }
 
 /**
@@ -280,9 +301,52 @@ export async function runVerify(args: VerifyArgs): Promise<void> {
     }
 
     const { discoverTestFiles } = await import('./test-file-discovery.js');
-    const testFiles = await discoverTestFiles(config.testMatch, config.rootDir);
+    // `default` names the project a config without `projects` runs as, which
+    // `tapsmith test --project default` accepts: it selects nothing here.
+    const noProjects = !config.projects || config.projects.length === 0;
+    const requested = args.project && args.project.length > 0 ? args.project : undefined;
+    const selected = requested && noProjects && requested.every((n) => n === 'default') ? undefined : requested;
+    let testFiles: string[];
+    // One example test per selected project: a file stands in only for the
+    // projects that discover it, so projects with their own files each need theirs.
+    let projectTargets: string[] = [];
+    if (selected) {
+      // The files of the selected projects: the example test the root
+      // `testMatch` finds may belong to a project that was not asked for.
+      const { resolveProjects, validateProjectNames } = await import('./project.js');
+      if (!config.projects || config.projects.length === 0) {
+        emitError(args.json, 'BAD_ARGS',
+          `--project requires a "projects" array in your config. Requested: ${selected.map((n) => `"${n}"`).join(', ')}`,
+          'Drop --project, or add projects to the config');
+        return;
+      }
+      const projects = resolveProjects(config);
+      try {
+        validateProjectNames(selected, projects);
+      } catch (err) {
+        emitError(args.json, 'BAD_ARGS', err instanceof Error ? err.message : String(err),
+          'Name one of the config\'s projects, or drop --project to verify every project');
+        return;
+      }
+      const found = await Promise.all(projects
+        .filter((p) => selected.includes(p.name))
+        .map((p) => discoverTestFiles(p.testMatch, config.rootDir, p.testIgnore)));
+      // A selected project with no test files would be skipped while the others
+      // pass: say so rather than report a setup it never ran as verified.
+      const empty = projects.filter((p) => selected.includes(p.name)).filter((_, i) => found[i].length === 0).map((p) => p.name);
+      if (empty.length > 0) {
+        emitError(args.json, 'NO_TESTS_RAN',
+          `No tests ran: ${empty.length === 1 ? `project "${empty[0]}" has` : `projects ${empty.map((n) => `"${n}"`).join(', ')} have`} no test files`,
+          'Add a test the project\'s testMatch covers (run `tapsmith test --list --project <name>` to check), or drop it from --project');
+        return;
+      }
+      testFiles = [...new Set(found.flat())].sort();
+      projectTargets = [...new Set(found.flatMap((files) => pickVerifyTarget(files) ?? []))];
+    } else {
+      testFiles = await discoverTestFiles(config.testMatch, config.rootDir);
+    }
 
-    let target = pickVerifyTarget(testFiles);
+    let target = projectTargets[0] ?? pickVerifyTarget(testFiles);
     let scaffolded: ScaffoldedVerifyTest | undefined;
     let testDir: string | undefined;
     let testDirCreated = false;
@@ -313,14 +377,17 @@ export async function runVerify(args: VerifyArgs): Promise<void> {
         target = scaffolded.file;
       }
 
+      const targets = scaffolded || projectTargets.length === 0 ? [target] : projectTargets;
+      // Every file the run was given, as named in the output.
+      const targetLabel = targets.map((t) => path.relative(config.rootDir, t)).join(', ');
       if (!args.json) {
-        console.log(`Verifying setup with ${path.relative(config.rootDir, target)} ...`);
+        console.log(`Verifying setup with ${targetLabel} ...`);
       }
-
       const child = spawnSync(process.execPath, [
-        process.argv[1], 'test', target, '--reporter', 'json',
+        process.argv[1], 'test', ...targets, '--reporter', 'json',
         // = form: a path that starts with "-" would read as a flag.
         ...(args.config ? [`--config=${args.config}`] : []),
+        ...(selected ?? []).map((name) => `--project=${name}`),
       ], {
         stdio: args.json ? ['ignore', 'ignore', 'pipe'] : 'inherit',
         maxBuffer: 64 * 1024 * 1024,
@@ -334,7 +401,7 @@ export async function runVerify(args: VerifyArgs): Promise<void> {
       if (child.error || !fs.existsSync(resultsFile)) {
         const refusal = child.error
           ? undefined
-          : grepRefusalError(child.stderr?.toString(), path.relative(config.rootDir, target), scaffolded !== undefined);
+          : grepRefusalError(child.stderr?.toString(), targetLabel, scaffolded !== undefined);
         if (refusal) {
           emitError(args.json, 'NO_TESTS_RAN', refusal.message, refusal.fix);
           return;
@@ -360,10 +427,17 @@ export async function runVerify(args: VerifyArgs): Promise<void> {
         return;
       }
       const summary = summarizeVerifyReport(report);
-      const testFile = path.relative(config.rootDir, target);
+      const testFile = targetLabel;
       const noTests = noTestsRanError(summary, testFile, scaffolded !== undefined);
       if (noTests) {
         emitError(args.json, 'NO_TESTS_RAN', noTests.message, noTests.fix);
+        return;
+      }
+      const idle = selected && selected.length > 1 ? projectsWithoutExecutedTests(report, selected) : [];
+      if (idle.length > 0) {
+        emitError(args.json, 'NO_TESTS_RAN',
+          `No tests ran in project ${idle.map((n) => `"${n}"`).join(', ')}: every test there was skipped`,
+          'Give each selected project a test that is not skipped: check for test.skip / describe.skip, and for a grep / grepInvert that filters out every test');
         return;
       }
 

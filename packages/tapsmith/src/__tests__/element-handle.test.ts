@@ -6257,10 +6257,26 @@ describe('scrollIntoView() stops at the end of the scrollable content (PILOT-929
         'on screen: the screen stopped changing after 3 scroll(s) in direction "down" ' +
         '(the default: the element was not on screen or in the tree, so its position was not known; ' +
         'pass { direction: "up" } for an element above the screen). ' +
-        'If the content can scroll further, the swipe inside the scrollable at [0,0][1080,2400] did not move it: ' +
-        'scroll() the list that holds the element.',
+        // PILOT-1588: the earlier swipes moved the content, so the last one
+        // found its end; "did not move it" would contradict them.
+        'Earlier scrolls moved the content in the scrollable at [0,0][1080,2400], so the last one found its end: ' +
+        'if the element is in another list, scroll() that list.',
     );
     expect(swipe).toHaveBeenCalledTimes(3);
+  });
+
+  it('says the swipe did not move the content only when no swipe moved it', async () => {
+    const swipe = vi.fn(async () => successResponse());
+    const client = makeMockClient({
+      findElements: absent(),
+      swipe,
+      getUiHierarchy: vi.fn(hierarchySequence([s('same')])),
+    });
+
+    await expect(new ElementHandle(client, _text('Item 99'), 5000).scrollIntoView()).rejects.toThrow(
+      'If the content can scroll further, the swipe inside the scrollable at [0,0][1080,2400] did not move it: ' +
+        'scroll() the list that holds the element.',
+    );
   });
 
   it('fails after one swipe when the content is already at its end', async () => {
@@ -6327,10 +6343,11 @@ describe('scrollIntoView() stops at the end of the scrollable content (PILOT-929
 
   it('re-reads once after an idle wait before calling it the end, so a lagging tree is not mistaken for one', async () => {
     let probes = 0;
-    // Two probes before swipe 1, its watch reads and probe, one more once the
-    // re-read shows the screen changed (PILOT-1324), then seen in swipe 2's watch.
+    // Two probes before swipe 1, its watch reads and probe, one after the idle
+    // wait (PILOT-1588), one more once the re-read shows the screen changed
+    // (PILOT-1324), then seen in swipe 2's watch.
     const findElements = vi.fn(async () =>
-      makeFindElementsResponse(++probes > 2 + WATCH_READS + 1 + 1 ? [makeElementInfo({ visible: true })] : []),
+      makeFindElementsResponse(++probes > 2 + WATCH_READS + 1 + 1 + 1 ? [makeElementInfo({ visible: true })] : []),
     );
     const swipe = vi.fn(async () => successResponse());
     const waitForIdle = vi.fn(async () => successResponse());
@@ -7007,10 +7024,40 @@ describe('scrollIntoView() makes each scroll step one device call (PILOT-998)', 
   it('reads the screen after a step that saw nothing move, and stops at the end of the content (PILOT-929)', async () => {
     const scrollStep = steps([{ region: listRegion }, { region: listRegion, moved: 'MOVED_NO' }]);
     const getUiHierarchy = vi.fn(hierarchySequence([listScreen(0)]));
-    const client = makeMockClient({ scrollStep, getUiHierarchy });
+    const findElements = vi.fn(async () => makeFindElementsResponse([]));
+    const client = makeMockClient({ scrollStep, getUiHierarchy, findElements });
 
     await expect(handle(client).scrollIntoView()).rejects.toThrow(/reached the end of the scrollable content.*after 3 scroll\(s\)/);
     expect(scrollStep).toHaveBeenCalledTimes(3);
+  });
+
+  it('looks for the element once more before calling an unchanged screen the end of the content (PILOT-1588)', async () => {
+    // A step's find read a tree one drag behind (Compose sends no events while
+    // a lazy list scrolls), so the row on screen was missed and the screen
+    // read the same twice: the element is looked for again before failing.
+    const scrollStep = steps([{ region: listRegion, moved: 'MOVED_NO' }]);
+    const findElements = vi.fn(async () => makeFindElementsResponse([row(1000)]));
+    const getUiHierarchy = vi.fn(hierarchySequence([listScreen(0)]));
+    const waitForIdle = vi.fn(async () => successResponse());
+    const client = makeMockClient({ scrollStep, findElements, getUiHierarchy, waitForIdle });
+
+    await handle(client).scrollIntoView();
+
+    expect(scrollStep).toHaveBeenCalledTimes(2);
+    expect(waitForIdle).toHaveBeenCalledTimes(1);
+  });
+
+  it('says the content moved before it stopped when a step saw it move', async () => {
+    const scrollStep = steps([{ region: listRegion }, { region: listRegion, moved: 'MOVED_NO' }]);
+    const getUiHierarchy = vi.fn(hierarchySequence([listScreen(0)]));
+    const findElements = vi.fn(async () => makeFindElementsResponse([]));
+    const client = makeMockClient({ scrollStep, getUiHierarchy, findElements });
+
+    const err = await handle(client).scrollIntoView().catch((e: Error) => e);
+    expect((err as Error).message).toContain(
+      'Earlier scrolls moved the content in the scrollable at [0,563][1080,2400], so the last one found its end',
+    );
+    expect((err as Error).message).not.toContain('did not move it');
   });
 
   it("settles a row found by a step that could not tell whether its list stopped with two equal pairs, not one", async () => {

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -1958,6 +1958,21 @@ describe('init for coding agents (PILOT-1442)', () => {
     const { nextSteps } = executeInitPlan(resolveInitPlan(args, baseEnv, detectStubs, tmp), args, tmp, install, 'npx tapsmith', ['claude'], true);
     expect(nextSteps[0]).toBe('Install Tapsmith in this project: pnpm add -D tapsmith');
     expect(nextSteps[1]).toMatch(/^Tell the user, in your reply, to install the Claude Code plugin/);
+  });
+
+  it('does not ask an agent running through the plugin to install the plugin', () => {
+    const cfg = path.join(tmp, 'claude-config');
+    fs.mkdirSync(path.join(cfg, 'plugins'), { recursive: true });
+    fs.writeFileSync(path.join(cfg, 'plugins', 'installed_plugins.json'), JSON.stringify({ version: 2, plugins: { 'tapsmith@tapsmith': [{ scope: 'user' }] } }));
+    vi.stubEnv('CLAUDE_CONFIG_DIR', cfg);
+    try {
+      const args = initArgs({ yes: true, json: true, platform: 'android', exampleTest: false });
+      const { nextSteps } = executeInitPlan(resolveInitPlan(args, baseEnv, detectStubs, tmp), args, tmp, undefined, 'npx tapsmith', ['claude'], true);
+      expect(nextSteps.join('\n')).not.toMatch(/plugin/i);
+      expect(nextSteps[0]).toMatch(/^Read node_modules\/tapsmith\/docs\/agents\.md/);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('keeps verify first for a person, and names the docs to read only under --json', () => {

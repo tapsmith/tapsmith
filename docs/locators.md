@@ -176,6 +176,26 @@ await expect(device.getByLabel("Wi-Fi")).toBeChecked()       // getByLabel: the 
 - **iOS (UIKit):** UIKit labels a switch in a `UITableViewCell` with its row's texts joined by ", ": a row titled "Wi-Fi" with the subtitle "Join known networks" gives its switch the label `"Wi-Fi, Join known networks"`. That holds for a switch set as the cell's `accessoryView` and for one laid out in its content view. `exact: true` matches one whole part of that label (`{ name: "Wi-Fi", exact: true }`), and `getByLabel` matches the whole label or the row's title.
 - **Android (androidx Preference):** a switch or checkbox with no text or description of its own, inside a clickable row, is named by that row ("Full black, off, switch" in TalkBack). That is the shape of androidx's `SwitchPreferenceCompat`, `CheckBoxPreference` and their Material 3 versions: the row holds the title and summary, and the switch in its widget frame is neither clickable nor focusable. The name is the row's content description if it has one, otherwise all of its text: the title and then the summary (`"Full black Use full black for the dark theme"`), as a web `<label>` around a checkbox names it with all of its text. `exact: true` compares that whole name, and `getByLabel` matches the row's description or its title alone. The row itself is a `listitem` (`device.getByRole("listitem").filter({ hasText: "Full black" })`). A control that is clickable or focusable on its own is read on its own by TalkBack, so it gets no name from the row: give it a `contentDescription`, or find it through the row (`getByRole("listitem").filter({ hasText: "Sync now" }).getByRole("switch")`). A list or scroll view is not a row, and neither is another checkable control.
 
+#### Date pickers
+
+A SwiftUI compact `DatePicker("Due", selection: $due)` (the default style) shows its caption as a text and its date on a button beside it. iOS labels that button "Date Picker" ("Date and Time Picker" with a time too) and gives it the date as its value, so the date is never its name. Find the picker by its caption, as Playwright's `getByLabel` finds an `<input>` by its `<label>`, and check what it holds with `toHaveValue()`:
+
+```typescript
+const due = device.getByLabel("Due")                         // the date picker, by its caption
+await expect(due).toHaveValue("15 Jan 2027")                  // the date it shows
+await expect(device.getByText("15 Jan 2027")).toBeVisible()   // the date is the text on its button
+
+await due.tap()                                               // opens its calendar
+await device.getByRole("button", { name: "Wednesday 20 January", exact: true }).tap()
+```
+
+- **Caption:** the picker is labelled by the text just before it, or, with `.labelsHidden()`, by its own label (the caption, which is then not drawn and is no `getByText()` text). `toHaveAccessibleName()` reads the caption too, and the locator picker and the MCP snapshot suggest `getByLabel("<caption>")`. `getByRole("button", { name: "Due" })` does not find it: the button's name is "Date Picker", as Playwright names a button by its `aria-label`, not its content.
+- **Value:** the date as the picker shows it, in the app's locale ("15 Jan 2027", or "09:30, 15 Jan 2027" for a date and time). A date and time picker has a button for each part inside it, so `getByText("09:30")` finds the time's.
+- **Calendar:** the open calendar is modal. Its days are buttons named by the full date ("Wednesday 20 January"), and the month arrows are `getByRole("button", { name: "Next Month" })` and `"Previous Month"`. The screen under it is out of reach until it closes: a tap outside it closes it.
+- **Menu pickers:** a menu-style `Picker("Flavour", ...)` is a button named by its caption and its choice (`getByRole("button", { name: "Flavour" })`, whose name is `"Flavour, Vanilla"`).
+
+There is no `datepicker` role, as ARIA has none.
+
 #### Jetpack Compose
 
 Compose controls are found by role and name the way TalkBack reads them. A Material3 `Button`, a `NavigationBarItem`, an `IconButton` or a row made toggleable with `Modifier.toggleable(role = Role.Checkbox)` is one element: its role comes from the control's `Role`, and its name from the text (or `contentDescription`) of what it contains. So `getByRole("button", { name: "Sign in" })` finds `Button(onClick) { Text("Sign in") }`, `getByRole("tab", { name: "Items" })` a navigation bar item, and `getByRole("checkbox", { name: "Remember me" })` the toggleable row below. `checked`, `selected` and `disabled` read the control's state, and `toHaveRole()` reports its role.

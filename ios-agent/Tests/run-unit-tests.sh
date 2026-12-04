@@ -271,6 +271,24 @@ xcrun swiftc -sdk "$SDK" -F "$FRAMEWORKS" \
   -o "$OUT/row-name-tests"
 "$OUT/row-name-tests"
 
+# A SwiftUI DatePicker's caption and shown date (PILOT-1590), on recorded dumps too.
+xcrun swiftc -sdk "$SDK" -F "$FRAMEWORKS" \
+  -Xlinker -rpath -Xlinker "$FRAMEWORKS" -framework XCTest \
+  Tests/DatePickerCaptionTests/main.swift \
+  Tests/Support/HierarchyFixture.swift \
+  TapsmithAgent/DatePickerCaption.swift \
+  TapsmithAgent/RowName.swift \
+  TapsmithAgent/DescendantText.swift \
+  TapsmithAgent/CellAccessories.swift \
+  TapsmithAgent/NonAppElements.swift \
+  TapsmithAgent/TextContent.swift \
+  TapsmithAgent/TextMatch.swift \
+  TapsmithAgent/RoleMapping.swift \
+  TapsmithAgent/FlutterTab.swift \
+  TapsmithAgent/Models/AgentError.swift \
+  -o "$OUT/date-picker-caption-tests"
+"$OUT/date-picker-caption-tests" Tests/Fixtures
+
 xcrun swiftc -sdk "$SDK" -F "$FRAMEWORKS" \
   -Xlinker -rpath -Xlinker "$FRAMEWORKS" -framework XCTest \
   Tests/RowAnchorTests/main.swift \

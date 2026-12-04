@@ -26,7 +26,9 @@ ADB comes with the Android SDK. If you don't have one yet, install
 [Android Studio](https://developer.android.com/studio) (or the Android command-line tools, then
 `sdkmanager platform-tools`), set `ANDROID_HOME` to the SDK location (Android Studio's default is
 `~/Library/Android/sdk` on macOS and `~/Android/Sdk` on Linux), and add `$ANDROID_HOME/platform-tools`
-to `PATH`.
+to `PATH`. When `adb` is not on `PATH`, Tapsmith uses the one in the SDK's `platform-tools`
+(`$ANDROID_HOME`, then `$ANDROID_SDK_ROOT`, then Android Studio's default location), so a stock
+Android Studio install works as it is; `PATH` is still where your own shell finds `adb`.
 
 If you are using a single emulator or device, you can start it yourself and let
 Tapsmith detect it automatically. Tapsmith can also launch emulator instances for you:
@@ -238,8 +240,8 @@ your Mac's network address, so it must be on the same network. A Debug build wit
 `expo-dev-client` finds Metro by itself, so on a physical Android device run
 `adb reverse tcp:8081 tcp:8081` first.
 
-Checked with Debug builds on Expo SDK 54 to 58 and on bare React Native 0.88, on an Android 16 emulator and an
-iOS 26.1 simulator. The physical-device connections (`adb reverse`, the Mac's network address) have not been
+Checked with Debug builds on Expo SDK 54 to 58 and on bare React Native 0.88, on an Android 16 emulator and
+iOS 26.1 and 26.4 simulators. The physical-device connections (`adb reverse`, the Mac's network address) have not been
 checked on hardware yet.
 
 If Metro is not running, the run stops with an error that names the screen the app is
@@ -349,6 +351,11 @@ Tapsmith handles it as above. Set `showMenuAtLaunch` to `false` along with it: o
 dev menu opens over a cleared app, because the saved setting that keeps it closed is cleared too. Tapsmith
 closes a menu it sees, which loads the app a second time, but one that opens just after the app
 has drawn stays up and the test fails.
+On Expo SDK 56 for iOS, set all three: with `defaultLaunchURL` alone, the dev menu or its first-run
+sheet opens over a cleared app, and the second load Tapsmith starts to close it ended in a native
+crash of the app (in React Native's JavaScript runtime) in most runs on a simulator. With
+`showMenuAtLaunch: false` and `skipOnboarding: true` as above, a cleared app loads once and Tapsmith
+opens no link. SDK 57 did not crash either way.
 The default `launchMode` (`"most-recent"`) reopens the last server on a relaunch, but a clear
 removes that record, so on its own it does not avoid the launcher.
 
@@ -395,7 +402,7 @@ When files in the app's project are newer than the build, Tapsmith says so: `tap
 ⚠ src/app/todos.tsx changed after app-release.apk was built. Tapsmith tests the installed build, not your source: rebuild the app to test the change.
 ```
 
-The check compares modification times: it looks at the app's project folder (the one above the build's `android/` or `ios/` folder, the Kotlin Multiplatform project around an `iosApp/`, or the native project the build is in), skipping `node_modules`, build output and folders whose names start with a dot, and leaves out Tapsmith's test files and the modules they import from your test folders, and native and Flutter test folders. A file saved since the build is not counted when Tapsmith knows its content is what the build was made from: it remembers each file's content from a run made before you changed it (in `~/.tapsmith/stale-build/`), and after you switch git branches and back it compares the file with the commit you built from. If a warning remains after a rebuild that found nothing to rebuild, the files were saved without a change Tapsmith could see: a clean build, or touching the build file, clears it. It counts JavaScript, TypeScript and the JSON, images and fonts the bundle embeds only when the build has its JavaScript bundled in (a Release build). Native sources, Android resources, assets and Gradle files, iOS storyboards, property lists, strings, build settings, asset catalogs and the `Podfile`, a Flutter app's `pubspec.yaml` and `assets/`, and `app.json` or `app.config.*` always count. A build in Xcode's DerivedData is checked against the project Xcode built it from. A build kept in a separate test project (a downloaded APK beside your tests) is not checked. It is skipped in CI, where the pipeline builds the app from the same checkout.
+The check compares modification times: it looks at the app's project folder (the one above the build's `android/` or `ios/` folder, the Kotlin Multiplatform project around an `iosApp/`, or the native project the build is in), skipping `node_modules`, build output and folders whose names start with a dot, and leaves out Tapsmith's test files and the helper modules they import (screen objects, fixtures), and native and Flutter test folders. A module a test imports counts as a helper when it sits in a top-level folder that holds test files (`tests/`, `e2e/`), or when none of your app's own JavaScript or TypeScript imports it, as with a `screens/` folder only the tests use. Tapsmith reads the app's imports for this and gives up after a few seconds, or when a file in the app does not parse (a Flow-typed `.js` file) or imports something that does not resolve; a helper that a stray file in your test folder imports without any test importing that file counts as app code too. Such a helper then counts as app code and an edit to it warns. In the other direction, a module that only a route file or an alias unknown to the TypeScript config reaches counts as a helper, so an edit to it does not warn. A module the app imports too, such as shared test ids, is app code: editing it still needs a rebuild. A file saved since the build is not counted when Tapsmith knows its content is what the build was made from: it remembers each file's content from a run made before you changed it (in `~/.tapsmith/stale-build/`), and after you switch git branches and back it compares the file with the commit you built from. If a warning remains after a rebuild that found nothing to rebuild, the files were saved without a change Tapsmith could see: a clean build, or touching the build file, clears it. It counts JavaScript, TypeScript and the JSON, images and fonts the bundle embeds only when the build has its JavaScript bundled in (a Release build). Native sources, Android resources, assets and Gradle files, iOS storyboards, property lists, strings, build settings, asset catalogs and the `Podfile`, a Flutter app's `pubspec.yaml` and `assets/`, and `app.json` or `app.config.*` always count. A build in Xcode's DerivedData is checked against the project Xcode built it from. A build kept in a separate test project (a downloaded APK beside your tests) is not checked. It is skipped in CI, where the pipeline builds the app from the same checkout.
 
 ## Quick Setup (Recommended)
 

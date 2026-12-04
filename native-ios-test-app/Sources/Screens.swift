@@ -372,3 +372,45 @@ private struct BackKeySwiftUIStack: View {
         }
     }
 }
+
+// ─── Pickers ───
+
+/// Date and menu pickers (PILOT-1590): a compact DatePicker shows its date on
+/// a button labelled "Date Picker", its caption a text beside it. Dates are
+/// fixed, in UTC and en_GB, so the tests can name them on any simulator.
+struct PickersView: View {
+    private static let utc = TimeZone(identifier: "UTC")!
+    private static let locale = Locale(identifier: "en_GB")
+    private static func date(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 0, _ minute: Int = 0) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = utc
+        return calendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
+    }
+
+    @State private var due = date(2027, 1, 15, 9, 30)
+    @State private var reminder = date(2027, 1, 15, 9, 30)
+    @State private var start = date(2027, 3, 2)
+    @State private var flavour = "Vanilla"
+
+    var body: some View {
+        Form {
+            DatePicker("Due", selection: $due, displayedComponents: .date)
+            DatePicker("Reminder", selection: $reminder)
+            Picker("Flavour", selection: $flavour) {
+                ForEach(["Vanilla", "Chocolate", "Strawberry"], id: \.self) { Text($0) }
+            }
+            .pickerStyle(.menu)
+            Text("Chosen: \(due.formatted(Date.FormatStyle(date: .long, time: .omitted, locale: Self.locale, timeZone: Self.utc))), \(flavour)")
+            Section("Outside a row") {
+                VStack {
+                    DatePicker("Start", selection: $start, displayedComponents: .date)
+                    DatePicker("Hidden caption", selection: $start, displayedComponents: .date)
+                        .labelsHidden()
+                }
+            }
+        }
+        .environment(\.locale, Self.locale)
+        .environment(\.timeZone, Self.utc)
+        .navigationTitle("Pickers")
+    }
+}

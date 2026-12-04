@@ -28,7 +28,7 @@ struct TapsmithNativeTestApp: App {
 }
 
 enum Screen: String, CaseIterable, Hashable {
-    case login, toggles, list, dialogs, scroll, keyboard, tabs, gestures, slowload, accessibility, toolbar, backkey, sidebartabs
+    case login, toggles, list, dialogs, scroll, keyboard, tabs, gestures, slowload, accessibility, toolbar, backkey, sidebartabs, pickers
     case uikitcontrols, uikittable, uikitdialogs, uikitkeyboard, uikitgestures, uikitsettings, uikitedit
 
     var title: String {
@@ -46,6 +46,7 @@ enum Screen: String, CaseIterable, Hashable {
         case .toolbar: "Toolbar"
         case .backkey: "Back Key"
         case .sidebartabs: "Sidebar Tabs"
+        case .pickers: "Pickers"
         case .uikitcontrols: "UIKit Controls"
         case .uikittable: "UIKit Table"
         case .uikitdialogs: "UIKit Dialogs"
@@ -71,6 +72,7 @@ enum Screen: String, CaseIterable, Hashable {
         case .toolbar: ToolbarScreenView()
         case .backkey: BackKeyView()
         case .sidebartabs: SidebarTabsView()
+        case .pickers: PickersView()
         case .uikitcontrols: UIKitScreen { UIKitControlsViewController() }.navigationTitle(title)
         case .uikittable: UIKitScreen { UIKitTableViewController() }.navigationTitle(title)
         case .uikitdialogs: UIKitScreen { UIKitDialogsViewController() }.navigationTitle(title)

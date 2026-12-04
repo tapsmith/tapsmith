@@ -551,3 +551,24 @@ describe('a file that failed to load (PILOT-545)', () => {
     expect(entry?.error).toContain('Cannot find module');
   });
 });
+
+describe('runAll while the devices are being set up', () => {
+  it('is already running, so a stop or a second run meets it', async () => {
+    const { dispatcher, internals } = makeDispatcher([]);
+    let release!: () => void;
+    const devices = new Promise<void>((resolve) => { release = resolve; });
+    (dispatcher as unknown as { ensureDevicesReady: () => Promise<void> }).ensureDevicesReady = () => devices;
+    (dispatcher as unknown as { refreshTestFiles: () => Promise<void> }).refreshTestFiles = async () => {};
+    void internals;
+
+    const first = dispatcher.runAll();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(dispatcher.isRunning()).toBe(true);
+    const second = await dispatcher.runAll();
+    expect(second.busy).toBe(true);
+
+    release();
+    await first;
+    expect(dispatcher.isRunning()).toBe(false);
+  });
+});

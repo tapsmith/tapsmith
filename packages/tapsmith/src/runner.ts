@@ -64,6 +64,7 @@ import { TlsRejectWarnings, osServiceTlsRejectNote, tlsRejectWarning } from './t
 import { loopbackCaptureWarning, loopbackUnfiredRouteReason } from './loopback-capture-warning.js';
 import { defineStandIns, notSupportedYet } from './not-supported.js';
 import { captureFailureNotice } from './capture-warnings.js';
+import { HTTPS_PASSTHROUGH_ROUTE_CAUSE, addHttpsPassthroughHint } from './https-passthrough-notice.js';
 import { addStaleBuildHint, checkStaleBuilds, markStaleBuildWarningShown, pendingStaleBuildWarning, type CheckedConfig, type StaleBuild } from './stale-build.js';
 
 // ─── Trace Device Info ───
@@ -514,9 +515,18 @@ function _warnUnfiredRoutes(
     appTrafficSeen: boolean | undefined;
     /** Loopback servers the app connected to, which capture cannot see (PILOT-320). */
     loopbackDestinations: string[];
+    /** The device passes all its HTTPS through uncaptured (no trusted CA), whether or not the proxy saw a host. */
+    httpsPassthroughDevice: boolean;
   },
 ): void {
   const possible: string[] = [];
+  // A property of the device, not of what this test happened to send: named
+  // first, and even when the proxy saw no request at all.
+  if (reasons.httpsPassthroughDevice && reasons.passthroughHosts.length === 0) {
+    possible.push(
+      `${HTTPS_PASSTHROUGH_ROUTE_CAUSE} (if the app's request is HTTPS, this is why the routes did not fire)`,
+    );
+  }
   if (reasons.loopbackDestinations.length > 0) {
     possible.push(loopbackUnfiredRouteReason(reasons.loopbackDestinations));
   }
@@ -1967,9 +1977,10 @@ function runTraceConfig(opts: RunOptions): TraceConfig {
 }
 
 /**
- * Apply a scope's `test.use()` overrides. `timeout` is handled separately via
- * the device (it only affects assertion/action auto-wait, not the test-level
- * safety timeout); `appState` is folded into the reset policy and cascades
+ * Apply a scope's `test.use()` overrides. `timeout` is handled separately: it
+ * sets the device's action/assertion timeout and raises the scope's test and
+ * hook budget (see runSuiteContext), and a nested scope that declares none
+ * inherits its parent's (`parentScopeTimeout`); `appState` is folded into the reset policy and cascades
  * through it (Playwright `test.use` semantics), so a nested describe that
  * declares nothing keeps its parent's restored state instead of resetting to
  * clear on entry — an explicit `appState: ''` still overrides.
@@ -1978,8 +1989,9 @@ function resolveScope(
   useOptions: SuiteContext['useOptions'],
   parentOpts: RunOptions,
   parentPolicy: AppResetPolicy | undefined,
+  parentScopeTimeout?: number,
 ): { opts: RunOptions; policy: AppResetPolicy; scopeTimeout: number | undefined } {
-  const { timeout: scopeTimeout, appState: scopeAppState, ...configOverrides } = useOptions ?? {};
+  const { timeout: ownTimeout, appState: scopeAppState, ...configOverrides } = useOptions ?? {};
   const opts: RunOptions = Object.keys(configOverrides).length > 0
     ? { ...parentOpts, config: { ...parentOpts.config, ...configOverrides } }
     : parentOpts;
@@ -1988,7 +2000,7 @@ function resolveScope(
     opts.config,
     opts.resetCapabilities,
   );
-  return { opts, policy, scopeTimeout };
+  return { opts, policy, scopeTimeout: ownTimeout ?? parentScopeTimeout };
 }
 
 /**
@@ -2168,6 +2180,11 @@ interface InheritedScopeSetup {
   retrySetup?: ScopeRetryStep[];
   /** File-wide state of the fresh starts retries and failures need. */
   retryState?: RetryState;
+  /**
+   * The enclosing scope's effective `test.use({ timeout })`, which a nested
+   * describe that declares none keeps, as Playwright's cascade does.
+   */
+  scopeTimeout?: number;
 }
 
 /**
@@ -2599,7 +2616,7 @@ async function runSuiteContext(
 ): Promise<SuiteResult> {
   // Apply test.use() overrides for this scope (cascading from parent) and
   // resolve the isolation policy it declares — see resolveScope.
-  const { opts, policy, scopeTimeout } = resolveScope(ctx.useOptions, parentOpts, parentPolicy);
+  const { opts, policy, scopeTimeout } = resolveScope(ctx.useOptions, parentOpts, parentPolicy, inherited.scopeTimeout);
   // Safety timeout for a test body, and the budget each of the scope's hooks
   // gets of its own (PILOT-583): 3× the action timeout, or the scope-level
   // override (test.use({ timeout })) when it exceeds that, so tests and
@@ -4003,7 +4020,10 @@ async function runSuiteContext(
       // never fired: say why when the capture shows a likely reason
       // (PILOT-775). A passing test's unfired route is just a mock the app
       // did not need.
-      for (const [d, { proxyStartedLate, registrations }] of status === 'failed' ? unfiredRouteDevices : []) {
+      // A user's stop is not a failure to explain, and UI mode and MCP
+      // recognise it by its exact message.
+      const stoppedByUser = !!error && (isAbortError(error) || error.message === STOPPED_BY_USER);
+      for (const [d, { proxyStartedLate, registrations }] of status === 'failed' && !stoppedByUser ? unfiredRouteDevices : []) {
         const captured = capturedAppRequests.get(d);
         const earlyRequests = captured ? earlyRouteRequests(captured, registrations) : [];
         _warnUnfiredRoutes(fullName, d._traceDeviceId, {
@@ -4013,7 +4033,12 @@ async function runSuiteContext(
           // An early request already explains an empty test capture.
           appTrafficSeen: captured ? earlyRequests.length > 0 || appTrafficInTest.get(d) === true : undefined,
           loopbackDestinations: [...(loopbackDestinations.get(d) ?? [])].sort(),
+          httpsPassthroughDevice: d._networkHttpsPassthrough === true,
         });
+        // The failure itself says it too, not only the warning above it.
+        if (d._networkHttpsPassthrough === true) {
+          error = addHttpsPassthroughHint(error, devices.length > 1 ? d._traceDeviceId : undefined);
+        }
       }
 
       // Stop video recording and decide whether to keep the MP4 (PILOT-114).
@@ -4251,6 +4276,7 @@ async function runSuiteContext(
       serialGroup,
       retrySetup: retryChain,
       retryState,
+      scopeTimeout,
     };
     const childResult = await runSuiteContext(
       childCtx, prefix, allBeforeEach, allAfterEach, opts, policy, childInherited,

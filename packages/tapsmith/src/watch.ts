@@ -52,6 +52,7 @@ import { deviceTargetLabel } from './dispatcher.js';
 import { devBundleAllowanceMs } from './session-preflight.js';
 import type { ProvisionedTarget, UnavailableTargets } from './unavailable-targets.js';
 import { createNetworkApiScanner } from './network-api-scan.js';
+import { startFailureMessage } from './start-failure.js';
 
 // ─── ANSI helpers ───
 
@@ -385,7 +386,7 @@ export async function runWatchMode(ctx: WatchModeContext): Promise<void> {
       } catch (err) {
         errors.set(i, err);
         process.stderr.write(
-          `${YELLOW}Skipping device ${[deviceSerial, ...memberSerials].join('+')}: ${err instanceof Error ? err.message : err}.${RESET}\n`,
+          `${YELLOW}Skipping device ${[deviceSerial, ...memberSerials].join('+')}: ${startFailureMessage(err).replace(/\.$/, '')}.${RESET}\n`,
         );
       }
     }
@@ -849,7 +850,7 @@ export async function runWatchMode(ctx: WatchModeContext): Promise<void> {
           watchWorkers.push(await initOneWatchWorker(i, deviceSerial, baseDaemonPort + 100 + i, baseAgentPort + 100 + i, daemonBin, members));
         } catch (err) {
           firstError ??= err;
-          process.stderr.write(`${YELLOW}Skipping device ${workerGroups[i].join('+')}: ${err instanceof Error ? err.message : err}.${RESET}\n`);
+          process.stderr.write(`${YELLOW}Skipping device ${workerGroups[i].join('+')}: ${startFailureMessage(err).replace(/\.$/, '')}.${RESET}\n`);
         }
       }
     } else if (multiWorker()) {

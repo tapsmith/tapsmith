@@ -457,6 +457,113 @@
       "matches": true
     },
     {
+      "why": "a date picker's button shows its value as text",
+      "platform": "ios",
+      "type": "XCUIElementTypeButton",
+      "label": "Date Picker",
+      "value": "15 Jan 2027",
+      "parent": "XCUIElementTypeDatePicker",
+      "query": {
+        "exact": "15 Jan 2027"
+      },
+      "matches": true
+    },
+    {
+      "why": "by substring too",
+      "platform": "ios",
+      "type": "XCUIElementTypeButton",
+      "label": "Date Picker",
+      "value": "15 Jan 2027",
+      "parent": "XCUIElementTypeDatePicker",
+      "query": {
+        "substring": "jan 2027"
+      },
+      "matches": true
+    },
+    {
+      "why": "and by RegExp",
+      "platform": "ios",
+      "type": "XCUIElementTypeButton",
+      "label": "Date Picker",
+      "value": "15 Jan 2027",
+      "parent": "XCUIElementTypeDatePicker",
+      "query": {
+        "source": "^\\d+ Jan \\d{4}$",
+        "flags": "",
+        "pattern": "\\A[0-9]+\\u0020Jan\\u0020[0-9]{4}\\z",
+        "ignoreCase": false
+      },
+      "matches": true
+    },
+    {
+      "why": "a date and time picker's button shows both",
+      "platform": "ios",
+      "type": "XCUIElementTypeButton",
+      "label": "Date and Time Picker",
+      "value": "09:30, 15 Jan 2027",
+      "parent": "XCUIElementTypeDatePicker",
+      "query": {
+        "exact": "09:30, 15 Jan 2027"
+      },
+      "matches": true
+    },
+    {
+      "why": "its value is compared whole, not split at \", \"",
+      "platform": "ios",
+      "type": "XCUIElementTypeButton",
+      "label": "Date and Time Picker",
+      "value": "09:30, 15 Jan 2027",
+      "parent": "XCUIElementTypeDatePicker",
+      "query": {
+        "exact": "09:30"
+      },
+      "matches": false
+    },
+    {
+      "why": "its label is still text, as a button's is",
+      "platform": "ios",
+      "type": "XCUIElementTypeButton",
+      "label": "Date Picker",
+      "value": "15 Jan 2027",
+      "parent": "XCUIElementTypeDatePicker",
+      "query": {
+        "exact": "Date Picker"
+      },
+      "matches": true
+    },
+    {
+      "why": "a button's value outside a date picker is not text",
+      "platform": "ios",
+      "type": "XCUIElementTypeButton",
+      "label": "Date Picker",
+      "value": "15 Jan 2027",
+      "parent": "XCUIElementTypeOther",
+      "query": {
+        "exact": "15 Jan 2027"
+      },
+      "matches": false
+    },
+    {
+      "why": "a date picker is not text by its label",
+      "platform": "ios",
+      "type": "XCUIElementTypeDatePicker",
+      "label": "Due",
+      "query": {
+        "exact": "Due"
+      },
+      "matches": false
+    },
+    {
+      "why": "nor by substring",
+      "platform": "ios",
+      "type": "XCUIElementTypeDatePicker",
+      "label": "Due",
+      "query": {
+        "substring": "due"
+      },
+      "matches": false
+    },
+    {
       "why": "and by RegExp",
       "platform": "ios",
       "type": "XCUIElementTypeTextView",

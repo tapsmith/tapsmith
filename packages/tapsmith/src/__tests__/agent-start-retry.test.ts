@@ -62,8 +62,22 @@ describe('startAgentWithRetry', () => {
       .mockRejectedValueOnce(new Error(LAUNCH_TIMEOUT));
     const failure = startAgentWithRetry(start, vi.fn(), noDelay);
     await expect(failure).rejects.toThrow(LAUNCH_TIMEOUT);
-    await expect(failure).rejects.toThrow(/The agent did not start in 2 attempts\. .*load average 312\.4 on 3 CPUs/s);
+    await expect(failure).rejects.toThrow(/load average 312\.4 on 3 CPUs.*did not start in 2 attempts/s);
     expect(start).toHaveBeenCalledTimes(2);
+  });
+
+  // PILOT-1591: the load note came after the whole xcodebuild excerpt, so the
+  // cause was the last thing read. It belongs on the headline.
+  it('puts the busy machine on the headline, above the xcodebuild excerpt', async () => {
+    const excerpt = `${AGENT_TIMEOUT}\nLast ping: none answered\nxcodebuild output (last lines):\nCommand line invocation:`;
+    const start = vi.fn().mockRejectedValue(new Error(excerpt));
+    const err = await startAgentWithRetry(start, vi.fn(), noDelay).then(() => new Error('resolved'), (e: Error) => e);
+    const [headline, ...rest] = err.message.split('\n');
+    expect(headline).toBe(
+      `${AGENT_TIMEOUT} The machine is busy (load average 312.4 on 3 CPUs), which slows every step of starting the agent, `
+      + 'and it did not start in 2 attempts: run fewer workers or close other heavy work (on CI, use a larger runner or run fewer jobs on it).',
+    );
+    expect(rest).toEqual(['Last ping: none answered', 'xcodebuild output (last lines):', 'Command line invocation:']);
   });
 
   it('adds no load note when the machine is not short of CPU', async () => {

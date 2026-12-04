@@ -506,6 +506,46 @@
       "matches": true
     },
     {
+      "why": "a date picker by its caption",
+      "platform": "ios",
+      "type": "XCUIElementTypeDatePicker",
+      "label": "",
+      "rowLabel": "Due",
+      "query": "Due",
+      "matches": true
+    },
+    {
+      "why": "a date picker by its own label",
+      "platform": "ios",
+      "type": "XCUIElementTypeDatePicker",
+      "label": "Due",
+      "query": "Due",
+      "matches": true
+    },
+    {
+      "why": "RegExp tests a date picker's caption",
+      "platform": "ios",
+      "type": "XCUIElementTypeDatePicker",
+      "label": "",
+      "rowLabel": "Due date",
+      "query": {
+        "source": "^due",
+        "flags": "i",
+        "pattern": "\\Adue",
+        "ignoreCase": true
+      },
+      "matches": true
+    },
+    {
+      "why": "a date picker is not labelled by another text",
+      "platform": "ios",
+      "type": "XCUIElementTypeDatePicker",
+      "label": "",
+      "rowLabel": "Due",
+      "query": "Start",
+      "matches": false
+    },
+    {
       "why": "EditText",
       "platform": "android",
       "type": "android.widget.EditText",

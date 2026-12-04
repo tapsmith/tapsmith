@@ -734,6 +734,38 @@ describe('coordinateBuckets()', () => {
     expect(result.tests.filter((t) => t.status === 'passed').map((t) => t.name)).toEqual(['ios test']);
   });
 
+  it('says a target that failed on a gRPC deadline in words, not gRPC status text (PILOT-1591)', async () => {
+    const rec = recordingReporter();
+    const progress = recordingProgress();
+    const deadline = Object.assign(
+      new Error('4 DEADLINE_EXCEEDED: Deadline exceeded after 76.213s,metadata filters: 0.001s,LB pick: 0.001s,remote_addr=127.0.0.1:50052'),
+      { code: 4 },
+    );
+    const result = await coordinateBuckets([
+      failingBucket('ios iPhone 15 Pro', [iosProject], deadline),
+      readyBucket('android Pixel_6', [androidProject], passing('android test', 'android')),
+    ], coordination(rec, progress));
+    const failed = result.tests.filter((t) => t.status === 'failed');
+    expect(failed[0].error?.message)
+      .toMatch(/^Device target "ios iPhone 15 Pro" could not start: Tapsmith's daemon did not answer within 76 s\./);
+    const row = progress.log.find((e) => e.id === 'worker-devices' && e.state === 'warning')?.detail ?? '';
+    expect(row).toContain("ios iPhone 15 Pro could not start: Tapsmith's daemon did not answer within 76 s.");
+    for (const text of [failed[0].error?.message ?? '', row]) expect(text).not.toMatch(/DEADLINE_EXCEEDED|remote_addr/);
+  });
+
+  it('joins two worded reasons on the all-failed row without a stray full stop', async () => {
+    const progress = recordingProgress();
+    const deadline = () => Object.assign(new Error('4 DEADLINE_EXCEEDED: Deadline exceeded after 76.213s,remote_addr=127.0.0.1:50052'), { code: 4 });
+    await coordinateBuckets([
+      failingBucket('ios iPhone 15 Pro', [iosProject], deadline()),
+      failingBucket('android Pixel_6', [androidProject], deadline()),
+    ], coordination(recordingReporter(), progress)).catch(() => undefined);
+    const row = progress.log.find((e) => e.id === 'worker-devices' && e.state === 'failed')?.detail ?? '';
+    expect(row).toContain('ios iPhone 15 Pro could not start: Tapsmith\'s daemon did not answer within 76 s.');
+    expect(row).toContain('; android Pixel_6 could not start:');
+    expect(row).not.toContain('.;');
+  });
+
   it('prints a failed target\'s whole reason indented under its warning', async () => {
     const rec = recordingReporter();
     let stderr = '';
