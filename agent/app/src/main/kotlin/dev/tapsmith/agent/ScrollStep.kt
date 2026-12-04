@@ -25,6 +25,13 @@ interface ScrollStepDevice<T> {
     /** Make the step's drag; throws when the device refused it. */
     fun dragList()
 
+    /**
+     * Bring what the next [find] reads up to date with the screen: an app
+     * that sends no accessibility events while its list scrolls (Jetpack
+     * Compose) leaves the rows from before the drag in the cache (PILOT-1588).
+     */
+    fun freshenTree()
+
     /** Arrival (uptime) of the last accessibility event that may mean the screen changed. */
     fun lastChangeAt(): Long
 
@@ -75,12 +82,18 @@ object ScrollStep {
             val first = device.find()
             if (first.any(isVisible)) return ScrollStepResult(first, swiped = false, moved = null, refinds = 0)
             device.waitForQuiet(CONFIRM_QUIET_MS, CONFIRM_CAP_MS)
+            device.freshenTree()
             val confirmed = device.find()
             if (confirmed.any(isVisible)) return ScrollStepResult(confirmed, swiped = false, moved = null, refinds = 0)
         }
         val dragStart = device.now()
         device.dragList()
         device.waitForQuiet(QUIET_MS, QUIET_CAP_MS)
+        // Every find after the drag reads a freshened tree: the quiet above
+        // means nothing for an app that sends no events while it scrolls, and
+        // a find that read the rows from before the drag would miss a row on
+        // screen, which the next drag would carry off (PILOT-1588).
+        device.freshenTree()
         var findStart = device.now()
         var elements = device.find()
         // A miss counts only when the screen held still through the find: a
@@ -92,6 +105,7 @@ object ScrollStep {
             device.waitForQuiet(QUIET_MS, QUIET_CAP_MS)
             if (device.lastChangeAt() < findStart) break
             refinds++
+            device.freshenTree()
             findStart = device.now()
             elements = device.find()
         }

@@ -313,6 +313,8 @@ class CommandHandler(
                             actionExecutor.scrollStepDrag(box ?: actionExecutor.screenBox(), direction, distance)
                         }
 
+                        override fun freshenTree() = elementFinder.freshenTree()
+
                         override fun lastChangeAt() = actionExecutor.lastChangeAt
 
                         override fun scrolledUnderFingerSince(since: Long) = actionExecutor.stepScrolledSince(since)
