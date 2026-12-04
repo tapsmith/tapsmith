@@ -47,6 +47,7 @@ import { timingLog } from './timing-log.js';
 import { resolveAppArtifact } from './app-artifact.js';
 import { installedApkStamp, installedSimulatorAppStamp, localBuildStamp } from './build-stamp.js';
 import { verifiedBuilds } from './installed-builds.js';
+import { describeGrpcStatus } from './start-failure.js';
 import { awaitDaemonStart, captureDaemonOutput, daemonStartFailure, spawnDaemonBinary, type DaemonStartFailed, type DaemonStartOutcome } from './daemon-start.js';
 import { DaemonClaimedError, claimDeviceOrThrow, daemonDriverElsewhere, releaseDeviceClaim, type SessionIdentity } from './device-claims.js';
 
@@ -462,7 +463,7 @@ async function installAppUnderTest(
   },
 ): Promise<InstallOutcome> {
   const progress = opts.onProgress ?? (() => {});
-  const phase = opts.onPhase ?? (() => {});
+  const phase = withReadableFailures(opts.onPhase);
   // Session-start breakdown (PILOT-1134): one timing line per install check,
   // in the daemon's timing log. `check_ms` is the installed-build comparison,
   // the rest the install itself.
@@ -862,7 +863,7 @@ export async function openDeviceSession(
   opts: OpenDeviceSessionOptions,
 ): Promise<DeviceSession> {
   const progress = opts.onProgress ?? (() => {});
-  const phase = opts.onPhase ?? (() => {});
+  const phase = withReadableFailures(opts.onPhase);
   const label = `${opts.label} (${spec.serial})`;
   const config: TapsmithConfig = { ...baseConfig, device: spec.serial, daemonAddress: spec.daemonAddress };
 
@@ -1168,6 +1169,18 @@ export async function openDeviceSession(
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(message.startsWith(label) ? message : `${label}: ${message}`);
   }
+}
+
+/**
+ * An `onPhase` sink whose failure details say any gRPC status in words: they
+ * are the ✗ rows a slow start ends on (PILOT-1591). The thrown errors keep
+ * gRPC's text for the retry and recovery checks.
+ */
+function withReadableFailures(
+  onPhase: OpenDeviceSessionOptions['onPhase'],
+): NonNullable<OpenDeviceSessionOptions['onPhase']> {
+  if (!onPhase) return () => {};
+  return (step, state, detail) => onPhase(step, state, state === 'fail' ? describeGrpcStatus(detail) : detail);
 }
 
 /**

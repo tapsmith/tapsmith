@@ -101,6 +101,7 @@ import { filesToRediscover } from './ui-rediscovery.js';
 import { mirrorTouchPoint, parseDeviceTurn, type MirrorFrame } from './mirror-touch-point.js';
 import { WorkerStartupGate } from './worker-startup.js';
 import { devBundleAllowanceMs } from '../session-preflight.js';
+import { startFailureMessage } from '../start-failure.js';
 
 /** No worker came up at startup, and none can be respawned: there is no device chip to respawn from. */
 const NO_WORKER_STARTED_MESSAGE = 'No test worker could be started — the terminal says why. Fix that, then restart UI mode.';
@@ -2091,7 +2092,7 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
       } else {
         const reason = result.status === 'rejected' ? result.reason : 'null result';
         const serial = workerSerials[i];
-        const reasonText = reason instanceof Error ? reason.message : String(reason);
+        const reasonText = startFailureMessage(reason);
         failedWorkerMessages.push(`${serial}: ${reasonText}`);
         launchProgress?.update('ui-workers', {
           state: 'running',
@@ -2726,7 +2727,7 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
       throw (settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')?.reason ?? new Error('no worker started'));
     }
     for (const r of settled) {
-      if (r.status === 'rejected') console.error(`${YELLOW}Skipping a device of ${deviceTargetLabel(signature)}: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}.${RESET}`);
+      if (r.status === 'rejected') console.error(`${YELLOW}Skipping a device of ${deviceTargetLabel(signature)}: ${startFailureMessage(r.reason)}.${RESET}`);
     }
     assignWorkerDisplayNames();
     broadcast(workersInfoMessage());
