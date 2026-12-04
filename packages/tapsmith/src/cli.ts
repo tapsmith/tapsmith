@@ -2153,6 +2153,15 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
       // UI mode has its own watch — ignore --watch
       args.watch = false;
     }
+    // A busy --ui-port is known now; the UI server would only find out after
+    // the daemon, device, agent and app had all started.
+    if (args.uiPort) {
+      const { isUiPortBusy, uiPortInUseMessage } = await import('./ui-port-check.js');
+      if (await isUiPortBusy(args.uiPort)) {
+        console.error(red(`UI server: ${uiPortInUseMessage(args.uiPort)}`));
+        process.exit(1);
+      }
+    }
     // UI mode supports parallel workers when multiple devices are available.
     // config.workers is left as-is; the UI server handles multi-device setup.
   }

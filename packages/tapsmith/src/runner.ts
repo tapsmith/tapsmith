@@ -39,6 +39,8 @@ import {
   appResetPolicyEquals,
   describeAction,
   KEPT_SCREENS_HINT,
+  SAME_FILE_STATE_HINT,
+  suggestsLeftoverState,
   resetKeptScreens,
   resolveAppResetPolicy,
   type AppResetPolicy,
@@ -1610,7 +1612,15 @@ export interface RunOptions {
    * describe restored its own appState, the device holds that state, and a
    * scope inheriting the parent's policy must reset back to it.
    */
-  _applied?: { current?: AppResetPolicy };
+  _applied?: {
+    current?: AppResetPolicy;
+    /**
+     * Tests that have run since a reset last ran (an `appReset: 'none'` policy
+     * resets nothing and leaves it alone). A failing test that is not the first
+     * since the reset gets {@link SAME_FILE_STATE_HINT}.
+     */
+    testsSinceReset?: number;
+  };
   /**
    * @internal — the start route (`appResetRoute`) the most recent reset left
    * the device on, until the next test starts. The embedder's own readiness
@@ -2431,6 +2441,7 @@ async function runTracedAppReset(
   policy: AppResetPolicy,
   options: Omit<ExecuteAppResetOptions, 'prepared'>,
 ): Promise<Map<string, AppResetReport>> {
+  if (opts._applied && appResetAction(policy).kind !== 'none') opts._applied.testsSinceReset = 0;
   collector?.startGroup(APP_RESET_GROUP);
   const started = Date.now();
   const reports = new Map<string, AppResetReport>();
@@ -3052,6 +3063,8 @@ async function runSuiteContext(
     // reports its error). The result says so (KEPT_SCREENS_HINT).
     let firstFailureOnKeptScreens: boolean | undefined;
     let lastAttemptOnKeptScreens = false;
+    let lastAttemptCarriedOverState = false;
+    let firstFailureCarriedOverState: boolean | undefined;
     // What the actions of those same two attempts warned about: it may be why
     // they failed. A passing attempt's warnings are only in its trace.
     let firstFailureActionWarnings: string[] = [];
@@ -3063,6 +3076,7 @@ async function runSuiteContext(
       if (attempt > 0 && opts.abortSignal?.aborted) break;
       attemptStart = Date.now();
       let onKeptScreens = false;
+      let carriedOverState = false;
       // Retry attempts force every deep link cold. The first attempt failed
       // for an unknown reason — a cold terminate + relaunch is the recovery
       // path for simulator states that warm in-process delivery would carry
@@ -3484,6 +3498,11 @@ async function runSuiteContext(
           // The test (and its beforeEach hooks) is about to touch the app, so
           // an entry reset's state is no longer reusable by a later reset.
           opts._prepared?.clear();
+          // With one reset per file, a test after the first starts on what the
+          // previous one left; a failure that looks like that says so.
+          // A serial group's tests share state on purpose.
+          carriedOverState = canReset && policy.scope === 'file' && !serialGroup
+            && appResetAction(policy).kind !== 'none' && (opts._applied?.testsSinceReset ?? 0) > 0;
 
           if (hasBeforeEachWork) {
             traceCollector?.startGroup('beforeEach Hooks');
@@ -4088,6 +4107,8 @@ async function runSuiteContext(
       if (status === 'failed' && !firstFailure) firstFailureActionWarnings = actionWarnings;
 
       lastAttemptOnKeptScreens = onKeptScreens;
+      lastAttemptCarriedOverState = carriedOverState;
+      if (status === 'failed' && firstFailureCarriedOverState === undefined) firstFailureCarriedOverState = carriedOverState;
       if (status === 'failed' && firstFailureOnKeptScreens === undefined) firstFailureOnKeptScreens = onKeptScreens;
       if (status !== 'failed' || attempt === maxRetries || opts.abortSignal?.aborted) break;
 
@@ -4133,6 +4154,9 @@ async function runSuiteContext(
     const reportedOnKeptScreens = status === 'failed'
       ? lastAttemptOnKeptScreens
       : firstFailure !== undefined && firstFailureOnKeptScreens === true;
+    const reportedCarriedOverState = status === 'failed'
+      ? lastAttemptCarriedOverState
+      : firstFailure !== undefined && firstFailureCarriedOverState === true;
     const reportedActionWarnings = status === 'failed' ? lastAttemptActionWarnings : firstFailureActionWarnings;
 
     // Skipped on a retry after a failed attempt: reported as the failure, so a
@@ -4171,6 +4195,10 @@ async function runSuiteContext(
     noteWarningsShown(opts, warnings);
     if (status === 'failed') dropWarningsTheErrorCarries(opts, warnings, error);
     if (reportedOnKeptScreens && !warnings.includes(KEPT_SCREENS_HINT)) warnings.push(KEPT_SCREENS_HINT);
+    // A flaky pass reports its first failed attempt's error, so it carries the hint too.
+    const hintedError = status === 'failed' ? error : firstFailure?.error;
+    if (reportedCarriedOverState && hintedError && suggestsLeftoverState(hintedError.message)
+      && !warnings.includes(SAME_FILE_STATE_HINT)) warnings.push(SAME_FILE_STATE_HINT);
     warnings.push(...reportedActionWarnings);
     const testResult: TestResult = {
       name: entry.name,
@@ -4189,6 +4217,7 @@ async function runSuiteContext(
       ...(setupMs > 0 ? { setupMs } : {}),
       ...(warnings.length > 0 ? { warnings } : {}),
     };
+    if (opts._applied && status !== 'skipped') opts._applied.testsSinceReset = (opts._applied.testsSinceReset ?? 0) + 1;
     result.tests.push(testResult);
     opts.reporter?.onTestEnd?.(testResult);
     if (status === 'failed' && serialGroup) serialGroup.failed = true;

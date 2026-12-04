@@ -251,6 +251,8 @@ await device.swipe("left", { speed: 500, distance: 0.5 });
 | `distance` | `number` | Swipe distance as a fraction of screen size, 0-1 (default `0.6`) |
 | `timeoutMs` | `number` | Override the device timeout for this swipe |
 
+A swipe that is slow or short may not turn the page of a pager (a paging `FlatList`, `ViewPager` or `UIPageViewController`): the pager decides from the gesture's velocity and distance whether to settle on the next page or snap back, and its thresholds can differ between a debug and a release build. If a swipe does nothing in a pager, raise `speed` or `distance` (for example `{ distance: 0.6, speed: 3000 }`).
+
 ### `device.pressKey(key: DeviceKey): Promise<void>`
 
 Press a device key by name, case-insensitive. The names are typed as [`DeviceKey`](api-reference.md#role-swipedirection-and-devicekey) for autocompletion; any other string still compiles, since Android also takes a numeric key code (`"66"`) and iOS a single character to type. A name the platform does not support throws.
@@ -3076,7 +3078,7 @@ npx tapsmith test --ui
 npx tapsmith test --ui --ui-port 8080   # Use a specific port
 ```
 
-See [UI Mode](ui-mode.md) for details.
+See [UI Mode](ui-mode.md) for details. A `--ui-port` another process already holds fails the run (exit 1) before any device work starts.
 
 ### `tapsmith test --config <path>` / `tapsmith test -c <path>`
 
@@ -3155,6 +3157,8 @@ The AVD and simulator defaults in the flag table below apply to the wizard's pre
 - **Yarn Plug'n'Play** (`.pnp.cjs` beside it, or run by `yarn` under Plug'n'Play): the wizard and `--yes` warn up front that tests can't run there, and the first next step switches the project to `nodeLinker: node-modules`. Init itself still writes its files.
 
 **Non-interactive setup**
+
+The wizard lays its lists out in 24 rows when the terminal reports none (an IDE or CI pseudo-terminal sized 0 rows), instead of showing empty lists.
 
 Pass `--yes` or any setup flag below (every flag but `--json`) to run non-interactively instead, for scripts and AI agents: anything not given is auto-detected, and a choice that cannot be made (two APKs, say) exits 1 naming the candidates and the flag that picks one. `--json` only changes the output, so an agent passes `--yes --json`. Without a terminal and without `--yes` or a setup flag, `init` exits 1 rather than waiting for input. iOS physical devices need the interactive wizard, for its code-signing preflight.
 

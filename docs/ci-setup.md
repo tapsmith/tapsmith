@@ -157,6 +157,8 @@ exist on the runner under the configured name (see
   exits 1 (`ERR_PNPM_IGNORED_BUILDS`) unless the committed `pnpm-workspace.yaml` sets `esbuild` and
   `protobufjs` to `false` under `allowBuilds`. `tapsmith init` writes them; see
   [Package manager notes](getting-started.md#pnpm-err_pnpm_ignored_builds).
+- With Bun, replace the `setup-node` and `npm ci` steps with `oven-sh/setup-bun` and
+  `bun install --frozen-lockfile`, and run `bunx tapsmith …`; see [Bun](#bun).
 - **What a release build turns off.** `__DEV__` is false in a release build, so anything your app
   enables only in development is off in CI. Two things Tapsmith uses:
   - the [`@tapsmith/react-native` reset hooks](warm-reset.md#release-builds-for-e2e). In an Expo
@@ -703,6 +705,32 @@ npx tapsmith show-trace tapsmith-results/traces/trace-login_test-1710345600000.z
 Or drop the `.zip` file onto [trace.tapsmith.dev](https://trace.tapsmith.dev) to view it in the browser without installing anything.
 
 Network capture works in CI as well -- HTTP/HTTPS requests made by the app are recorded in the trace and visible in the Network tab of the trace viewer. **Android** runs need no extra setup, and neither do **iOS** runs on GitHub-hosted runners, where capture goes through the host-wide macOS system proxy — see [iOS network capture on CI](#ios-network-capture-on-ci) above.
+
+### Bun
+
+The workflows above install with npm. For a project that uses Bun, swap the install steps (Tapsmith
+still runs on Node, which the GitHub-hosted runners already have, so `setup-node` is only needed
+for a Node version other than the runner's default):
+
+```yaml
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+```
+
+Keep your existing test step where it is, after the app build and emulator setup, and only change
+its command: set `script` in the `android-emulator-runner` step to `bunx tapsmith test`, and in
+the iOS workflow replace `npx tapsmith test` in the `Run Tapsmith tests` step with
+`bunx tapsmith test`.
+
+`bun install` prints `Blocked 1 postinstall` for `protobufjs`. That is harmless: its script only
+prints an advisory, so there is no need for `bun pm trust` or `trustedDependencies` (see
+[Package manager notes](getting-started.md#bun-blocked-1-postinstall)). In the iOS workflow, the
+same two steps replace `npm ci`. If a `setup-node` step stays (for a specific Node version), remove
+its `cache: "npm"` input, which fails without an npm lockfile; otherwise remove `setup-node`. To cache Bun's downloads, point `actions/cache` at `~/.bun/install/cache`
+keyed on `bun.lock`.
 
 ### Caching
 

@@ -101,6 +101,7 @@ import { filesToRediscover } from './ui-rediscovery.js';
 import { mirrorTouchPoint, parseDeviceTurn, type MirrorFrame } from './mirror-touch-point.js';
 import { WorkerStartupGate } from './worker-startup.js';
 import { devBundleAllowanceMs } from '../session-preflight.js';
+import { uiPortInUseMessage } from '../ui-port-check.js';
 import { startFailureMessage } from '../start-failure.js';
 
 /** No worker came up at startup, and none can be respawned: there is no device chip to respawn from. */
@@ -5471,7 +5472,7 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
   } catch (err) {
     const cause = err instanceof Error ? err : new Error(String(err));
     const message = (cause as NodeJS.ErrnoException).code === 'EADDRINUSE' && options.port !== undefined
-      ? `port ${options.port} is already in use — pass a different --ui-port or free the port`
+      ? uiPortInUseMessage(options.port)
       : cause.message;
     launchProgress?.fail('ui-server', message);
     throw new LaunchSetupError(`Failed to start UI server: ${message}`, { cause });
