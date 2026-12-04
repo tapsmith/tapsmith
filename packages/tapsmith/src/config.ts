@@ -2133,11 +2133,23 @@ export function initialize(data) {
   port.unref();
 }
 export async function resolve(specifier, context, nextResolve) {
-  const result = await nextResolve(specifier, context);
   const parent = context.parentURL;
-  if (!parent || !parent.startsWith('file:') || !result.url || !result.url.startsWith('file:')) return result;
-  const token = new URL(parent).searchParams.get(KEY);
-  if (token === null) return result;
+  const token = parent && parent.startsWith('file:') ? new URL(parent).searchParams.get(KEY) : null;
+  let result;
+  try {
+    result = await nextResolve(specifier, context);
+  } catch (err) {
+    // A local file the load could not find: reported too, so creating it reloads.
+    if (token !== null && /^(?:\\.{1,2}(?:\\/|$)|\\/|file:)/.test(specifier)) {
+      try {
+        const missing = new URL(specifier, parent);
+        missing.search = '';
+        port.postMessage({ token, url: missing.href });
+      } catch {}
+    }
+    throw err;
+  }
+  if (token === null || !result.url || !result.url.startsWith('file:')) return result;
   if (!/^(?:\\.{1,2}(?:\\/|$)|\\/|file:|#)/.test(specifier)) return result;
   const url = new URL(result.url);
   if (url.pathname.split('/').includes('node_modules')) return result;

@@ -2091,6 +2091,9 @@ async function reloadUiConfig(args: TestCommandArgs, configPath: string): Promis
     const declared = cloneDeclaredConfig(config);
     const resolved = await resolveTestSelection(config, args);
     if (resolved.refusal !== undefined) return { error: resolved.refusal, filePath: loadedFrom, dependencies };
+    // As the session's setup did, so the projects keep the targets it set up.
+    const { scopeRootDevicePin } = await import('./project.js');
+    scopeRootDevicePin(resolved.selection.projects, config.device);
     return { config, declared, selection: resolved.selection, dependencies };
   } catch (err) {
     // A project the config cannot resolve (a dependency cycle, a duplicate name).
@@ -2500,13 +2503,11 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
   // so reporters can correctly suppress file headings / show project tags
   // when buckets or per-project `workers:` push the actual concurrency above
   // the global `config.workers` value.
-  const { allocateBucketWorkers, bucketizeProjects, pinnedBucketSignatures, sharedDeviceGroup, targetSessionConfig, workerPlanNote, platformOfSerial, scopeDevicePinToPlatform, devicePinWorkersConflict, devicesPinnedByManyBuckets } = await import('./project.js');
+  const { allocateBucketWorkers, bucketizeProjects, pinnedBucketSignatures, sharedDeviceGroup, targetSessionConfig, workerPlanNote, scopeRootDevicePin, devicePinWorkersConflict, devicesPinnedByManyBuckets } = await import('./project.js');
   // A root `device` (from `--device` or the config) reached every project,
   // the other platform's too, whose bucket then counted as pinned to a serial
   // it cannot drive. Keep it on the projects of the device's own platform.
-  if (config.device && new Set(projects.map((p) => p.effectiveConfig.platform ?? 'android')).size > 1) {
-    scopeDevicePinToPlatform(projects, config.device, platformOfSerial(config.device));
-  }
+  scopeRootDevicePin(projects, config.device);
   const budgetCap = isExplicitWorkers(config) ? config.workers : undefined;
   const runBuckets = bucketizeProjects(projects);
   // Before any device setup: the sequential setup writes the device it

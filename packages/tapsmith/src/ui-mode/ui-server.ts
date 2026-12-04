@@ -4783,7 +4783,9 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
       configWatcher.on('error', broadcastError);
       configWatcher.on('all', (event, file) => {
         if (event !== 'add' && event !== 'change' && event !== 'unlink') return;
-        if (watchedConfigFiles.has(path.resolve(file))) configReloader?.changed();
+        // While the config fails to load, a file added beside it may be one it
+        // could not find (a CommonJS require reports none).
+        if (watchedConfigFiles.has(path.resolve(file)) || (event === 'add' && configStatus.error)) configReloader?.changed();
       });
     }
     const added = [...after].filter((d) => !before.has(d));
@@ -4889,7 +4891,14 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
 
     const projectsDeclared = next.projects !== undefined && next.projects.length > 0;
     ctx.config = next;
-    ctx.targetConfig = targetSessionConfig(ctx.targetConfig, next);
+    // The device target's keys from a project on it, as the session's setup
+    // took them: a project's `use` may hold some (`resetAppDeepLink`) the
+    // root does not.
+    // (Without projects before, there is one target and any project is on it.)
+    const onRunningTarget = (p: ResolvedProject) => runningBySignature.size === 0 || runningBySignature.has(p.deviceSignature);
+    const primary = selection.projects.find((p) => p.testFiles.length > 0 && onRunningTarget(p))
+      ?? selection.projects.find(onRunningTarget);
+    ctx.targetConfig = targetSessionConfig(primary?.effectiveConfig ?? ctx.targetConfig, next);
     declaredConfig = loaded.declared;
 
     let rediscovered: { added: number; removed: number; files: number } | undefined;
@@ -4951,7 +4960,7 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
     }
 
     // Run settings, for every worker's next run (and any worker started later).
-    applyPerRunSettings(serializedConfig, serializeConfig(next));
+    applyPerRunSettings(serializedConfig, serializeConfig(ctx.targetConfig));
     serializedConfig.trace ??= 'on';
     if (ctx.configByDevice) {
       for (const [serial, workerConfig] of ctx.configByDevice) {

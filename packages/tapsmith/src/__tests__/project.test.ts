@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { resolveProjects, validateProjects, topologicalSort, collectTransitiveDeps, findProjectsForFile, validateProjectNames, deviceSignature, allocateBucketWorkers as allocateWithPins, bucketizeProjects, pinnedBucketSignatures, workerPlanNote, devicePinWorkersConflict, platformOfSerial, scopeDevicePinToPlatform, applyDeviceFlag, deviceFlagPlatformRefusal, unknownIosDeviceRefusal, devicesPinnedByManyBuckets, shardProjects, runIsFocused, focusProjects, targetSessionConfig, type ResolvedProject } from '../project.js';
+import { resolveProjects, validateProjects, topologicalSort, collectTransitiveDeps, findProjectsForFile, validateProjectNames, deviceSignature, allocateBucketWorkers as allocateWithPins, bucketizeProjects, pinnedBucketSignatures, workerPlanNote, devicePinWorkersConflict, platformOfSerial, scopeDevicePinToPlatform, scopeRootDevicePin, applyDeviceFlag, deviceFlagPlatformRefusal, unknownIosDeviceRefusal, devicesPinnedByManyBuckets, shardProjects, runIsFocused, focusProjects, targetSessionConfig, type ResolvedProject } from '../project.js';
 import { serializeConfig } from '../worker-protocol.js';
 import { effectiveConfigForProject, isConfigValidationError, loadConfig, type TapsmithConfig } from '../config.js';
 
@@ -979,6 +979,20 @@ describe('--device platform scoping', () => {
     const ios = project('ios', 'ios', 'SIM-1');
     scopeDevicePinToPlatform([ios], 'emulator-5554', 'android');
     expect(ios.effectiveConfig.device).toBe('SIM-1');
+  });
+
+  it('scopeRootDevicePin: scopes the root pin only when the projects span both platforms', () => {
+    const android = project('android', 'android', 'emulator-5554');
+    const ios = project('ios', 'ios', 'emulator-5554');
+    scopeRootDevicePin([android, ios], 'emulator-5554');
+    expect(ios.effectiveConfig.device).toBeUndefined();
+    expect(ios.deviceSignature).toBe(deviceSignature(makeConfig({ platform: 'ios' })));
+
+    const onlyIos = project('ios', 'ios', 'emulator-5554');
+    scopeRootDevicePin([onlyIos], 'emulator-5554');
+    expect(onlyIos.effectiveConfig.device).toBe('emulator-5554');
+    scopeRootDevicePin([android, project('ios', 'ios')], undefined);
+    expect(android.effectiveConfig.device).toBe('emulator-5554');
   });
 });
 

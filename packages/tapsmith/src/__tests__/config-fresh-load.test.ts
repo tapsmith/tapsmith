@@ -141,6 +141,15 @@ describe('loadConfig({ fresh: true })', () => {
     expect(out.deps).toEqual(['retries.mjs', 'tapsmith.config.mjs']);
   });
 
+  it('names a local module a failed load could not find, so creating it reloads', () => {
+    write('package.json', '{ "type": "module" }\n');
+    write('tapsmith.config.mjs', 'import { retries } from "./lib/retries.mjs";\nexport default { retries };\n');
+    const out = inBareNode<{ deps: string[] }>(
+      'try { await load(); emit({}); } catch (e) { emit({ deps: deps(e) }); }\n',
+    );
+    expect(out.deps).toEqual(['lib/retries.mjs', 'tapsmith.config.mjs']);
+  });
+
   it('names the config when it fails validation', () => {
     write('package.json', '{ "type": "module" }\n');
     write('tapsmith.config.mjs', 'export default { retries: "many" };\n');
