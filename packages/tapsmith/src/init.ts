@@ -115,9 +115,22 @@ function displayEnvironment(env: EnvScan, expo: ExpoProject | undefined): void {
 
 // ─── Prompt helpers ───
 
+/** The rows a prompt lays out in when the terminal reports none (an IDE or CI pty sized 0x0). */
+const FALLBACK_TERMINAL_ROWS = 24;
+
+/**
+ * The question, with a row count when the terminal reports none. enquirer
+ * sizes a list to the terminal's reported rows and, at 0, shows no choices
+ * at all ("No matching choices"); an explicit `rows` makes it use that.
+ */
+export function withTerminalRows(question: Record<string, unknown>, stdoutRows: number | undefined): Record<string, unknown> {
+  if (question.rows !== undefined || (stdoutRows !== undefined && stdoutRows > 0)) return question;
+  return { ...question, rows: FALLBACK_TERMINAL_ROWS };
+}
+
 async function ask<T>(question: Record<string, unknown>): Promise<T> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- enquirer's PromptOptions union is too narrow for dynamic question objects
-  const result = await enquirer.prompt({ ...question, name: '_', onRun: tolerateClosedReadline } as any) as Record<string, T>;
+  const result = await enquirer.prompt({ ...withTerminalRows(question, process.stdout.rows), name: '_', onRun: tolerateClosedReadline } as any) as Record<string, T>;
   return result['_'];
 }
 
@@ -1224,6 +1237,11 @@ test('app launches successfully', async ({ device }) => {
   // UI mode (npx tapsmith test --ui) to get a locator for it, for example:
   // await expect(device.getByRole('button', { name: 'Sign in' })).toBeVisible()
 })
+
+// Tapsmith resets the app once per test file, so the tests in a file share it:
+// the next test starts on the screen (and keyboard, and state) this one left.
+// If each test in a file needs a fresh app, add this to the file:
+//   test.use({ appResetScope: 'test' })
 `;
 }
 

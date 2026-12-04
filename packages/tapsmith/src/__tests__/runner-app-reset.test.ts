@@ -15,7 +15,7 @@ import {
 } from '../runner.js';
 import type { TapsmithConfig } from '../config.js';
 import type { SessionPreflightContext } from '../session-preflight.js';
-import { KEPT_SCREENS_HINT, type PreparedState } from '../app-reset.js';
+import { KEPT_SCREENS_HINT, SAME_FILE_STATE_HINT, suggestsLeftoverState, type PreparedState } from '../app-reset.js';
 import { Tracing } from '../trace/tracing.js';
 import { getActiveTraceCollector, screenshotFileName, screenshotArchivePath } from '../trace/trace-collector.js';
 
@@ -2015,6 +2015,82 @@ describe('runner app reset (declared isolation)', () => {
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }
+  });
+
+  describe('a failure that may be an earlier test\'s leftovers under the default per-file reset', () => {
+    const MISS = 'Element "Skip" was not found after waiting 100ms';
+
+    async function run(config: TapsmithConfig, bodies: Array<() => Promise<void>>) {
+      const d = makeDevice();
+      pushContext();
+      bodies.forEach((fn, i) => tapsmithTest(`t${i + 1}`, fn));
+      const ctx = popContext();
+      return collectResults(await runSuiteContext(ctx, '', [], [], makeOpts(d, config)));
+    }
+
+    it('names appResetScope on a locator miss after a test that ran since the reset', async () => {
+      const [one, two] = await run(makeConfig({ appReset: 'clear' }), [
+        async () => {},
+        async () => { throw new Error(MISS); },
+      ]);
+
+      expect(one.warnings).toBeUndefined();
+      expect(two).toMatchObject({ status: 'failed', warnings: [SAME_FILE_STATE_HINT] });
+      expect(SAME_FILE_STATE_HINT).toContain("appResetScope: 'test'");
+      expect(SAME_FILE_STATE_HINT.length).toBeLessThan(500);
+    });
+
+    it('says nothing on the first test of the file, whose reset just ran', async () => {
+      const [one] = await run(makeConfig({ appReset: 'clear' }), [async () => { throw new Error(MISS); }]);
+
+      expect(one.warnings).toBeUndefined();
+    });
+
+    it('says nothing when every test resets, or when nothing resets', async () => {
+      const perTest = await run(makeConfig({ appReset: 'clear', appResetScope: 'test' }), [
+        async () => {},
+        async () => { throw new Error(MISS); },
+      ]);
+      const none = await run(makeConfig({ appReset: 'none' }), [
+        async () => {},
+        async () => { throw new Error(MISS); },
+      ]);
+
+      expect(perTest[1].warnings).toBeUndefined();
+      expect(none[1].warnings).toBeUndefined();
+    });
+
+    it('says nothing for a failure a leftover screen does not produce', async () => {
+      const [, two] = await run(makeConfig({ appReset: 'clear' }), [
+        async () => {},
+        async () => { throw new Error('expected 3 to equal 4'); },
+      ]);
+
+      expect(two.status).toBe('failed');
+      expect(two.warnings).toBeUndefined();
+    });
+
+    it('says nothing on the test after a failure: it starts from a fresh app', async () => {
+      const [, two, three] = await run(makeConfig({ appReset: 'clear' }), [
+        async () => {},
+        async () => { throw new Error(MISS); },
+        async () => { throw new Error(MISS); },
+      ]);
+
+      expect(two.warnings).toEqual([SAME_FILE_STATE_HINT]);
+      expect(three.warnings).toBeUndefined();
+    });
+
+    it('recognises the failures a leftover screen, keyboard or scroll position produces', () => {
+      for (const message of [
+        MISS,
+        'Element "Send" is covered by the keyboard: still covered after waiting 29817ms',
+        'tap(): "Row" may be off-screen in a scrollable list',
+        'scrollIntoView: "Row 40" was not visible after 5 scroll(s)',
+        'Expected element "Done" to be visible, but it was not',
+      ]) expect(suggestsLeftoverState(message), message).toBe(true);
+      expect(suggestsLeftoverState('expected 3 to equal 4')).toBe(false);
+    });
   });
 
   describe('system dialogs the preflight handled (PILOT-398)', () => {

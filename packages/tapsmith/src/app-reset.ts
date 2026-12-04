@@ -429,6 +429,27 @@ export const KEPT_SCREENS_HINT =
   + 'https://tapsmith.dev/guides/warm-reset/#what-a-warm-reset-does-not-clear';
 
 /**
+ * The warning a failed test gets when it failed the way a leftover screen,
+ * keyboard or state fails (an element not found, covered by the keyboard,
+ * off-screen) and an earlier test in the same file ran since the app was last
+ * reset: with the default per-file reset the app is where that test left it,
+ * and the failure reads as a plain locator miss. Kept under 500 characters:
+ * MCP clips each warning line there.
+ */
+export const SAME_FILE_STATE_HINT =
+  "An earlier test in this file ran since the app was last reset (appResetScope is 'file', the default), "
+  + 'so this test may have started on the screen, keyboard or state that test left. '
+  + "If so, add test.use({ appResetScope: 'test' }) to this file or describe to reset before every test: "
+  + 'https://tapsmith.dev/guides/writing-tests/#test-isolation';
+
+const LEFTOVER_STATE_FAILURE = /was not found after waiting|covered by the keyboard|may be off-screen|is not visible on screen|to be visible, but it was not|scrollIntoView:/;
+
+/** Whether a failure's message is one a leftover screen, keyboard or state produces ({@link SAME_FILE_STATE_HINT}). */
+export function suggestsLeftoverState(message: string): boolean {
+  return LEFTOVER_STATE_FAILURE.test(message);
+}
+
+/**
  * Whether a scope's reset left any device's app on screens that kept their
  * React state: an in-app reset (the process kept) on a device whose hooks do
  * not remount the app. `undefined` when no reset ran here and no preparation

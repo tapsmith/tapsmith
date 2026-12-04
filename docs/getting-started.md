@@ -67,13 +67,14 @@ Add Tapsmith to your project as a dev dependency, with the package manager the p
 npm install -D tapsmith
 # yarn add -D tapsmith
 # pnpm add -D tapsmith
+# bun add -D tapsmith
 ```
 
 This installs the TypeScript SDK, test runner, the Tapsmith daemon binary for your platform, and the Android agent APKs (via the `@tapsmith/agent-android` optional dependency).
 
-These docs run the CLI as `npx tapsmith …`. With Yarn, run `yarn tapsmith …` instead, and with pnpm, `pnpm exec tapsmith …` (`npx tapsmith` also works in a pnpm project, and on pnpm 11 is the one to use until `tapsmith init` has written the `allowBuilds` entries in [Package manager notes](#pnpm-err_pnpm_ignored_builds)).
+These docs run the CLI as `npx tapsmith …`. With Yarn, run `yarn tapsmith …` instead, with pnpm, `pnpm exec tapsmith …` (`npx tapsmith` also works in a pnpm project, and on pnpm 11 is the one to use until `tapsmith init` has written the `allowBuilds` entries in [Package manager notes](#pnpm-err_pnpm_ignored_builds)), and with Bun, `bunx tapsmith …`.
 
-An install that ends with an `allow-scripts` warning (npm) or `ERR_PNPM_IGNORED_BUILDS` (pnpm), a pnpm project where `tapsmith doctor` reports `Android agent not found`, and Yarn Plug'n'Play each need one small change, covered in [Package manager notes](#package-manager-notes) at the end of this page.
+An install that ends with an `allow-scripts` warning (npm), `ERR_PNPM_IGNORED_BUILDS` (pnpm) or `Blocked 1 postinstall` (Bun), a pnpm project where `tapsmith doctor` reports `Android agent not found`, and Yarn Plug'n'Play each need one small change, covered in [Package manager notes](#package-manager-notes) at the end of this page.
 
 ## Build the app under test
 
@@ -109,6 +110,7 @@ npx tapsmith init                        # adds node_modules/ to .gitignore if i
 
 - **Android.** A native debug APK runs without any dev server, and Gradle signs it with the debug keystore, so it installs on any emulator or device. The release APK of Android Studio's project templates is unsigned and does not install: test the debug build, or configure release signing first. A module not named `app` writes to `<module>/build/outputs/apk/`.
 - **iOS.** If the project has an `.xcworkspace` (CocoaPods, or a workspace you created), build that with `-workspace MyApp.xcworkspace` instead of `-project`. `xcodebuild -list` shows the scheme names. With XcodeGen, run `xcodegen generate` first if the `.xcodeproj` isn't committed.
+- **A native app is not restarted between tests.** Tapsmith resets the app (a data wipe and cold launch, for a native Android or iOS app) once per test file, not before every test, so a test starts on the screen, keyboard and state the previous test in its file left. Native apps often expect each test to start from a fresh launch: add `test.use({ appResetScope: "test" })` to the file, as in [Write Your First Test](#write-your-first-test).
 - **Xcode's default build folder.** Without `-derivedDataPath`, Xcode (and a build from the Xcode UI) writes to `~/Library/Developer/Xcode/DerivedData/<MyApp>-<hash>/Build/Products/Debug-iphonesimulator/MyApp.app`. `tapsmith init` finds it there when the project has no build of its own, and warns that the path exists only on your Mac and changes when DerivedData is cleared. Build with `-derivedDataPath build` to get a stable path inside the project that teammates and CI share.
 
 Run `tapsmith init` in a subfolder instead (an `e2e/` folder with its own `package.json`, say) and it does not see the project or its builds: enter the build's path in the wizard, or pass `--apk` or `--app`.
@@ -414,7 +416,7 @@ The wizard walks through these steps:
 
 5. **Network capture** — optionally record HTTP/HTTPS traffic in traces; saying yes writes `trace: { mode: 'retain-on-failure' }` and lists the per-platform setup still to do. Mocking with [`device.route()`](network.md#prerequisites) needs no trace and no config either way
 6. **iOS simulator agent** — if no simulator agent build is found, offers to build it now (~30 s)
-7. **Example test** — optionally creates `tests/example.tapsmith.ts`, a smoke test that checks the app from your config is running in the foreground. It asserts nothing about the screen, so it passes whatever the app is built with; add assertions on your app's first screen as your first real test
+7. **Example test** — optionally creates `tests/example.tapsmith.ts`, a smoke test that checks the app from your config is running in the foreground. It asserts nothing about the screen, so it passes whatever the app is built with (it also notes that the tests in a file share the app, and how to reset before every test); add assertions on your app's first screen as your first real test
 8. **AGENTS.md** — optionally adds a Tapsmith section to `AGENTS.md` for AI coding agents
 9. **Files** — writes `tapsmith.config.ts` with the app, its `package` and, for iOS, `platform: 'ios'` and the simulator, plus `testMatch: ['**/*.tapsmith.ts']` (see [Tapsmith tests and your unit tests](#tapsmith-tests-and-your-unit-tests)), the example test and the `AGENTS.md` section you asked for, a `tsconfig.json` that includes the config and the tests if the project has no `tsconfig.json` or `jsconfig.json` (editors and the [ESLint plugin](locators.md#eslint-plugin) need one for type information; one it cannot write is a warning), and adds `tapsmith-results/` (traces and screenshots), `tapsmith-report/` (the HTML report) and, if nothing ignores it yet, `node_modules/` to `.gitignore`. It checks it can write every file before writing any (and, before the platform questions, that it can write to the project directory at all), and writes the config last: if a file can't be written (a read-only directory, say), the wizard stops there with exit code 1, saying which file, how to fix it and which files, if any, it had already written
 10. **Install** — if the project doesn't have Tapsmith yet (you ran `npx tapsmith init` before installing it), offers to install it with your package manager (`npm i -D tapsmith`, `yarn add -D tapsmith`, …), since the config and example test import it. Decline and the command is the first of the next steps. In a folder with no `package.json` it doesn't offer: the command then starts with `npm init -y` (or your package manager's equivalent), because a bare `npm i -D tapsmith` would install into the nearest parent folder that has a `package.json`. Install Tapsmith first, as in [Installation](#installation): with no local install, `npx tapsmith init` runs whichever version npx downloads, not the one your project will use
@@ -616,7 +618,7 @@ A few things to note:
 - Tests receive a `device` fixture automatically. This is your primary interface for interacting with the app.
 - `getByText()`, `getByRole()`, and the other `getBy*` methods are Playwright-style locators that identify UI elements. See the [Locators Guide](locators.md) for the full list. Rather than guess one, pick the element in UI mode (`npx tapsmith test --ui`) and copy a locator the device has checked, or let your coding agent find one over MCP: see [Finding locators](locators.md#finding-locators).
 - `expect()` creates assertions that auto-wait. `toBeVisible()` polls until the element appears or the timeout expires.
-- **Tests in the same file share the app.** Tapsmith resets the app to a clean state once at the start of each test file, not before every test. So the second test above starts on whatever screen the first one left, with any state it created, such as a signed-in user (unless the first one failed: the test after a failure starts from a fresh app). This differs from Playwright, where every test gets a fresh browser context. If a file's tests each need a fresh app, add `test.use({ appResetScope: "test" })` to that file. Without in-app hooks, each of those resets is a full clear and relaunch, which takes a few seconds per test. React Native and Expo apps that mount the [warm reset hooks](warm-reset.md) reset in-process instead, in about a second (2–3 s for a Debug build on an Android emulator). [Test isolation](writing-tests.md#test-isolation) covers the other reset options.
+- **Tests in the same file share the app.** Tapsmith resets the app to a clean state once at the start of each test file, not before every test. So the second test above starts on whatever screen the first one left, with any state it created, such as a signed-in user (unless the first one failed: the test after a failure starts from a fresh app). This differs from Playwright, where every test gets a fresh browser context. When a test fails with "not found", "may be off-screen", "covered by the keyboard" or a `scrollIntoView` timeout, and an earlier test in the file ran before it, the result carries a warning naming this as a possible cause. If a file's tests each need a fresh app, add `test.use({ appResetScope: "test" })` to that file. Without in-app hooks, each of those resets is a full clear and relaunch, which takes a few seconds per test. React Native and Expo apps that mount the [warm reset hooks](warm-reset.md) reset in-process instead, in about a second (2–3 s for a Debug build on an Android emulator). [Test isolation](writing-tests.md#test-isolation) covers the other reset options.
 
 ## Run Your Tests
 
@@ -757,6 +759,10 @@ pnpm add -D @tapsmith/agent-android
 ```
 
 The same applies to any install that leaves optional dependencies out (`npm install --omit=optional`, `pnpm install --no-optional`).
+
+### Bun: `Blocked 1 postinstall`
+
+`bun add -D tapsmith` ends with a `Blocked 1 postinstall` line that points you to `bun pm untrusted`. Bun runs a dependency's install script only when the project trusts the package, and the one it blocked is `protobufjs`'s (it comes in through gRPC). That script only prints an advisory, so Tapsmith works without it: there is no need to run `bun pm trust protobufjs` or to add a `trustedDependencies` entry. Run the CLI as `bunx tapsmith …`. Tapsmith's own commands run on Node, which `bunx` uses unless you pass `--bun`. In CI, [install with `bun install --frozen-lockfile`](ci-setup.md#bun).
 
 ### Yarn: use the `node-modules` linker
 

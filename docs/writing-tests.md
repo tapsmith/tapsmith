@@ -35,6 +35,8 @@ describe("Login screen", () => {
 })
 ```
 
+Tests in a file share the app: Tapsmith resets it once per file, so a test starts on the screen, keyboard and state the previous test left. A file whose tests each need a fresh app adds `test.use({ appResetScope: "test" })` ([Test isolation](#test-isolation)).
+
 Every import you need comes from the `tapsmith` package: `test`, `describe`, `expect`, `beforeAll`, `afterAll`, `beforeEach`, `afterEach`, `flushSoftErrors`, `Device`, and the config utilities.
 
 A file that fails to load — an import of a module that doesn't exist, or an error thrown at the top level or inside a `describe()` callback — runs none of its tests. It is reported as one failed result, `<file name> — failed to load`, with the error and a code frame pointing at the line. `tapsmith test` loads every file before it touches a device, so it reports such a file at once and runs nothing until it is fixed; UI mode and watch mode run the rest and pick the file up again once you fix it.
@@ -113,7 +115,7 @@ describe("Login screen", () => {
 
 ## Test isolation
 
-Tapsmith resets the app for you, but by default only **once per test file**, not before every test. The tests in a file share the app: the second test starts on whatever screen the first one left, with any state it created, such as a signed-in user. The exception is a failure: the test after a failed one starts from a fresh app ([A failure starts the rest of the file fresh](#a-failure-starts-the-rest-of-the-file-fresh)). This differs from Playwright, where every test gets a fresh browser context. A file whose tests each need a fresh app opts in with `test.use({ appResetScope: "test" })` ([Declaring the reset policy](#declaring-the-reset-policy) below).
+Tapsmith resets the app for you, but by default only **once per test file**, not before every test. The tests in a file share the app: the second test starts on whatever screen the first one left, with any state it created, such as a signed-in user. The exception is a failure: the test after a failed one starts from a fresh app ([A failure starts the rest of the file fresh](#a-failure-starts-the-rest-of-the-file-fresh)). This differs from Playwright, where every test gets a fresh browser context. When a test fails the way leftover state fails (an element "not found", "may be off-screen", "covered by the keyboard", or a `scrollIntoView` timeout) after an earlier test in its file ran, its result carries a warning that names this as a possible cause. A file whose tests each need a fresh app opts in with `test.use({ appResetScope: "test" })` ([Declaring the reset policy](#declaring-the-reset-policy) below).
 
 So with the default, each test should bring the app to the state it needs itself (a deep link, say), rather than assume a fresh app or rely on where the previous test left off. A test that assumes a fresh app passes on its own and fails after another test that passed. A test that relies on the previous one fails whenever it runs without it: a `--grep` or a single test run from UI mode starts it from a reset app. With the default policy, each file does start from a reset app, as long as the config sets `package` (as `tapsmith init` does).
 

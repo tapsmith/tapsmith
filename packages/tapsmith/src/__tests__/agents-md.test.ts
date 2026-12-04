@@ -75,6 +75,15 @@ describe('the locator loop and Playwright habits (PILOT-849)', () => {
   });
 });
 
+describe('tests in a file share the app', () => {
+  it('tells the agent what a leftover-state failure looks like and the per-test reset', () => {
+    const section = renderAgentsSection();
+    expect(section).toContain('Tests in a file share the app');
+    expect(section).toContain('covered by the keyboard');
+    expect(section).toContain("test.use({ appResetScope: 'test' })");
+  });
+});
+
 describe('mergeAgentsMd()', () => {
   const section = renderAgentsSection();
 

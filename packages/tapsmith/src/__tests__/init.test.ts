@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { EXAMPLE_TEST_PATH, GENERATED_TEST_MATCH, androidEmulatorCaptureLine, avdPickerChoices, normalizeTypedPath, typedBuildPath, validateBuildPath, generateConfig, generatedProjects, generateExampleTest, iosSimulatorCaptureLine, networkCaptureDefault, platformPrompt, placeholderKeys, placeholderNextStep, platformsToWrite, runInit, wizardNextSteps } from '../init.js';
+import { EXAMPLE_TEST_PATH, GENERATED_TEST_MATCH, androidEmulatorCaptureLine, avdPickerChoices, normalizeTypedPath, typedBuildPath, validateBuildPath, generateConfig, generatedProjects, generateExampleTest, iosSimulatorCaptureLine, networkCaptureDefault, platformPrompt, withTerminalRows, placeholderKeys, placeholderNextStep, platformsToWrite, runInit, wizardNextSteps } from '../init.js';
 import type { EnvScan } from '../env-scan.js';
 import type { AndroidConfig, IosConfig, Platform } from '../init.js';
 import { platformlessIosFields } from '../doctor.js';
@@ -688,6 +688,10 @@ describe('generateExampleTest()', () => {
   it('points at where to find a locator for the first screen', () => {
     expect(generateExampleTest()).toContain('UI mode (npx tapsmith test --ui)');
   });
+
+  it('says early that a file shares one app, and how to reset before every test', () => {
+    expect(generateExampleTest()).toContain("test.use({ appResetScope: 'test' })");
+  });
 });
 
 // ─── --json never runs the wizard (PILOT-270, PILOT-266 item 1) ───
@@ -986,4 +990,19 @@ describe('runInit() in a coding agent\'s shell', () => {
     expect(error.code).toBe('CONFIG_EXISTS');
     expect(error.fix).toContain('pnpm exec tapsmith init --agents-md-only');
   }, 60_000);
+});
+
+describe('withTerminalRows() (a terminal that reports no rows)', () => {
+  const question = { type: 'multiselect', message: 'Which platform(s) will you test?' };
+
+  it('gives enquirer a row count when the terminal reports 0 or none', () => {
+    expect(withTerminalRows(question, 0)).toMatchObject({ ...question, rows: 24 });
+    expect(withTerminalRows(question, undefined)).toMatchObject({ ...question, rows: 24 });
+  });
+
+  it('leaves a sized terminal, and a question that sets its own rows, alone', () => {
+    expect(withTerminalRows(question, 45)).toBe(question);
+    const own = { ...question, rows: 8 };
+    expect(withTerminalRows(own, 0)).toBe(own);
+  });
 });
