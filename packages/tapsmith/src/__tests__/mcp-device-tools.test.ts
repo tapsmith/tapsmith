@@ -1612,6 +1612,7 @@ describe('the device tools the server advertises', () => {
     expect(formatToolArgs('tapsmith_run_tests', {})).toBe('Running every test');
     expect(formatToolArgs('tapsmith_run_tests', { files: [] })).toBe('Running every test');
     expect(formatToolArgs('tapsmith_run_tests', { project: 'ios' })).toBe('Running every test of ios');
+    expect(formatToolArgs('tapsmith_run_tests', { test: 'login' })).toBe('Running tests matching "login"');
     expect(formatToolArgs('tapsmith_run_tests', { files: ['/a/b/login.tapsmith.ts'] })).toBe('Running login.tapsmith.ts');
   });
 

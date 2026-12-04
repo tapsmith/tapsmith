@@ -14,7 +14,8 @@ export function formatToolArgs(tool: string, args: Record<string, unknown>): str
     // No files (omitted or empty) runs every test, or every file of `project`.
     const files = Array.isArray(args.files) ? args.files as string[] : [];
     if (files.length === 0) {
-      return typeof args.project === 'string' && args.project ? `Running every test of ${args.project}` : 'Running every test';
+      const of = typeof args.project === 'string' && args.project ? ` of ${args.project}` : '';
+      return typeof args.test === 'string' && args.test ? `Running tests matching "${args.test}"${of}` : `Running every test${of}`;
     }
     const names = files.map(f => {
       const parts = String(f).split('/');
