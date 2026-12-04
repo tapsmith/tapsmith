@@ -153,6 +153,22 @@ Test files are re-imported on every run. Files they import — page objects, fix
 
 Before each test file runs, its worker checks that the device still holds the app build the config names (`apk`, or `app` on an iOS simulator, with `package` naming the app; without `package` nothing is re-checked), the same check `tapsmith test` makes when it starts. When the build differs — you rebuilt it (`./gradlew assembleRelease`, `xcodebuild`), or another tool installed a different build of the app — the worker reinstalls it and relaunches it from cleared data before the file runs. The reinstall shows in **Device activity** and the terminal, and as a warning on the run's first test: `Reinstalled app-release.apk (build changed since the last run)`. When nothing changed, the check only reads file sizes and timestamps (on the device and on disk), so a run does not pay for comparing the builds' contents (the first run after a reinstall compares them once). A build that is no longer there (removed by a clean that has not finished building), or one that will not install, fails that file's tests with the reason (the missing path Tapsmith looked for, or the install error), and the next run checks again. A physical iPhone is not re-checked: as at startup, an installed app is kept whatever its build, so restart UI mode with `--force-install` after rebuilding for one.
 
+### Config changes apply without a restart
+
+UI mode watches `tapsmith.config.*` and the local files it imports (a shared config another one extends, a module of constants), and reloads it when you save one of them. The command line's flags (`--grep`, `--project`, `--device`, `--trace`, file arguments) still win over the reloaded config, as they did at startup. A save during a run waits for the run to end; the run keeps the settings it started with. What a reload changes:
+
+| Change | Effect |
+| --- | --- |
+| Test selection: `testMatch`, `testIgnore`, `grep`, `grepInvert`, projects added, removed or given new `dependencies` | The tests are discovered again and the tree rebuilt. Results stay for tests that still exist. |
+| Run settings: `timeout`, `screenshot`, `trace`, `video`, `appReset` and its options, `baseURL`, `extraHTTPHeaders`, and the same keys in a project's `use` | Taken from the next run, with no device work. |
+| `ui: { … }` | Applied at once. A choice made in the device chip's menu this session is kept. |
+| A project's device target: `platform`, `device`, `devices`, `avd`, `simulator`, `app`, `apk`, `package`, `activity`, `agentApk`, `reducedMotion`, …, or a new project on a device the session has not set up | Not applied. A banner names the changes and asks you to restart UI mode. None of that save is applied, so a project never points at a device the session has not set up. |
+| What the session was started with: `workers`, `daemonAddress`, `daemonBin`, `rootDir`, `outputDir` | Not applied; the banner asks you to restart UI mode. The rest of the save is applied. |
+
+A short notice says what each reload did (for example `Config reloaded: re-discovered tests (12 files, 2 added)`). A save that does not load, does not validate, or selects no test leaves the session on the config it had, and a banner shows the error and the file until a save loads. MCP clients attached to the session see the reloaded config in `tapsmith_session_info` and `tapsmith_list_tests` without reconnecting, and `tapsmith_session_info` reports a failed reload or a pending restart as a warning.
+
+Watch mode (`tapsmith test --watch`) and the standalone `tapsmith mcp-server` do not reload the config: restart them after editing it.
+
 ## Mutual exclusion
 
 Only one test run can be active at a time, whether triggered from the UI or from an MCP agent. While a run is in progress, the UI's run buttons are disabled, and an agent's `tapsmith_run_tests` returns an error saying a run is already in progress (the agent can wait, or stop it with `tapsmith_stop_tests`). Both sides see the same results.

@@ -4,7 +4,7 @@ import { mergeNetworkBodies } from './network-bodies.js';
 import './fonts.css';
 import { render } from 'preact';
 import { useState, useCallback, useMemo, useRef, useEffect } from 'preact/hooks';
-import type { ServerMessage, ClientMessage, TestTreeNode, WorkerInfo, DeviceActivityMessage, UIPreferences } from './ui-protocol.js';
+import type { ServerMessage, ClientMessage, TestTreeNode, WorkerInfo, DeviceActivityMessage, UIPreferences, ConfigStatusMessage } from './ui-protocol.js';
 import { inferDevicePlatform, DEFAULT_UI_PREFERENCES, type DevicePlatform } from './ui-protocol.js';
 import type { ActionTraceEvent, AssertionTraceEvent, TraceMetadata, TraceDeviceInfo, SourceLocation } from '../trace/types.js';
 import { actingDevice, frameIndexForDevice, hierarchyForDeviceFrame, isMultiDevice, laneStripMinHeight, type DeviceGroupView } from '../trace-viewer/components/device-frames.js';
@@ -309,6 +309,8 @@ function App() {
 
   // Error banner state — auto-dismisses after 8s or on click
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  /** The config's last save: failed to load, or needs a restart. Shown until the next save changes it. */
+  const [configStatus, setConfigStatus] = useState<Omit<ConfigStatusMessage, 'type'>>({ restartRequired: [] });
   const errorTimerRef = useRef<ReturnType<typeof setTimeout>>();
   const showError = useCallback((msg: string) => {
     clearTimeout(errorTimerRef.current);
@@ -1333,6 +1335,9 @@ function App() {
       case 'notice':
         showInfo(msg.message);
         break;
+      case 'config-status':
+        setConfigStatus({ error: msg.error, restartRequired: msg.restartRequired });
+        break;
 
       case 'mcp-status':
         setMcpUrl(msg.mcpUrl);
@@ -1731,7 +1736,9 @@ function App() {
     if (!connected) return;
     let stored = false;
     try { stored = localStorage.getItem('tapsmith-ui-preferences') != null; } catch { /* ignore */ }
-    if (stored) send({ type: 'set-preferences', preferences: preferencesRef.current });
+    // Only what the person chose (the chip menu's toggle): the rest is the
+    // config's, and a stored copy of it would outlive a config change.
+    if (stored) send({ type: 'set-preferences', preferences: { prepareBetweenRuns: preferencesRef.current.prepareBetweenRuns } });
   }, [connected, send]);
 
   const handleTogglePrepareBetweenRuns = useCallback(() => {
@@ -1969,7 +1976,19 @@ function App() {
   return (
     <Layout
       filmstripCollapsed={filmstripCollapsed}
-      errorBanner={errorMessage ? (
+      errorBanner={<>{configStatus.error ? (
+        <div class="test-error-banner config-status-banner" role="alert" data-testid="config-status" title={configStatus.error.message}>
+          <span class="test-error-banner-icon" aria-hidden="true">!</span>
+          <span class="test-error-banner-text">
+            {`The config did not reload${configStatus.error.filePath ? ` (${configStatus.error.filePath})` : ''}, so the session keeps running on the config it had. It reloads on the next save.\n${configStatus.error.message}`}
+          </span>
+        </div>
+      ) : configStatus.restartRequired.length > 0 ? (
+        <div class="test-error-banner info config-status-banner" role="status" data-testid="config-status">
+          <span class="test-error-banner-icon" aria-hidden="true">↻</span>
+          <span class="test-error-banner-text">{`The config has changes that need a restart. Restart UI mode to apply: ${configStatus.restartRequired.join(', ')}.`}</span>
+        </div>
+      ) : null}{errorMessage ? (
         <div class="test-error-banner" role="alert" onClick={() => setErrorMessage(null)}>
           <span class="test-error-banner-icon" aria-hidden="true">!</span>
           <span class="test-error-banner-text" data-testid="run-notification">{errorMessage}</span>
@@ -1986,7 +2005,7 @@ function App() {
           <span class="test-error-banner-icon" aria-hidden="true">■</span>
           <span class="test-error-banner-text" data-testid="run-notification">{infoMessage}</span>
         </div>
-      ) : undefined}
+      ) : undefined}</>}
       topBar={
         <RunControls
           connected={connected}

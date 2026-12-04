@@ -85,6 +85,14 @@ export class RunControlsPane {
     return this.page.getByTestId("run-notification")
   }
 
+  /**
+   * Where the config stands after its last save: a load error (an alert), or
+   * changes that need a restart (a status). Stays until the next save.
+   */
+  get configStatus() {
+    return this.page.getByTestId("config-status")
+  }
+
   /** Server errors specifically — `alert` is unique to the error variant. */
   get errorBanner() {
     return this.page.getByRole("alert")
