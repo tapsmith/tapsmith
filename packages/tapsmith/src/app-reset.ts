@@ -442,7 +442,7 @@ export const SAME_FILE_STATE_HINT =
   + "If so, add test.use({ appResetScope: 'test' }) to this file or describe to reset before every test: "
   + 'https://tapsmith.dev/guides/writing-tests/#test-isolation';
 
-const LEFTOVER_STATE_FAILURE = /was not found after waiting|covered by the keyboard|may be off-screen|is not visible on screen|to be visible, but it was not|scrollIntoView:/;
+const LEFTOVER_STATE_FAILURE = /was not found after waiting|covered by the keyboard|may be off-screen|is not visible on screen|to be visible, but it was not|but no element matched|to exist, but it did not|scrollIntoView:/;
 
 /** Whether a failure's message is one a leftover screen, keyboard or state produces ({@link SAME_FILE_STATE_HINT}). */
 export function suggestsLeftoverState(message: string): boolean {

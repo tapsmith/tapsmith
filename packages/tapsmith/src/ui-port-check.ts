@@ -20,8 +20,14 @@ export function isUiPortBusy(port: number): Promise<boolean> {
   return new Promise((resolve) => {
     const probe = net.createServer();
     probe.once('error', (err: NodeJS.ErrnoException) => resolve(err.code === 'EADDRINUSE'));
-    probe.listen(port, '127.0.0.1', () => {
-      probe.close(() => resolve(false));
-    });
+    try {
+      probe.listen(port, '127.0.0.1', () => {
+        probe.close(() => resolve(false));
+      });
+    } catch {
+      // A port Node refuses outright (above 65535) throws instead of emitting
+      // an error: not busy, and the UI server's own start reports it.
+      resolve(false);
+    }
   });
 }

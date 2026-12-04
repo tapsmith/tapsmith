@@ -33,6 +33,10 @@ describe('isUiPortBusy', () => {
     await expect(listen(port)).resolves.toBeDefined();
   });
 
+  it('does not call a port Node refuses outright busy, nor throw', async () => {
+    expect(await isUiPortBusy(70000)).toBe(false);
+  });
+
   it('names the port and the flag in its message', () => {
     expect(uiPortInUseMessage(8765)).toBe('port 8765 is already in use — pass a different --ui-port or free the port');
   });

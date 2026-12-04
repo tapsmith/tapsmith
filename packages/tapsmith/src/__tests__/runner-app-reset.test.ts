@@ -2122,6 +2122,8 @@ describe('runner app reset (declared isolation)', () => {
         'tap(): "Row" may be off-screen in a scrollable list',
         'scrollIntoView: "Row 40" was not visible after 5 scroll(s)',
         'Expected element "Done" to be visible, but it was not',
+        'Expected element getByText("List") to have text "List", but no element matched.',
+        'Expected element getByText("List") to exist, but it did not.',
       ]) expect(suggestsLeftoverState(message), message).toBe(true);
       expect(suggestsLeftoverState('expected 3 to equal 4')).toBe(false);
     });
