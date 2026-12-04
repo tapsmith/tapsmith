@@ -9,7 +9,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { detectCodingAgents, findAgentsSection, isOnPath } from '../agent-plugins.js';
+import { detectCodingAgents, findAgentsSection, installedPluginAgents, isOnPath, pluginNextSteps } from '../agent-plugins.js';
 import { childExecArgv, firstWorkspaceFolder, locateTapsmith, projectDir } from '../../../../plugins/source/mcp-launcher.mjs';
 import { generatedFiles, staleFiles } from '../../../../plugins/source/sync.mjs';
 
@@ -638,5 +638,37 @@ describe('findAgentsSection', () => {
     write('AGENTS.md', '# Notes\n');
     write('CLAUDE.md', SECTION);
     expect(findAgentsSection(tmp)).toBe(path.join(tmp, 'CLAUDE.md'));
+  });
+});
+
+describe('the plugin an agent already has', () => {
+  const registry = (plugins: string[]): string => JSON.stringify({ version: 2, plugins: Object.fromEntries(plugins.map((p) => [p, [{ scope: 'user' }]])) });
+
+  it('reads Claude Code\'s plugin registry from CLAUDE_CONFIG_DIR', () => {
+    write('cfg/plugins/installed_plugins.json', registry(['figma@claude-plugins-official', 'tapsmith@tapsmith']));
+    expect(installedPluginAgents({ CLAUDE_CONFIG_DIR: path.join(tmp, 'cfg') }, '/nowhere')).toEqual(['claude']);
+  });
+
+  it('falls back to ~/.claude', () => {
+    write('home/.claude/plugins/installed_plugins.json', registry(['tapsmith@tapsmith']));
+    expect(installedPluginAgents({}, path.join(tmp, 'home'))).toEqual(['claude']);
+  });
+
+  it('reports nothing for other plugins, no registry or an unreadable one', () => {
+    write('a/plugins/installed_plugins.json', registry(['figma@claude-plugins-official']));
+    expect(installedPluginAgents({ CLAUDE_CONFIG_DIR: path.join(tmp, 'a') })).toEqual([]);
+    expect(installedPluginAgents({ CLAUDE_CONFIG_DIR: path.join(tmp, 'missing') })).toEqual([]);
+    write('b/plugins/installed_plugins.json', '{ not json');
+    expect(installedPluginAgents({ CLAUDE_CONFIG_DIR: path.join(tmp, 'b') })).toEqual([]);
+  });
+
+  it('is not asked to install it again, but is still told to install what it lacks', () => {
+    expect(pluginNextSteps(['claude'], true, undefined, ['claude'])).toEqual([]);
+    expect(pluginNextSteps(['claude', 'codex'], true, undefined, ['claude'])).toEqual([
+      expect.stringMatching(/^Tell the user, in your reply, to install the Codex plugin/),
+    ]);
+    expect(pluginNextSteps(['claude'], true, undefined, [])).toEqual([
+      expect.stringMatching(/^Tell the user, in your reply, to install the Claude Code plugin/),
+    ]);
   });
 });

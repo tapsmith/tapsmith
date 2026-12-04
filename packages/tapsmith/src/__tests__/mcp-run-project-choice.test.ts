@@ -25,16 +25,19 @@ function project(name: string, platform: string | undefined, testFiles: string[]
 /** A dispatcher whose runs are observable, so a refusal can be told from a run. */
 function makeDispatcher(projects: ProjectInfo[]): {
   dispatcher: TestDispatcher
-  runs: Array<{ files: string[]; project?: string }>
+  runs: Array<{ files: string[]; project?: string } | 'all'>
 } {
-  const runs: Array<{ files: string[]; project?: string }> = [];
+  const runs: Array<{ files: string[]; project?: string } | 'all'> = [];
   const known = [...new Set(projects.flatMap((p) => p.testFiles))];
   const dispatcher: TestDispatcher = {
     runFiles: async (files, options) => {
       runs.push({ files, project: options?.project });
       return { status: 'passed', passed: 1, failed: 0, skipped: 0, duration: 5 };
     },
-    runAll: async () => ({ status: 'passed', passed: 0, failed: 0, skipped: 0, duration: 0 }),
+    runAll: async () => {
+      runs.push('all');
+      return { status: 'passed', passed: 1, failed: 0, skipped: 0, duration: 5 };
+    },
     stop: () => {},
     isRunning: () => false,
     getResults: () => [],
@@ -229,5 +232,85 @@ describe('run_tests `device`', () => {
     dispatcher.deviceChoiceError = async () => { asked = true; return null; };
     await runTool(dispatcher)({ files: [HOME] }, extra);
     expect(asked).toBe(false);
+  });
+});
+
+// `files` is optional, as the files of `tapsmith test` are: a call with none
+// ran into a raw schema error (Playwright's default is every test).
+describe('tapsmith_run_tests with no files', () => {
+  const SETUP = '/repo/e2e/tests/auth.setup.ts';
+  const WITH_SETUP = [
+    { ...project('authentication', 'ios', [SETUP]) },
+    { ...project('authenticated', 'ios', [HOME]), dependencies: ['authentication'] },
+  ];
+
+  it('runs the whole suite through the dispatcher run-all, which orders project dependencies', async () => {
+    const { dispatcher, runs } = makeDispatcher(WITH_SETUP);
+    const res = await runTool(dispatcher)({}, extra);
+    expect(res.isError).toBeFalsy();
+    expect(runs).toEqual(['all']);
+  });
+
+  it('treats an empty list as no files', async () => {
+    const { dispatcher, runs } = makeDispatcher(SINGLE_PLATFORM);
+    await runTool(dispatcher)({ files: [] }, extra);
+    expect(runs).toEqual(['all']);
+  });
+
+  it('runs every file of the project named when it depends on nothing', async () => {
+    const { dispatcher, runs } = makeDispatcher(MULTI_PLATFORM);
+    const res = await runTool(dispatcher)({ project: 'android' }, extra);
+    expect(res.isError).toBeFalsy();
+    expect(runs).toEqual([{ files: [HOME, AUTH], project: 'android' }]);
+  });
+
+  it('runs every file with a test filter when no project has dependencies', async () => {
+    const { dispatcher, runs } = makeDispatcher(SINGLE_PLATFORM);
+    await runTool(dispatcher)({ test: 'login' }, extra);
+    expect(runs).toEqual([{ files: [AUTH, HOME], project: undefined }]);
+  });
+
+  it('runs a dependent project\'s own files when it is named, as it runs named files', async () => {
+    const { dispatcher, runs } = makeDispatcher(WITH_SETUP);
+    const res = await runTool(dispatcher)({ project: 'authenticated' }, extra);
+    expect(res.isError).toBeFalsy();
+    expect(runs).toEqual([{ files: [HOME], project: 'authenticated' }]);
+  });
+
+  it('runs a test filter over every file, not through run-all', async () => {
+    const { dispatcher, runs } = makeDispatcher(WITH_SETUP);
+    await runTool(dispatcher)({ test: 'login' }, extra);
+    expect(runs).toEqual([{ files: [SETUP, HOME], project: undefined }]);
+  });
+
+  it('runs the dependency project itself when named', async () => {
+    const { dispatcher, runs } = makeDispatcher(WITH_SETUP);
+    await runTool(dispatcher)({ project: 'authentication' }, extra);
+    expect(runs).toEqual([{ files: [SETUP], project: 'authentication' }]);
+  });
+
+  it('asks for a project when files run under more than one, and runs nothing', async () => {
+    const { dispatcher, runs } = makeDispatcher(MULTI_PLATFORM);
+    const res = await runTool(dispatcher)({}, extra);
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toContain('needs a `project`');
+    expect(textOf(res)).toContain('android (android), ios (ios)');
+    expect(runs).toEqual([]);
+  });
+
+  it('refuses an unknown project by name', async () => {
+    const { dispatcher, runs } = makeDispatcher(MULTI_PLATFORM);
+    const res = await runTool(dispatcher)({ project: 'web' }, extra);
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toContain('Unknown project "web"');
+    expect(runs).toEqual([]);
+  });
+
+  it('says so when nothing was discovered', async () => {
+    const { dispatcher, runs } = makeDispatcher([]);
+    const res = await runTool(dispatcher)({}, extra);
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toContain('No test files were discovered');
+    expect(runs).toEqual([]);
   });
 });

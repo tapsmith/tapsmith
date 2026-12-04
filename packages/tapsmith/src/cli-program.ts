@@ -121,7 +121,7 @@ export interface CliHandlers {
   iosNetworkConfigure(opts: IosNetworkCommandOptions): Promise<number | void>;
   iosNetworkVerify(opts: { udid: string }): Promise<number | void>;
   init(opts: InitCommandOptions): Promise<number | void>;
-  verify(opts: { json: boolean; config?: string }): Promise<number | void>;
+  verify(opts: { json: boolean; config?: string; project?: string[] }): Promise<number | void>;
   doctor(opts: { json: boolean; config?: string }): Promise<number | void>;
   mcpServer(opts: { config?: string; preferUi?: boolean }): Promise<number | void>;
   telemetry(opts: { action?: TelemetryAction; json: boolean; config?: string }): Promise<number | void>;
@@ -496,8 +496,13 @@ function buildProgram(deps: RunCliDeps, io: CliIo, state: ParseState): Command {
     .description('Run one test end-to-end to prove the setup works')
     .addOption(jsonOption())
     .addOption(configOption())
+    .option('--project <name>', 'Only verify this project from the config (repeatable)', collectProject)
     .addHelpText('after', '\nScaffolds a throwaway smoke test if the project has no tests yet.')
-    .action((opts: { json: boolean; config?: string }) => act('verify', handlers.verify)({ json: opts.json, config: opts.config }));
+    .action((opts: { json: boolean; config?: string; project?: string[] }) => act('verify', handlers.verify)({
+      json: opts.json,
+      config: opts.config,
+      ...(opts.project ? { project: opts.project } : {}),
+    }));
 
   program
     .command('init')
