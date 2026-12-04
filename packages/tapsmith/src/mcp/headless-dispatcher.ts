@@ -46,6 +46,7 @@ import type { TestTreeNode, UIDiscoverMessage, UIDiscoverChildMessage } from '..
 import { pruneTreeByGrep } from '../ui-mode/grep-tree.js';
 import { grepFiltersFor, type GrepFilters } from '../test-filter.js';
 import { beginTestRun, endTestRun } from './sdk-device.js';
+import { startFailureMessage } from '../start-failure.js';
 
 /** Key for a session with no platform of its own (single-platform configs). */
 const DEFAULT_PLATFORM_KEY = 'default';
@@ -1156,7 +1157,9 @@ export class HeadlessTestDispatcher implements TestDispatcher {
       log(`Using ${key === DEFAULT_PLATFORM_KEY ? 'device' : `${key} device`} ${target.deviceSerial} via ${target.address}`);
       for (const m of target.members ?? []) log(`  group member ${m.name}: ${m.deviceSerial} via ${m.address}`);
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
+      // Shown to the agent (session_info, device tools, run_tests), so a
+      // gRPC status reads in words.
+      const message = startFailureMessage(err);
       this._targetErrors.set(key, message);
       log(`Warning: ${key === DEFAULT_PLATFORM_KEY ? 'device' : key} setup failed: ${message}`);
     }
@@ -1908,7 +1911,7 @@ export function fileFailureEntry(
     filePath,
     status: 'failed',
     duration: 0,
-    error: err instanceof Error ? err.message : String(err),
+    error: startFailureMessage(err),
     projectName,
     fileLevelFailure: true,
   };

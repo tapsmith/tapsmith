@@ -925,7 +925,8 @@ async function openSequentialGroupMembers(
     // failure. The caller marks the primary failed only when the primary is;
     // a group failure used to leave this row spinning under a "✗ Primary
     // device" that had in fact come up fine.
-    progress?.fail('worker-devices', err instanceof Error ? err.message : String(err));
+    const { startFailureMessage } = await import('./start-failure.js');
+    progress?.fail('worker-devices', startFailureMessage(err));
     throw err;
   }
 }
@@ -1843,7 +1844,8 @@ async function provisionPerProjectDevices(
     ? Promise.reject(alreadyFailed.get(entry.signature))
     : provisionBucket(entry, progress))));
   const { deviceTargetLabel, isProgrammingError, noTargetCouldStart, targetStartNotice, targetStartWarning } = await import('./dispatcher.js');
-  const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+  const { startFailureMessage } = await import('./start-failure.js');
+  const messageOf = startFailureMessage;
   // A bug in Tapsmith surfaces as itself, with its stack.
   const bug = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected' && isProgrammingError(r.reason));
   if (bug) throw bug.reason;
@@ -2961,7 +2963,9 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
         // agent, launch, device group); this only catches a failure that
         // happened before any step was reached. Re-labelling the primary here
         // used to print "✗ Primary device" for a group member that failed.
-        const message = err instanceof Error ? err.message : String(err);
+        // Any gRPC status in words (PILOT-1591); the run may end here, short of main()'s printer.
+        const { startFailureMessage } = await import('./start-failure.js');
+        const message = startFailureMessage(err);
         if (!launchProgress?.hasFailure()) launchProgress?.fail('primary-device', message.split('\n')[0]);
         // Only what the ✗ row above does not already say (PILOT-569) — when
         // the run ends here. Another target's setup would redraw the rows,
@@ -3306,7 +3310,8 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
               bucketGroup(project.deviceSignature),
             );
           } catch (err) {
-            console.error(red(`Failed to set up device for project "${project.name}": ${err instanceof Error ? err.message : String(err)}`));
+            const { startFailureMessage } = await import('./start-failure.js');
+            console.error(red(`Failed to set up device for project "${project.name}": ${startFailureMessage(err)}`));
             // Only a multi-target run switches devices, so the run goes on
             // without this target (PILOT-400): its projects fail here, and
             // any later ones on it through failedTargets above.
@@ -3533,7 +3538,9 @@ main().catch(async (err) => {
     isLaunchFailure = isLaunchSetupError(err);
   } catch { /* dispatcher not loaded — fall through */ }
 
-  const message = err instanceof Error ? err.message : String(err);
+  // A gRPC status (a daemon call that timed out under load) in words (PILOT-1591).
+  const { startFailureMessage } = await import('./start-failure.js');
+  const message = startFailureMessage(err);
   if (isLaunchFailure) {
     // What a ✗ launch row already showed is not repeated (PILOT-569).
     // Only the headline: the lines under it name each worker or target, and

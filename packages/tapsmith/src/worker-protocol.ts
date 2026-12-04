@@ -4,7 +4,7 @@
  * sent to it by the dispatcher.
  */
 
-import * as os from 'node:os';
+import { busyMachine, hostLoad, type HostLoad } from './host-load.js';
 import type { TestResult, SuiteResult, RunOptions } from './runner.js';
 import type { GrepFilters } from './test-filter.js';
 import { allTestMatchPatterns, normalizeGrep, type AppResetMode, type AppResetScope, type TapsmithConfig } from './config.js';
@@ -375,7 +375,7 @@ export async function startAgentWithRetry<T>(
   options: {
     delayMs?: number
     /** @internal — for tests. */
-    loadAverage?: () => { load: number; cpus: number }
+    loadAverage?: () => HostLoad
   } = {},
 ): Promise<T> {
   try {
@@ -392,18 +392,18 @@ export async function startAgentWithRetry<T>(
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (!isSlowAgentStartError(message)) throw err;
-    const { load, cpus } = (options.loadAverage ?? hostLoad)();
+    const busy = busyMachine((options.loadAverage ?? hostLoad)());
     // On an idle machine the cause is elsewhere (an app that hangs at launch,
     // say): blaming the CPU would point the user the wrong way.
-    if (!(cpus > 0 && load / cpus >= 1)) throw err;
-    const note = `The agent did not start in 2 attempts. Starting it is slow when the machine is short of CPU `
-      + `(load average ${load.toFixed(1)} on ${cpus} CPUs now): on CI, use a larger runner or run fewer jobs on it.`;
-    throw new Error(`${message}\n${note}`, { cause: err });
+    if (!busy) throw err;
+    // On the headline, not after the xcodebuild excerpt: the cause is read
+    // first, and a one-line progress row shows it too (PILOT-1591).
+    const [headline, ...rest] = message.split('\n');
+    const note = `${busy[0].toUpperCase()}${busy.slice(1)}, which slows every step of starting the agent, `
+      + 'and it did not start in 2 attempts: run fewer workers or close other heavy work '
+      + '(on CI, use a larger runner or run fewer jobs on it).';
+    throw new Error([`${headline} ${note}`, ...rest].join('\n'), { cause: err });
   }
-}
-
-function hostLoad(): { load: number; cpus: number } {
-  return { load: os.loadavg()[0], cpus: os.cpus().length };
 }
 
 // ─── Serialized types (safe for IPC / structured clone) ───

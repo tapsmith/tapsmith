@@ -63,6 +63,7 @@ import { androidToolchainBlocker, iosToolchainBlocker, toolchainBlocker } from '
 import type { AdbDevice } from './adb-devices.js';
 import { devBundleAllowanceMs } from './session-preflight.js';
 import { notifyLegacySudoersIfPresent } from './legacy-cleanup.js';
+import { startFailureMessage } from './start-failure.js';
 import {
   forkStdioForLaunchProgress,
   pipeForkOutputForLaunchProgress,
@@ -322,8 +323,9 @@ export function isProgrammingError(err: unknown): err is Error {
   return err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError;
 }
 
+/** A start failure's message, any gRPC status in it said in words. */
 function messageFromUnknown(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+  return startFailureMessage(err);
 }
 
 /**
@@ -758,7 +760,8 @@ export async function coordinateBuckets(
   // (or thrown, when no target started).
   const failureSummary = (err: unknown): string => messageFromUnknown(err).split('\n')[0];
   const failedTargetsDetail = (): string => failuresInOrder()
-    .map(([i, err]) => `${buckets[i].label} could not start: ${failureSummary(err)}`)
+    // A worded reason ends in a full stop; joined as is it would read ".;".
+    .map(([i, err]) => `${buckets[i].label} could not start: ${failureSummary(err).replace(/\.$/, '')}`)
     .join('; ');
 
   const renderAllFailed = () => {
@@ -1283,9 +1286,17 @@ export async function runParallel(opts: DispatcherOptions, _portOffset = 0): Pro
   }
   firstDaemonOutput.dispose();
 
-  // Discover available devices
-  const deviceList = await discoveryClient.listDevices();
-  discoveryClient.close();
+  // Discover available devices. A daemon too slow to list them (a machine
+  // under heavy load) is a failed start, said in words (PILOT-1591).
+  let deviceList: Awaited<ReturnType<TapsmithGrpcClient['listDevices']>>;
+  try {
+    deviceList = await discoveryClient.listDevices();
+  } catch (err) {
+    firstDaemon.kill();
+    throw new LaunchSetupError(`Could not list devices: ${startFailureMessage(err)}`, { cause: err });
+  } finally {
+    discoveryClient.close();
+  }
   // Device states from tapsmith-core: "Discovered" (available), "Active" (in use), "Disconnected"
   const onlineDevices = deviceList.devices.filter((d) =>
     d.state === 'Discovered' || d.state === 'Active',
