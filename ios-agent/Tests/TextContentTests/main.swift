@@ -21,6 +21,7 @@ let typesByName: [String: XCUIElement.ElementType] = {
     let types: [XCUIElement.ElementType] = [
         .staticText, .button, .switch, .toggle, .slider, .stepper, .textField, .secureTextField,
         .textView, .searchField, .other, .alert, .cell, .link, .progressIndicator, .pickerWheel, .image,
+        .datePicker,
     ]
     var map: [String: XCUIElement.ElementType] = [:]
     for type in types { map[RoleMapping.typeName(for: type)] = type }
@@ -115,7 +116,9 @@ if let data = FileManager.default.contents(atPath: fixturePath),
             readOnlyTextView: RoleMapping.isReadOnlyTextView(
                 type, traits: c["editable"] as? Bool == false ? AccessibilityTrait.staticText : 0
             ),
-            containerLabel: c["container"] as? String ?? ""
+            containerLabel: c["container"] as? String ?? "",
+            // A node whose parent is a date picker, as DatePickerCaption marks it.
+            inDatePicker: c["parent"] as? String == RoleMapping.typeName(for: .datePicker)
         )
         let want = c["matches"] as? Bool ?? false
         let query = c["query"] as? [String: Any] ?? [:]

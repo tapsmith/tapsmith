@@ -51,9 +51,12 @@ enum DescendantText {
                 // buttons and a slider has none: neither is text on screen.
                 // An image's label does count: a container's text reads it,
                 // as Android's reads a content description (PILOT-1366).
+                // A date picker's label only names it too, but the date its
+                // button shows is text on screen (PILOT-1590): its children
+                // count, as a Toggle's do.
                 let type = elementType(of: child)
                 if TextContent.nameOnlyTypes.contains(type) && type != .image {
-                    if type == .switch || type == .toggle {
+                    if type == .switch || type == .toggle || type == .datePicker {
                         let nested = collect(child, depth: depth + 1)
                         if !nested.isEmpty { parts.append(nested) }
                     }

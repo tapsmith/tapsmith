@@ -14,6 +14,8 @@ export const IOS_NAME_ONLY_TYPES: ReadonlySet<string> = new Set([
   'XCUIElementTypeSlider',
   'XCUIElementTypeStepper',
   'XCUIElementTypeImage',
+  // A date picker's label is its caption with .labelsHidden() (PILOT-1590).
+  'XCUIElementTypeDatePicker',
 ]);
 
 /** Element types whose value is the text they show (a picker wheel's selected row is only its value). */
@@ -46,13 +48,30 @@ export function isIosTextInput(type: string, role: string | undefined): boolean 
   return IOS_TEXT_INPUT_TYPES.has(type) && (type !== 'XCUIElementTypeTextView' || role === 'textfield');
 }
 
+/** The type of a date picker, whose button shows the date as its value. */
+const IOS_DATE_PICKER_TYPE = 'XCUIElementTypeDatePicker';
+
+/**
+ * Whether an iOS node's value is the text a date picker shows: a compact
+ * SwiftUI DatePicker draws its date on a button labelled "Date Picker", its
+ * only child, which holds the date as its value. `parentType` is the type
+ * of the node's parent.
+ */
+function iosShowsDatePickerValue(type: string, parentType: string | undefined): boolean {
+  return type === 'XCUIElementTypeButton' && parentType === IOS_DATE_PICKER_TYPE;
+}
+
 /**
  * The value an iOS node's text content holds: its value for a type whose
- * value is text (and a read-only text view), for a text input only the
- * placeholder it shows when empty (its value equals its placeholder), else ''.
+ * value is text (and a read-only text view, and a date picker's button),
+ * for a text input only the placeholder it shows when empty (its value
+ * equals its placeholder), else ''. `parentType` is the type of the node's
+ * parent.
  */
-export function iosTextValue(type: string, role: string | undefined, value: string, placeholder: string): string {
-  if (IOS_VALUE_TEXT_TYPES.has(type)) return value;
+export function iosTextValue(
+  type: string, role: string | undefined, value: string, placeholder: string, parentType?: string,
+): string {
+  if (IOS_VALUE_TEXT_TYPES.has(type) || iosShowsDatePickerValue(type, parentType)) return value;
   if (isIosTextInput(type, role)) return value !== '' && value === placeholder ? value : '';
   if (type === 'XCUIElementTypeTextView') return value;
   return '';

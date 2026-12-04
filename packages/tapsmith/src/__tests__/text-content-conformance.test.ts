@@ -37,6 +37,8 @@ interface Case {
   value?: string
   /** The nearest labelled ancestor's label. */
   container?: string
+  /** iOS: the type of the node's parent, where it matters (a date picker's button, PILOT-1590). */
+  parent?: string
   /** iOS: the node is in a table row (a cell) beside static texts with these labels. */
   row?: string[]
   /** Android: the node's text (an empty EditText reports its hint here). */
@@ -69,6 +71,7 @@ const T = {
   progress: 'XCUIElementTypeProgressIndicator',
   image: 'XCUIElementTypeImage',
   wheel: 'XCUIElementTypePickerWheel',
+  datePicker: 'XCUIElementTypeDatePicker',
 } as const;
 
 const A = {
@@ -138,6 +141,19 @@ const CASES: Case[] = [
   // input: its value stays text (PILOT-697 keeps it out of the textfield role).
   { why: "a read-only text view's value is text", platform: 'ios', type: T.textView, label: '', value: 'By signing up you agree to the Terms', editable: false, query: { substring: 'by signing up' }, matches: true },
   { why: 'exactly too', platform: 'ios', type: T.textView, label: '', value: 'Terms of Service', editable: false, query: { exact: 'Terms of Service' }, matches: true },
+  // A compact SwiftUI DatePicker draws its date on a button labelled "Date
+  // Picker", the date picker's only child (PILOT-1590): that value is the
+  // text on screen. A date picker's own label (its caption, with
+  // .labelsHidden()) only names it, as a switch's does.
+  { why: "a date picker's button shows its value as text", platform: 'ios', type: T.button, label: 'Date Picker', value: '15 Jan 2027', parent: T.datePicker, query: { exact: '15 Jan 2027' }, matches: true },
+  { why: 'by substring too', platform: 'ios', type: T.button, label: 'Date Picker', value: '15 Jan 2027', parent: T.datePicker, query: { substring: 'jan 2027' }, matches: true },
+  { why: 'and by RegExp', platform: 'ios', type: T.button, label: 'Date Picker', value: '15 Jan 2027', parent: T.datePicker, query: { source: '^\\d+ Jan \\d{4}$', flags: '' }, matches: true },
+  { why: "a date and time picker's button shows both", platform: 'ios', type: T.button, label: 'Date and Time Picker', value: '09:30, 15 Jan 2027', parent: T.datePicker, query: { exact: '09:30, 15 Jan 2027' }, matches: true },
+  { why: "its value is compared whole, not split at \", \"", platform: 'ios', type: T.button, label: 'Date and Time Picker', value: '09:30, 15 Jan 2027', parent: T.datePicker, query: { exact: '09:30' }, matches: false },
+  { why: "its label is still text, as a button's is", platform: 'ios', type: T.button, label: 'Date Picker', value: '15 Jan 2027', parent: T.datePicker, query: { exact: 'Date Picker' }, matches: true },
+  { why: "a button's value outside a date picker is not text", platform: 'ios', type: T.button, label: 'Date Picker', value: '15 Jan 2027', parent: T.other, query: { exact: '15 Jan 2027' }, matches: false },
+  { why: 'a date picker is not text by its label', platform: 'ios', type: T.datePicker, label: 'Due', query: { exact: 'Due' }, matches: false },
+  { why: 'nor by substring', platform: 'ios', type: T.datePicker, label: 'Due', query: { substring: 'due' }, matches: false },
   { why: 'and by RegExp', platform: 'ios', type: T.textView, label: '', value: 'Terms of Service', editable: false, query: { source: '^Terms', flags: '' }, matches: true },
   // The value of a view that only looks like a field is still text.
   { why: "a static text's value beside a placeholder is text", platform: 'ios', type: T.text, label: '', value: 'Apollo 11', placeholder: 'Search', query: { exact: 'Apollo 11' }, matches: true },
@@ -272,11 +288,20 @@ function nodeFor(c: Case): HierarchyNode {
 }
 
 /**
- * The node in a table row beside `c.row`'s static texts, when it has them,
+ * The node under a `c.parent` node, when it has one, in a table row beside
+ * `c.row`'s static texts, when it has them,
  * inside a container labelled `c.container`, when it has one.
  */
 function treeFor(c: Case): HierarchyNode {
   let tree = nodeFor(c);
+  if (c.parent !== undefined) {
+    tree = {
+      tagName: c.parent,
+      attributes: new Map(Object.entries({ type: c.parent, label: '', identifier: '', value: '' })),
+      children: [tree],
+      depth: 0,
+    };
+  }
   if (c.row !== undefined) {
     const texts = c.row.map((label): HierarchyNode => ({
       tagName: T.text,
@@ -579,6 +604,51 @@ describe("iOS getByText of a table row's text in edit mode (PILOT-1374)", () => 
   it('outside a table row, a joined part still matches (React Native)', () => {
     const screen = node(T.other, '', [node(T.text, 'Welcome'), node(T.other, 'Intro, Welcome')]);
     expect(matchTypes(screen, 'device.getByText("Welcome", { exact: true })')).toEqual([`${T.text}:Welcome`, `${T.other}:Intro, Welcome`]);
+  });
+});
+
+describe('iOS SwiftUI date pickers (PILOT-1590)', () => {
+  // The native fixture app's Pickers screen, recorded on iOS 18.5 and 27.2
+  // simulators — the dumps the agent's host tests replay. "Due" is a compact
+  // date picker in a Form row, "Reminder" a date and time one, "Start" and a
+  // .labelsHidden() picker share a VStack.
+  const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
+  describe.each(['iphone-16-pro-18.5', 'iphone-16-pro-27.2'])('%s', (device) => {
+    const screen = parseHierarchyXml(readFileSync(
+      path.join(repoRoot, `ios-agent/Tests/Fixtures/${device}/pickers.xml`), 'utf8',
+    ));
+    const matchesIn = (code: string) => findMatchingNodes(screen, parseSelectorString(code)!)
+      .map((n) => `${n.attributes.get('type')}:${n.attributes.get('label')}:${n.attributes.get('value')}`);
+    const picker = 'XCUIElementTypeDatePicker';
+
+    it('getByLabel finds a date picker by its caption, or its own label', () => {
+      expect(matchesIn('device.getByLabel("Due")')).toEqual([`${picker}::`]);
+      expect(matchesIn('device.getByLabel("Reminder")')).toEqual([`${picker}::`]);
+      expect(matchesIn('device.getByLabel("Start")')).toEqual([`${picker}::`]);
+      expect(matchesIn('device.getByLabel("Hidden caption")')).toEqual([`${picker}:Hidden caption:`]);
+      expect(matchesIn('device.getByLabel(/^due$/i)')).toEqual([`${picker}::`]);
+    });
+
+    it('getByText finds the date a compact picker shows', () => {
+      expect(matchesIn('device.getByText("15 Jan 2027", { exact: true })'))
+        .toEqual([`${T.button}:Date Picker:15 Jan 2027`, `${T.button}:15 Jan 2027:`]);
+      expect(matchesIn('device.getByText("2 Mar 2027", { exact: true })'))
+        .toEqual([`${T.button}:Date Picker:2 Mar 2027`, `${T.button}:Date Picker:2 Mar 2027`]);
+      // A date and time picker's button gives way to its part buttons.
+      expect(matchesIn('device.getByText("09:30")')).toEqual([`${T.button}:09:30:`]);
+      expect(matchesIn('device.getByText("09:30, 15 Jan 2027", { exact: true })'))
+        .toEqual([`${T.button}:Date and Time Picker:09:30, 15 Jan 2027`]);
+    });
+
+    it("a hidden caption is a name, not text; a caption on screen is text", () => {
+      expect(matchesIn('device.getByText("Hidden caption")')).toEqual([]);
+      expect(matchesIn('device.getByText("Due", { exact: true })')).toEqual([`${T.text}:Due:`]);
+    });
+
+    it('getByRole still names the button by its label, as Playwright names a button by its aria-label', () => {
+      expect(matchesIn('device.getByRole("button", { name: "Date Picker", exact: true })')).toHaveLength(3);
+      expect(matchesIn('device.getByRole("button", { name: "Due" })')).toEqual([]);
+    });
   });
 });
 

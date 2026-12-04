@@ -52,6 +52,29 @@ export class NativeTogglesScreen {
   row(text: string) { return this.device.getByRole("listitem").filter({ hasText: text }) }
 }
 
+/**
+ * SwiftUI date and menu pickers (PILOT-1590). A compact DatePicker is found
+ * by its caption, as Playwright's getByLabel finds an input by its label,
+ * and the date it shows is its value and the text on its button.
+ */
+export class NativePickersScreen {
+  constructor(private device: Device) {}
+
+  /** A date picker by its caption, or its own label with .labelsHidden(). */
+  datePicker(caption: string) { return this.device.getByLabel(caption) }
+  /** The date a compact picker shows, as text on its button. */
+  shownDate(date: string) { return this.device.getByText(date, { exact: true }) }
+  /** A day in the open picker's calendar, by the name iOS gives it ("Wednesday 20 January"). */
+  day(name: string) { return this.device.getByRole("button", { name, exact: true }) }
+  /** The full-screen region under an open calendar popover; a tap on it outside the calendar closes it. */
+  get dismissRegion() { return this.device.getByRole("button", { name: "dismiss popup" }) }
+  chosen(text: string) { return this.device.getByText(`Chosen: ${text}`, { exact: true }) }
+  /** A Form row by its text, which includes the date its picker shows. */
+  row(text: string) { return this.device.getByRole("listitem").filter({ hasText: text }) }
+  /** A menu Picker: a button named by its caption and its choice ("Flavour, Vanilla"). */
+  menu(name: string) { return this.device.getByRole("button", { name }) }
+}
+
 export class NativeListScreen {
   constructor(private device: Device) {}
 

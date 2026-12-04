@@ -15,7 +15,8 @@ import { iosIsChoice } from '../../roles.js';
 // - A value is text content only where it is the text on screen
 //   (IOS_VALUE_TEXT_TYPES). A text input's typed value is not, as an
 //   `<input>`'s value is not in Playwright; the placeholder an empty field
-//   shows as its value still is (iosTextValue, PILOT-1417).
+//   shows as its value still is (iosTextValue, PILOT-1417). A compact date
+//   picker's button shows its date as its value, which is text (PILOT-1590).
 // - A label that starts with its nearest labelled ancestor's label and ", " is
 //   read without that prefix (a SwiftUI Stepper's "Quantity: 1, Increment").
 // - An exact match on one ", "-joined part of a label isn't one when the
@@ -53,8 +54,11 @@ export function ownLabel(label: string, containerLabel: string): string {
   return normalized.startsWith(prefix) ? normalized.slice(prefix.length) : label;
 }
 
-/** The node's text content. `containerLabel` is its nearest app ancestor's non-empty label. */
-export function iosTexts(node: HierarchyNode, containerLabel: string): IosTexts {
+/**
+ * The node's text content. `containerLabel` is its nearest app ancestor's
+ * non-empty label; `parentType` its parent's type.
+ */
+export function iosTexts(node: HierarchyNode, containerLabel: string, parentType?: string): IosTexts {
   const type = node.attributes.get('type') ?? node.tagName;
   const nameOnly = IOS_NAME_ONLY_TYPES.has(type);
   return {
@@ -62,6 +66,7 @@ export function iosTexts(node: HierarchyNode, containerLabel: string): IosTexts 
     title: nameOnly ? '' : node.attributes.get('title') ?? '',
     value: iosTextValue(
       type, node.attributes.get('tapsmith-role'), node.attributes.get('value') ?? '', node.attributes.get('placeholderValue') ?? '',
+      parentType,
     ),
   };
 }

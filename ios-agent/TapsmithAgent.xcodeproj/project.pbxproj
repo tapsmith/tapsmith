@@ -33,6 +33,7 @@
 		8000000000000000000000A1 /* CellFrames.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8000000000000000000000A2 /* CellFrames.swift */; };
 		8950000000000000000000B1 /* CellAccessories.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8950000000000000000000B2 /* CellAccessories.swift */; };
 		1363000000000000000000A1 /* RowName.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1363000000000000000000A2 /* RowName.swift */; };
+		1590D0000000000000000A01 /* DatePickerCaption.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1590D0000000000000000A02 /* DatePickerCaption.swift */; };
 		1384000000000000000000A1 /* InAppBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1384000000000000000000A2 /* InAppBrowser.swift */; };
 		1384000000000000000000A3 /* InAppBrowserSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1384000000000000000000A4 /* InAppBrowserSnapshot.swift */; };
 		8950000000000000000000B3 /* DescendantText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8950000000000000000000B4 /* DescendantText.swift */; };
@@ -97,6 +98,7 @@
 		8000000000000000000000A2 /* CellFrames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CellFrames.swift; sourceTree = "<group>"; };
 		8950000000000000000000B2 /* CellAccessories.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CellAccessories.swift; sourceTree = "<group>"; };
 		1363000000000000000000A2 /* RowName.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RowName.swift; sourceTree = "<group>"; };
+		1590D0000000000000000A02 /* DatePickerCaption.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DatePickerCaption.swift; sourceTree = "<group>"; };
 		1384000000000000000000A2 /* InAppBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InAppBrowser.swift; sourceTree = "<group>"; };
 		1384000000000000000000A4 /* InAppBrowserSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InAppBrowserSnapshot.swift; sourceTree = "<group>"; };
 		8950000000000000000000B4 /* DescendantText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DescendantText.swift; sourceTree = "<group>"; };
@@ -176,6 +178,7 @@
 				8000000000000000000000A2 /* CellFrames.swift */,
 				8950000000000000000000B2 /* CellAccessories.swift */,
 				1363000000000000000000A2 /* RowName.swift */,
+				1590D0000000000000000A02 /* DatePickerCaption.swift */,
 				1384000000000000000000A2 /* InAppBrowser.swift */,
 				1384000000000000000000A4 /* InAppBrowserSnapshot.swift */,
 				8950000000000000000000B4 /* DescendantText.swift */,
@@ -342,6 +345,7 @@
 				8000000000000000000000A1 /* CellFrames.swift in Sources */,
 				8950000000000000000000B1 /* CellAccessories.swift in Sources */,
 				1363000000000000000000A1 /* RowName.swift in Sources */,
+				1590D0000000000000000A01 /* DatePickerCaption.swift in Sources */,
 				1384000000000000000000A1 /* InAppBrowser.swift in Sources */,
 				1384000000000000000000A3 /* InAppBrowserSnapshot.swift in Sources */,
 				8950000000000000000000B3 /* DescendantText.swift in Sources */,

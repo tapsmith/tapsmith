@@ -8,6 +8,7 @@ import {
   NativeKeyboardScreen,
   NativeListScreen,
   NativeLoginScreen,
+  NativePickersScreen,
   NativeScrollScreen,
   NativeSidebarTabsScreen,
   NativeSlowLoadScreen,
@@ -26,6 +27,7 @@ import {
 type NativeFixtures = {
   home: NativeHomeScreen
   login: NativeLoginScreen
+  pickers: NativePickersScreen
   toggles: NativeTogglesScreen
   toolbar: NativeToolbarScreen
   list: NativeListScreen
@@ -50,6 +52,7 @@ type NativeFixtures = {
 export const test = base.extend<NativeFixtures>({
   home: async ({ device }, use) => { await use(new NativeHomeScreen(device)) },
   login: async ({ device }, use) => { await use(new NativeLoginScreen(device)) },
+  pickers: async ({ device }, use) => { await use(new NativePickersScreen(device)) },
   toggles: async ({ device }, use) => { await use(new NativeTogglesScreen(device)) },
   toolbar: async ({ device }, use) => { await use(new NativeToolbarScreen(device)) },
   list: async ({ device }, use) => { await use(new NativeListScreen(device)) },
