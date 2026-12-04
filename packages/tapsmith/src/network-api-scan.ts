@@ -75,6 +75,18 @@ const unresolvedAsExternal: Plugin = {
  * cannot build them (a syntax error, a missing entry).
  */
 async function localModules(entries: string[]): Promise<string[]> {
+  return (await buildGraph(entries)).inputs.map((input) => input.path);
+}
+
+/**
+ * The import graph of the local modules `entries` load: each module and the
+ * local modules it imports directly. Throws as {@link localModules} does.
+ */
+export async function localImportGraph(entries: string[]): Promise<Map<string, string[]>> {
+  return new Map((await buildGraph(entries)).inputs.map((input) => [input.path, input.imports]));
+}
+
+async function buildGraph(entries: string[]): Promise<{ inputs: Array<{ path: string; imports: string[] }> }> {
   // Inputs come back relative to the working directory the build ran in.
   const cwd = process.cwd();
   const result = await build({
@@ -90,11 +102,17 @@ async function localModules(entries: string[]): Promise<string[]> {
     logLevel: 'silent',
     plugins: [unresolvedAsExternal, emptyAssets],
   });
-  return Object.keys(result.metafile.inputs)
-    // Inputs are relative to the working directory; namespaced ones (`ns:…`)
-    // are esbuild's own.
-    .filter((input) => !/^[a-z-]+:/.test(input))
-    .map((input) => path.resolve(cwd, input));
+  // Inputs are relative to the working directory; namespaced ones (`ns:…`)
+  // are esbuild's own.
+  const local = (input: string) => !/^[a-z-]+:/.test(input);
+  return {
+    inputs: Object.entries(result.metafile.inputs)
+      .filter(([input]) => local(input))
+      .map(([input, meta]) => ({
+        path: path.resolve(cwd, input),
+        imports: meta.imports.filter((i) => !i.external && local(i.path)).map((i) => path.resolve(cwd, i.path)),
+      })),
+  };
 }
 
 function loaderFor(file: string): Loader | undefined {

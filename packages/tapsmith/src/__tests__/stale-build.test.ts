@@ -374,7 +374,39 @@ describe('checkStaleBuild', () => {
     const { root, apk } = expoApp();
     write(path.join(root, 'e2e', 'login.test.ts'), AFTER, "import { ids } from '../src/testIds';\nids;\n");
     write(path.join(root, 'src', 'testIds.ts'), AFTER, "export const ids = { submit: 'login-submit' };\n");
+    write(path.join(root, 'src', 'Login.tsx'), BEFORE, "import { ids } from './testIds';\nexport const Login = () => ids.submit;\n");
     expect(await checkStaleBuild(config(root, apk), { ci: false, baselineDir: BASELINES })).toMatchObject({ newestRelative: 'src/testIds.ts', count: 1 });
+  });
+
+  it('leaves out screen objects in a top-level folder with no tests, which only tests import', async () => {
+    const { root, apk } = expoApp();
+    write(path.join(root, 'tests', 'login.test.ts'), AFTER, "import { LoginScreen } from '../screens/login.screen';\nLoginScreen;\n");
+    write(path.join(root, 'screens', 'login.screen.ts'), AFTER, "import { Base } from './base.screen';\nexport const LoginScreen = Base;\n");
+    write(path.join(root, 'screens', 'base.screen.ts'), AFTER, 'export const Base = 1;\n');
+    write(path.join(root, 'src', 'Login.tsx'), BEFORE, 'export const Login = 1;\n');
+    expect(await checkStaleBuild(config(root, apk), { ci: false, baselineDir: BASELINES })).toBeUndefined();
+
+    // App code beside them still counts.
+    resetStaleBuildChecks();
+    write(path.join(root, 'src', 'Login.tsx'), AFTER, 'edited');
+    expect(await checkStaleBuild(config(root, apk), { ci: false, baselineDir: BASELINES })).toMatchObject({ newestRelative: 'src/Login.tsx', count: 1 });
+  });
+
+  it('counts a module outside the test folders that the app imports too, even through another helper', async () => {
+    const { root, apk } = expoApp();
+    write(path.join(root, 'tests', 'login.test.ts'), AFTER, "import { Helper } from '../helpers/helper';\nHelper;\n");
+    write(path.join(root, 'helpers', 'helper.ts'), BEFORE, "import { ids } from './ids';\nexport const Helper = ids;\n");
+    write(path.join(root, 'helpers', 'ids.ts'), AFTER, 'export const ids = 1;\n');
+    write(path.join(root, 'src', 'Login.tsx'), BEFORE, "import { ids } from '../helpers/ids';\nexport const Login = ids;\n");
+    expect(await checkStaleBuild(config(root, apk), { ci: false, baselineDir: BASELINES })).toMatchObject({ newestRelative: 'helpers/ids.ts', count: 1 });
+  });
+
+  it('still counts a helper when the app code cannot be read, rather than hide a change', async () => {
+    const { root, apk } = expoApp();
+    write(path.join(root, 'tests', 'login.test.ts'), AFTER, "import { S } from '../screens/s';\nS;\n");
+    write(path.join(root, 'screens', 's.ts'), AFTER, 'export const S = 1;\n');
+    write(path.join(root, 'src', 'Broken.tsx'), BEFORE, 'export const = ;;\n');
+    expect(await checkStaleBuild(config(root, apk), { ci: false, baselineDir: BASELINES })).toMatchObject({ newestRelative: 'screens/s.ts' });
   });
 
   it('leaves out a Tapsmith project in a subfolder of the app', async () => {

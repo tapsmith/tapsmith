@@ -576,13 +576,19 @@ export async function checkStaleBuild(
 }
 
 /**
- * The modules of the tests' import graph that are test code: the ones in a
- * top-level folder of the app's project that holds test files (`e2e/`,
- * `tests/`). A module elsewhere is app code a test happens to import (shared
- * test ids, strings): the app's build holds it too, so an edit to it still
- * needs a rebuild.
+ * The modules of the tests' import graph that are test code. Two kinds:
+ * the ones in a top-level folder of the app's project that holds test files
+ * (`e2e/`, `tests/`), and the ones elsewhere (a `screens/` folder of screen
+ * objects) that no app code imports: the app's build does not hold them. A
+ * module the app's own code imports (shared test ids, strings) is app code
+ * a test happens to import, so an edit to it still needs a rebuild.
+ *
+ * The app's code is every JavaScript or TypeScript file outside the test
+ * files and the first kind. When its imports cannot be read (a syntax
+ * error), the second kind is not exempted: the check stays advice, and errs
+ * toward warning.
  */
-function testSideModules(root: string, testFiles: string[], modules: string[]): string[] {
+async function testSideModules(root: string, testFiles: string[], modules: string[], skipDirs: string[]): Promise<string[]> {
   const topFolder = (file: string): string | undefined => {
     const rel = path.relative(root, path.resolve(file));
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return undefined;
@@ -590,10 +596,65 @@ function testSideModules(root: string, testFiles: string[], modules: string[]): 
     return segments.length > 1 ? segments[0] : undefined;
   };
   const testFolders = new Set(testFiles.map(topFolder).filter((f): f is string => f !== undefined));
-  return modules.filter((m) => {
+  const inTestFolder = (m: string): boolean => {
     const folder = topFolder(m);
     return folder !== undefined && testFolders.has(folder);
-  });
+  };
+  const folderSide = modules.filter(inTestFolder);
+  const tests = new Set([...testFiles, ...folderSide].map((f) => path.resolve(f)));
+  const others = modules.map((m) => path.resolve(m)).filter((m) => !tests.has(m) && isInside(root, m));
+  if (others.length === 0) return folderSide;
+  try {
+    const roots = (await appScripts(root, skipDirs)).filter((f) => !tests.has(f) && !others.includes(f));
+    const { localImportGraph } = await import('./network-api-scan.js');
+    const graph = await localImportGraph(roots);
+    const reached = new Set<string>(roots);
+    const pending = [...roots];
+    while (pending.length > 0) {
+      for (const dep of graph.get(pending.pop()!) ?? []) {
+        if (!reached.has(dep)) {
+          reached.add(dep);
+          pending.push(dep);
+        }
+      }
+    }
+    return [...folderSide, ...others.filter((m) => !reached.has(m))];
+  } catch {
+    return folderSide;
+  }
+}
+
+function isInside(root: string, file: string): boolean {
+  const rel = path.relative(root, file);
+  return !!rel && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+/** The app's JavaScript and TypeScript sources, as the scan for changed files walks them. */
+async function appScripts(root: string, skipDirs: string[]): Promise<string[]> {
+  const skip = new Set(skipDirs.map((d) => path.resolve(d)));
+  const found: string[] = [];
+  const pending = [root];
+  let visited = 0;
+  while (pending.length > 0) {
+    const dir = pending.pop()!;
+    let entries: fs.Dirent[];
+    try {
+      entries = await fs.promises.readdir(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      if (++visited > 50_000) throw new Error('too many entries');
+      const abs = path.join(dir, entry.name);
+      if (skip.has(abs)) continue;
+      if (entry.isDirectory()) {
+        if (!entry.name.startsWith('.') && !SKIPPED_DIRS.has(entry.name) && !TEST_DIR.test(entry.name)) pending.push(abs);
+      } else if (entry.isFile() && JS_EXTENSIONS.has(path.extname(entry.name)) && !isNonAppFile(entry.name)) {
+        found.push(abs);
+      }
+    }
+  }
+  return found;
 }
 
 async function runCheck(config: CheckedConfig, artifact: string, baselineDir: string): Promise<StaleBuild | undefined> {
@@ -617,7 +678,7 @@ async function runCheck(config: CheckedConfig, artifact: string, baselineDir: st
       const files = await discoverTestFiles(allTestMatchPatterns(config), rootDir);
       const { testFileModules } = await import('./network-api-scan.js');
       const modules = await testFileModules(files).catch(() => files);
-      return new Set([...files, ...testSideModules(root, files, modules)].map((f) => path.resolve(f)));
+      return new Set([...files, ...await testSideModules(root, files, modules, skipDirs)].map((f) => path.resolve(f)));
     },
   });
 }
