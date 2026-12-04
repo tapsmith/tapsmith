@@ -1095,7 +1095,8 @@ export async function openDeviceSession(
     try {
       ({ appLaunchedFresh } = await startAgentWithRetry(
         startAgent,
-        (err) => progress(`agent startup failed, retrying once: ${err instanceof Error ? err.message : String(err)}`),
+        // A progress line is one line: the whole message comes with the final failure.
+        (err) => progress(`agent startup failed, retrying once: ${(err instanceof Error ? err.message : String(err)).split('\n')[0]}`),
         { delayMs: AGENT_START_RETRY_DELAY_MS },
       ));
     } catch (err) {
@@ -1153,7 +1154,7 @@ export async function openDeviceSession(
     // launch on a cold emulator triggers JIT compilation and DEX optimization
     // that makes the first few tests unreasonably slow or time out.
     if (opts.freshDevice && config.package) {
-      progress('warming up fresh emulator');
+      progress(`warming up fresh ${config.platform === 'ios' ? 'simulator' : 'emulator'}`);
       await device.waitForIdle(WARMUP_IDLE_TIMEOUT_MS);
       await device.terminateApp(config.package);
       session.prepared = await launchConfiguredApp(session.context, 'emulator warmup launch');

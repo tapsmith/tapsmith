@@ -1843,7 +1843,8 @@ async function provisionPerProjectDevices(
     ? Promise.reject(alreadyFailed.get(entry.signature))
     : provisionBucket(entry, progress))));
   const { deviceTargetLabel, isProgrammingError, noTargetCouldStart, targetStartNotice, targetStartWarning } = await import('./dispatcher.js');
-  const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+  const { startFailureMessage } = await import('./start-failure.js');
+  const messageOf = startFailureMessage;
   // A bug in Tapsmith surfaces as itself, with its stack.
   const bug = settled.find((r): r is PromiseRejectedResult => r.status === 'rejected' && isProgrammingError(r.reason));
   if (bug) throw bug.reason;
@@ -3529,7 +3530,9 @@ main().catch(async (err) => {
     isLaunchFailure = isLaunchSetupError(err);
   } catch { /* dispatcher not loaded — fall through */ }
 
-  const message = err instanceof Error ? err.message : String(err);
+  // A gRPC status (a daemon call that timed out under load) in words (PILOT-1591).
+  const { startFailureMessage } = await import('./start-failure.js');
+  const message = startFailureMessage(err);
   if (isLaunchFailure) {
     // What a ✗ launch row already showed is not repeated (PILOT-569).
     // Only the headline: the lines under it name each worker or target, and
