@@ -718,15 +718,18 @@ for a Node version other than the runner's default):
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
-
-      - name: Run tests
-        run: bunx tapsmith test
 ```
+
+Keep your existing test step where it is, after the app build and emulator setup, and only change
+its command: set `script` in the `android-emulator-runner` step to `bunx tapsmith test`, and in
+the iOS workflow replace `npx tapsmith test` in the `Run Tapsmith tests` step with
+`bunx tapsmith test`.
 
 `bun install` prints `Blocked 1 postinstall` for `protobufjs`. That is harmless: its script only
 prints an advisory, so there is no need for `bun pm trust` or `trustedDependencies` (see
 [Package manager notes](getting-started.md#bun-blocked-1-postinstall)). In the iOS workflow, the
-same two steps replace `npm ci`. To cache Bun's downloads, point `actions/cache` at `~/.bun/install/cache`
+same two steps replace `npm ci`. If a `setup-node` step stays (for a specific Node version), remove
+its `cache: "npm"` input, which fails without an npm lockfile; otherwise remove `setup-node`. To cache Bun's downloads, point `actions/cache` at `~/.bun/install/cache`
 keyed on `bun.lock`.
 
 ### Caching
