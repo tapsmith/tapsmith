@@ -409,6 +409,26 @@ describe('checkStaleBuild', () => {
     expect(await checkStaleBuild(config(root, apk), { ci: false, baselineDir: BASELINES })).toBeUndefined();
   });
 
+  it('leaves out screen objects that a non-test file in the test folder imports', async () => {
+    const { root, apk } = expoApp();
+    write(path.join(root, 'tests', 'login.test.ts'), AFTER, "import { S } from '../screens/s';\nS;\n");
+    write(path.join(root, 'tests', 'global-setup.ts'), BEFORE, "import { S } from '../screens/s';\nS;\n");
+    write(path.join(root, 'screens', 's.ts'), AFTER, 'export const S = 1;\n');
+    expect(await checkStaleBuild(config(root, apk), { ci: false, baselineDir: BASELINES })).toBeUndefined();
+  });
+
+  it('still leaves out screen objects in an app of a couple of thousand modules', async () => {
+    const { root, apk } = expoApp();
+    write(path.join(root, 'tests', 'login.test.ts'), AFTER, "import { S } from '../screens/s';\nS;\n");
+    write(path.join(root, 'screens', 's.ts'), AFTER, 'export const S = 1;\n');
+    for (let i = 0; i < 2000; i++) {
+      write(path.join(root, 'src', `m${i}.ts`), BEFORE, i > 0 ? `import { v${i - 1} } from './m${i - 1}';\nexport const v${i} = v${i - 1};\n` : 'export const v0 = 0;\n');
+    }
+    const started = Date.now();
+    expect(await checkStaleBuild(config(root, apk), { ci: false, baselineDir: BASELINES })).toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(3500);
+  }, 20_000);
+
   it('still counts a helper when the app code cannot be read, rather than hide a change', async () => {
     const { root, apk } = expoApp();
     write(path.join(root, 'tests', 'login.test.ts'), AFTER, "import { S } from '../screens/s';\nS;\n");

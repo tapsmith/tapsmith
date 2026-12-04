@@ -606,16 +606,11 @@ async function testSideModules(root: string, testFiles: string[], modules: strin
   const changed = new Set(candidates.map((c) => path.resolve(c)));
   const others = modules.map((m) => path.resolve(m)).filter((m) => !tests.has(m) && isInside(root, m));
   if (!others.some((m) => changed.has(m))) return folderSide;
-  let timer: NodeJS.Timeout | undefined;
   try {
-    const roots = (await appScripts(root, skipDirs)).filter((f) => !tests.has(f) && !others.includes(f));
+    const roots = (await appScripts(root, skipDirs)).filter((f) => !tests.has(f) && !others.includes(f) && !inTestFolder(f));
     const { localImportGraph } = await import('./network-api-scan.js');
     // Advice must not hold up a run: give up (and warn, as before) past a few seconds.
-    const timeout = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('import graph timed out')), IMPORT_GRAPH_MS);
-      timer.unref();
-    });
-    const graph = await Promise.race([localImportGraph(roots), timeout]);
+    const graph = await localImportGraph(roots, IMPORT_GRAPH_MS);
     const reached = new Set<string>(roots);
     const pending = [...roots];
     while (pending.length > 0) {
@@ -629,8 +624,6 @@ async function testSideModules(root: string, testFiles: string[], modules: strin
     return [...folderSide, ...others.filter((m) => !reached.has(m))];
   } catch {
     return folderSide;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
