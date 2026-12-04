@@ -236,8 +236,8 @@ your Mac's network address, so it must be on the same network. A Debug build wit
 `expo-dev-client` finds Metro by itself, so on a physical Android device run
 `adb reverse tcp:8081 tcp:8081` first.
 
-Checked with Debug builds on Expo SDK 54 to 58 and on bare React Native 0.88, on an Android 16 emulator and an
-iOS 26.1 simulator. The physical-device connections (`adb reverse`, the Mac's network address) have not been
+Checked with Debug builds on Expo SDK 54 to 58 and on bare React Native 0.88, on an Android 16 emulator and
+iOS 26.1 and 26.4 simulators. The physical-device connections (`adb reverse`, the Mac's network address) have not been
 checked on hardware yet.
 
 If Metro is not running, the run stops with an error that names the screen the app is
@@ -347,6 +347,11 @@ Tapsmith handles it as above. Set `showMenuAtLaunch` to `false` along with it: o
 dev menu opens over a cleared app, because the saved setting that keeps it closed is cleared too. Tapsmith
 closes a menu it sees, which loads the app a second time, but one that opens just after the app
 has drawn stays up and the test fails.
+On Expo SDK 56 for iOS, set all three: with `defaultLaunchURL` alone, the dev menu or its first-run
+sheet opens over a cleared app, and the second load Tapsmith starts to close it ended in a native
+crash of the app (in React Native's JavaScript runtime) in most runs on a simulator. With
+`showMenuAtLaunch: false` and `skipOnboarding: true` as above, a cleared app loads once and Tapsmith
+opens no link. SDK 57 did not crash either way.
 The default `launchMode` (`"most-recent"`) reopens the last server on a relaunch, but a clear
 removes that record, so on its own it does not avoid the launcher.
 
