@@ -227,7 +227,7 @@ export const IOS_LABEL_FIELD_TYPES: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * The name getByLabel finds an iOS date picker by (PILOT-1590): its own label
+ * The name getByLabel finds an iOS date picker by: its own label
  * with `.labelsHidden()`, else the caption the agent found before it
  * (`tapsmith-label`). Empty for any other node, and for a date picker with
  * neither, which no label reaches.
