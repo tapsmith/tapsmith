@@ -748,6 +748,8 @@ See also: [`device.unroute()`](#deviceunrouteurl-handler-promisevoid), [`device.
 - `handler`: `(route: Route) => Promise<void> | void` — handler that decides how to handle the request
 - `options.times?`: `number` — how many times to intercept (then auto-remove)
 
+**Routes cannot intercept HTTPS on a device that doesn't trust Tapsmith's CA**: an Android emulator on a Google Play system image (no `adb root`; use a Google APIs image, `npx tapsmith create-avd` makes one), or an iOS simulator where installing the CA failed. `route()` still registers there, but a pattern that isn't an explicit `http://` URL adds a warning to the test result saying so, and when such a test fails with its routes unfired, the failure message names the cause too. See [Android emulator image requirements](network.md#android-emulator-image-requirements).
+
 ```ts
 await device.route('**/api/posts*', async (route) => {
   await route.fulfill({ json: [{ id: 1, title: 'Mocked' }] })

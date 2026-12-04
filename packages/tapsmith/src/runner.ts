@@ -62,6 +62,7 @@ import { TlsRejectWarnings, osServiceTlsRejectNote, tlsRejectWarning } from './t
 import { loopbackCaptureWarning, loopbackUnfiredRouteReason } from './loopback-capture-warning.js';
 import { defineStandIns, notSupportedYet } from './not-supported.js';
 import { captureFailureNotice } from './capture-warnings.js';
+import { HTTPS_PASSTHROUGH_ROUTE_CAUSE, addHttpsPassthroughHint } from './https-passthrough-notice.js';
 import { addStaleBuildHint, checkStaleBuilds, markStaleBuildWarningShown, pendingStaleBuildWarning, type CheckedConfig, type StaleBuild } from './stale-build.js';
 
 // ─── Trace Device Info ───
@@ -512,9 +513,18 @@ function _warnUnfiredRoutes(
     appTrafficSeen: boolean | undefined;
     /** Loopback servers the app connected to, which capture cannot see (PILOT-320). */
     loopbackDestinations: string[];
+    /** The device passes all its HTTPS through uncaptured (no trusted CA), whether or not the proxy saw a host. */
+    httpsPassthroughDevice: boolean;
   },
 ): void {
   const possible: string[] = [];
+  // A property of the device, not of what this test happened to send: named
+  // first, and even when the proxy saw no request at all.
+  if (reasons.httpsPassthroughDevice && reasons.passthroughHosts.length === 0) {
+    possible.push(
+      `${HTTPS_PASSTHROUGH_ROUTE_CAUSE} (if the app's request is HTTPS, this is why the routes did not fire)`,
+    );
+  }
   if (reasons.loopbackDestinations.length > 0) {
     possible.push(loopbackUnfiredRouteReason(reasons.loopbackDestinations));
   }
@@ -3994,7 +4004,12 @@ async function runSuiteContext(
           // An early request already explains an empty test capture.
           appTrafficSeen: captured ? earlyRequests.length > 0 || appTrafficInTest.get(d) === true : undefined,
           loopbackDestinations: [...(loopbackDestinations.get(d) ?? [])].sort(),
+          httpsPassthroughDevice: d._networkHttpsPassthrough === true,
         });
+        // The failure itself says it too, not only the warning above it.
+        if (d._networkHttpsPassthrough === true) {
+          addHttpsPassthroughHint(error, devices.length > 1 ? d._traceDeviceId : undefined);
+        }
       }
 
       // Stop video recording and decide whether to keep the MP4 (PILOT-114).

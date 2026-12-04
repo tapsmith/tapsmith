@@ -51,6 +51,8 @@ import {
   currentRouteScope,
 } from './network.js';
 import { WebViewHandle } from './webview-handle.js';
+import { noteActionWarning } from './action-warnings.js';
+import { httpsPassthroughRouteWarning, routeMayMatchHttps } from './https-passthrough-notice.js';
 import { hierarchyShowsAppWebView } from './trace-viewer/components/hierarchy-utils.js';
 import type { WebKitInspectorClient } from './webkit-inspector.js';
 import type { Platform } from './config.js';
@@ -1665,6 +1667,11 @@ export class Device {
     }
     await this._ensureRouteManager().addRoute(url, handler, options);
     this._routeRegistrations++;
+    // A device that passes HTTPS through cannot fire this route for an HTTPS
+    // request, and nothing else says so until the test has failed.
+    if (this._networkHttpsPassthrough && routeMayMatchHttps(url)) {
+      noteActionWarning(this._client, httpsPassthroughRouteWarning(formatPattern(url)));
+    }
     this._routeRegistrationLog.push({
       pattern: formatPattern(url),
       registeredAtMs: Date.now(),

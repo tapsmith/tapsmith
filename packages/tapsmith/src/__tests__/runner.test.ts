@@ -1313,6 +1313,41 @@ describe('runner execution', () => {
         }
       });
 
+      // A Play-image emulator tunnels all HTTPS: the cause is named even when
+      // the proxy saw no host, and it is part of the failure itself.
+      it('names a device that passes HTTPS through, with no request seen, in the warning and the error', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const device = makeOnDemandDevice({ handled: 0 });
+        device._networkHttpsPassthrough = true;
+        try {
+          const result = await runBody('mocks on a play image', failAfter(() => device.route()), [{ name: 'device-1', device }]);
+          const warnings = routeWarnings(warn);
+          expect(warnings).toHaveLength(1);
+          expect(warnings[0]).toContain('Possible reasons: (1) HTTPS on this device is passed through the network proxy uncaptured');
+          expect(warnings[0]).toContain('Google APIs image');
+          expect(warnings[0]).toContain('saw no request from the app');
+          const message = result.tests[0].error?.message ?? '';
+          expect(message).toContain('Order Confirmed not visible');
+          expect(message).toContain('registered device.route() handlers and none fired. HTTPS on this device is passed through');
+          expect(message).toContain('npx tapsmith create-avd');
+          expect(message.match(/none fired/g)).toHaveLength(1);
+        } finally {
+          warn.mockRestore();
+        }
+      });
+
+      it('does not name passthrough for a device that decrypts HTTPS', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const device = makeOnDemandDevice({ handled: 0 });
+        try {
+          const result = await runBody('mocks on a capable device', failAfter(() => device.route()), [{ name: 'device-1', device }]);
+          expect(routeWarnings(warn).join('\n')).not.toContain('does not trust');
+          expect(result.tests[0].error?.message).not.toContain('create-avd');
+        } finally {
+          warn.mockRestore();
+        }
+      });
+
       // PILOT-320: an iOS simulator app calling localhost goes around every
       // capture route; the daemon noticed the connection.
       it('names a loopback server the app talked to when routes never fire, and warns on the result', async () => {
