@@ -7,6 +7,8 @@ import { describeGrpcStatus, startFailureMessage } from '../start-failure.js';
 const DEADLINE = '4 DEADLINE_EXCEEDED: Deadline exceeded after 76.213s,metadata filters: 0.001s,LB pick: 0.001s,remote_addr=127.0.0.1:50052';
 const busy = () => ({ load: 612.7, cpus: 10 });
 const idle = () => ({ load: 1.2, cpus: 10 });
+const NEXT_STEP = 'If it keeps happening, run with TAPSMITH_DAEMON_LOG=daemon.log to see what it was doing.';
+const IDLE_76 = `Tapsmith's daemon did not answer within 76 s. ${NEXT_STEP}`;
 
 describe('describeGrpcStatus', () => {
   it('says a deadline in words, with the busy machine leading the advice', () => {
@@ -19,16 +21,16 @@ describe('describeGrpcStatus', () => {
   });
 
   it('names no load on a machine that is not short of CPU', () => {
-    expect(describeGrpcStatus(DEADLINE, idle)).toBe("Tapsmith's daemon did not answer within 76 s.");
+    expect(describeGrpcStatus(DEADLINE, idle)).toBe(`${IDLE_76}`);
   });
 
   it('says "in time" when the deadline text carries no duration', () => {
-    expect(describeGrpcStatus('4 DEADLINE_EXCEEDED: Deadline exceeded', idle)).toBe("Tapsmith's daemon did not answer in time.");
+    expect(describeGrpcStatus('4 DEADLINE_EXCEEDED: Deadline exceeded', idle)).toBe(`Tapsmith's daemon did not answer in time. ${NEXT_STEP}`);
   });
 
   it('keeps the label in front of a status inside a labelled line, and the later lines', () => {
     expect(describeGrpcStatus(`Worker 1 (SIM-1): ${DEADLINE}\n  Log: /tmp/x.log`, idle))
-      .toBe("Worker 1 (SIM-1): Tapsmith's daemon did not answer within 76 s.\n  Log: /tmp/x.log");
+      .toBe(`Worker 1 (SIM-1): ${IDLE_76}\n  Log: /tmp/x.log`);
   });
 
   it('says an unreachable daemon in words and keeps what gRPC said about the connection', () => {
@@ -45,7 +47,7 @@ describe('describeGrpcStatus', () => {
 describe('startFailureMessage', () => {
   it('reads the message of an Error and of anything else', () => {
     expect(startFailureMessage(Object.assign(new Error(DEADLINE), { code: 4 }), idle))
-      .toBe("Tapsmith's daemon did not answer within 76 s.");
+      .toBe(IDLE_76);
     expect(startFailureMessage('boom', idle)).toBe('boom');
   });
 });

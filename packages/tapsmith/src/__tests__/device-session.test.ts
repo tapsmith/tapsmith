@@ -640,6 +640,7 @@ describe('openDeviceSession phases (the sequential CLI\'s step rows)', () => {
   // PILOT-1591: the ✗ row a slow start ends on showed gRPC's status text.
   it('says a gRPC deadline in words on the failing phase, and keeps it in the error for the retry checks', async () => {
     const seen = phases();
+    const lines: string[] = [];
     const deadline = '4 DEADLINE_EXCEEDED: Deadline exceeded after 240.004s,metadata filters: 0.001s,remote_addr=127.0.0.1:50052';
     const Device = await mockedDevice();
     Device.mockImplementationOnce(function (this: unknown, ...args: unknown[]) {
@@ -650,8 +651,14 @@ describe('openDeviceSession phases (the sequential CLI\'s step rows)', () => {
     await expect(openDeviceSession(
       { name: 'device-1', serial: 'emulator-5554', daemonAddress: 'localhost:50052' },
       makeConfig(),
-      { claimSession: SESSION, startNetworkProxy: false, label: 'Device', onPhase: (p, s, d) => seen.push([p, s, d]) },
+      {
+        claimSession: SESSION, startNetworkProxy: false, label: 'Device',
+        onPhase: (p, s, d) => seen.push([p, s, d]), onProgress: (m) => lines.push(m),
+      },
     )).rejects.toThrow('4 DEADLINE_EXCEEDED');
+    // The retry's progress line is in words too.
+    expect(lines.find((m) => m.startsWith('agent startup failed, retrying once: ')))
+      .toMatch(/^agent startup failed, retrying once: Tapsmith's daemon did not answer within 240 s\./);
     const [step, state, detail] = seen.at(-1)!;
     expect([step, state]).toEqual(['agent', 'fail']);
     expect(detail).toMatch(/^Tapsmith's daemon did not answer within 240 s\./);

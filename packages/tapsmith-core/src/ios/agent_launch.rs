@@ -1636,8 +1636,8 @@ fn agent_start_timeout_message(
     let advice = if xcodebuild_reported_error(out_lines) || xcodebuild_reported_error(err_lines) {
         "which reported an error (below): check that the XCUITest bundle is built correctly."
     } else {
-        "which reported no error, so the start was slow or stuck: see \
-         https://tapsmith.dev/guides/debugging/#timed-out-waiting-for-ios-agent-to-start"
+        "which reported no error, so the start was slow or stuck (see \
+         https://tapsmith.dev/guides/debugging/#timed-out-waiting-for-ios-agent-to-start)."
     };
     format!(
         "Timed out waiting for iOS agent to start on {target_kind} {udid} after 150s. \

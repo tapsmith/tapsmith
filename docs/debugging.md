@@ -348,7 +348,7 @@ Error: 14 UNAVAILABLE: failed to connect to all addresses
 ### Timed out waiting for iOS agent to start
 
 ```
-Timed out waiting for iOS agent to start on simulator 6CBAE0DB-… after 150s. Killed xcodebuild, which reported no error, so the start was slow or stuck: see … The machine is busy (load average 612.7 on 10 CPUs), which slows every step of starting the agent, and it did not start in 2 attempts: run fewer workers or close other heavy work (on CI, use a larger runner or run fewer jobs on it).
+Timed out waiting for iOS agent to start on simulator 6CBAE0DB-… after 150s. Killed xcodebuild, which reported no error, so the start was slow or stuck (see …). The machine is busy (load average 612.7 on 10 CPUs), which slows every step of starting the agent, and it did not start in 2 attempts: run fewer workers or close other heavy work (on CI, use a larger runner or run fewer jobs on it).
   Last ping: Failed to connect to agent socket: Connection refused (os error 61)
   xcodebuild output (last lines):
   Command line invocation: …

@@ -2099,7 +2099,7 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
           detail: `Skipping ${serial}: ${reasonText}`,
           progress: { done: readyWorkerCount, total: numWorkers },
         });
-        const message = `Skipping device ${serial}: ${reasonText}.`;
+        const message = `Skipping device ${serial}: ${reasonText.replace(/\.$/, '')}.`;
         if (launchProgress) launchProgress.note(message);
         else console.error(`${YELLOW}${message}${RESET}`);
         const bucket = ctx.bucketByDevice?.get(serial);
@@ -2727,7 +2727,7 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
       throw (settled.find((r): r is PromiseRejectedResult => r.status === 'rejected')?.reason ?? new Error('no worker started'));
     }
     for (const r of settled) {
-      if (r.status === 'rejected') console.error(`${YELLOW}Skipping a device of ${deviceTargetLabel(signature)}: ${startFailureMessage(r.reason)}.${RESET}`);
+      if (r.status === 'rejected') console.error(`${YELLOW}Skipping a device of ${deviceTargetLabel(signature)}: ${startFailureMessage(r.reason).replace(/\.$/, '')}.${RESET}`);
     }
     assignWorkerDisplayNames();
     broadcast(workersInfoMessage());

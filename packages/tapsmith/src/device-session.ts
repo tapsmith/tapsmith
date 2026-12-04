@@ -47,7 +47,7 @@ import { timingLog } from './timing-log.js';
 import { resolveAppArtifact } from './app-artifact.js';
 import { installedApkStamp, installedSimulatorAppStamp, localBuildStamp } from './build-stamp.js';
 import { verifiedBuilds } from './installed-builds.js';
-import { describeGrpcStatus } from './start-failure.js';
+import { describeGrpcStatus, startFailureMessage } from './start-failure.js';
 import { awaitDaemonStart, captureDaemonOutput, daemonStartFailure, spawnDaemonBinary, type DaemonStartFailed, type DaemonStartOutcome } from './daemon-start.js';
 import { DaemonClaimedError, claimDeviceOrThrow, daemonDriverElsewhere, releaseDeviceClaim, type SessionIdentity } from './device-claims.js';
 
@@ -965,7 +965,7 @@ export async function openDeviceSession(
             if (Date.now() - unreachableSince >= DEVICE_SELECT_UNREACHABLE_GRACE_MS) throw new Error(unreachable);
           }
         }
-        progress(`device selection failed transiently, retrying: ${message}`);
+        progress(`device selection failed transiently, retrying: ${describeGrpcStatus(message)}`);
       },
     );
 
@@ -1097,7 +1097,7 @@ export async function openDeviceSession(
       ({ appLaunchedFresh } = await startAgentWithRetry(
         startAgent,
         // A progress line is one line: the whole message comes with the final failure.
-        (err) => progress(`agent startup failed, retrying once: ${(err instanceof Error ? err.message : String(err)).split('\n')[0]}`),
+        (err) => progress(`agent startup failed, retrying once: ${startFailureMessage(err).split('\n')[0]}`),
         { delayMs: AGENT_START_RETRY_DELAY_MS },
       ));
     } catch (err) {
@@ -1155,10 +1155,11 @@ export async function openDeviceSession(
     // launch on a cold emulator triggers JIT compilation and DEX optimization
     // that makes the first few tests unreasonably slow or time out.
     if (opts.freshDevice && config.package) {
-      progress(`warming up fresh ${config.platform === 'ios' ? 'simulator' : 'emulator'}`);
+      const fresh = config.platform === 'ios' ? 'simulator' : 'emulator';
+      progress(`warming up fresh ${fresh}`);
       await device.waitForIdle(WARMUP_IDLE_TIMEOUT_MS);
       await device.terminateApp(config.package);
-      session.prepared = await launchConfiguredApp(session.context, 'emulator warmup launch');
+      session.prepared = await launchConfiguredApp(session.context, `${fresh} warmup launch`);
       await device.waitForIdle(WARMUP_IDLE_TIMEOUT_MS);
     }
 
