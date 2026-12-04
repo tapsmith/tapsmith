@@ -260,6 +260,28 @@ describe('runVerify() outcome by what the run executed', () => {
       expect(args).toContain('--project=ios');
     });
 
+    it('does not report a project with no test files as verified', async () => {
+      withProjects();
+      fs.rmSync(path.join(dir, 'ios', 'example.test.ts'));
+      childReports(['passed']);
+      await runVerify({ json: true, project: ['android', 'ios'] });
+      expect(jsonOut().error).toMatchObject({ code: 'NO_TESTS_RAN', message: expect.stringContaining('project "ios" has no test files') });
+      expect(spawnSyncMock.calls).toEqual([]);
+    });
+
+    it('names every file it ran when several projects are verified', async () => {
+      withProjects();
+      childReports(['passed', 'passed']);
+      await runVerify({ json: true, project: ['android', 'ios'] });
+      expect(jsonOut().testFile).toBe(`${path.join('android', 'example.test.ts')}, ${path.join('ios', 'example.test.ts')}`);
+    });
+
+    it('accepts --project default on a config without projects, as tapsmith test does', async () => {
+      childReports(['passed']);
+      await runVerify({ json: true, project: ['default'] });
+      expect(jsonOut()).toMatchObject({ ok: true });
+    });
+
     it('refuses an unknown project with a BAD_ARGS error that lists the real ones', async () => {
       withProjects();
       await runVerify({ json: true, project: ['web'] });

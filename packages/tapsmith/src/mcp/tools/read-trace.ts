@@ -8,7 +8,7 @@ import {
   clipText, MCP_IMAGE_BUDGET_BYTES, MCP_TEXT_BUDGET_BYTES, serializedTextBytes, truncateMiddle,
 } from '../response-limits.js';
 import { screenEntries } from '../failure-screen.js';
-import { failedStepHierarchy, primaryError, type TraceEvent } from './trace-utils.js';
+import { failedStepHierarchy, isKnownLogNoise, primaryError, type TraceEvent } from './trace-utils.js';
 
 /**
  * One step value (an error, an expected or actual value) as shown. Errors can
@@ -20,22 +20,6 @@ const LOG_LINE_CHARS = 500;
 /** Most entries of the failed step's screen the result lists. */
 const SCREEN_ENTRIES_SHOWN = 60;
 const SCREEN_ENTRY_CHARS = 120;
-/**
- * Device log lines the default `errors` level drops: React Native and Android
- * framework chatter that is logged at warn level on every run and
- * says nothing about the test. `all` still shows them.
- */
-const KNOWN_LOG_NOISE: readonly RegExp[] = [
-  /\bFrameTracker\b/,
-  /\bMissed SF frame\b/,
-  // Stored as `[tag] message` (device.ts), not logcat's `tag: message`.
-  /\bViewManagerPropertyUpdater\b.*Could not find generated setter/,
-];
-
-function isKnownLogNoise(message: unknown): boolean {
-  const text = String(message ?? '');
-  return KNOWN_LOG_NOISE.some((re) => re.test(text));
-}
 /**
  * Most of the text budget the device logs may take. They come after the
  * steps, so left to the response boundary a long log section would fill the

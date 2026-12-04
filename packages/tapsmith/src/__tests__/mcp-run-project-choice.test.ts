@@ -279,6 +279,13 @@ describe('tapsmith_run_tests with no files', () => {
     expect(runs).toEqual([]);
   });
 
+  it('refuses a dependent project even with a test filter', async () => {
+    const { dispatcher, runs } = makeDispatcher(WITH_SETUP);
+    const res = await runTool(dispatcher)({ project: 'authenticated', test: 'login' }, extra);
+    expect(res.isError).toBe(true);
+    expect(runs).toEqual([]);
+  });
+
   it('refuses a test filter over projects with dependencies rather than skipping the setup', async () => {
     const { dispatcher, runs } = makeDispatcher(WITH_SETUP);
     const res = await runTool(dispatcher)({ test: 'login' }, extra);

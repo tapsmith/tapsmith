@@ -53,6 +53,22 @@ function parseMetadata(metadataJson: string | undefined): TraceMetadata {
   }
 }
 
+/**
+ * Device log lines at warn or error level that React Native and Android log on
+ * every run and that say nothing about a test. They are stored as
+ * `[tag] message` (device.ts), so the patterns match that form.
+ */
+const KNOWN_LOG_NOISE: readonly RegExp[] = [
+  /\bFrameTracker\b/,
+  /\bMissed SF frame\b/,
+  /\bViewManagerPropertyUpdater\b.*Could not find generated setter/,
+];
+
+export function isKnownLogNoise(message: unknown): boolean {
+  const text = String(message ?? '');
+  return KNOWN_LOG_NOISE.some((re) => re.test(text));
+}
+
 /** The line the runner puts between the error a test stopped on and the soft or unhandled errors it appends. */
 const ADDITIONALLY = '\n\n--- Additionally ---\n';
 
@@ -141,7 +157,8 @@ export function readTraceSummary(tracePath: string, maxSteps = 10): TraceSummary
       // Extract error/warn device logs (capped)
       const maxDeviceLogs = 20;
       const deviceLogEvents = events.filter(
-        (e) => e.type === 'console' && e.source === 'device' && (e.level === 'error' || e.level === 'warn'),
+        (e) => e.type === 'console' && e.source === 'device' && (e.level === 'error' || e.level === 'warn')
+          && !isKnownLogNoise(e.message),
       );
       const deviceLogTail = deviceLogEvents.slice(-maxDeviceLogs);
       for (const ev of deviceLogTail) {

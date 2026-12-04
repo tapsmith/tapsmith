@@ -282,7 +282,11 @@ export async function runVerify(args: VerifyArgs): Promise<void> {
     }
 
     const { discoverTestFiles } = await import('./test-file-discovery.js');
-    const selected = args.project && args.project.length > 0 ? args.project : undefined;
+    // `default` names the project a config without `projects` runs as, which
+    // `tapsmith test --project default` accepts: it selects nothing here.
+    const noProjects = !config.projects || config.projects.length === 0;
+    const requested = args.project && args.project.length > 0 ? args.project : undefined;
+    const selected = requested && noProjects && requested.every((n) => n === 'default') ? undefined : requested;
     let testFiles: string[];
     // One example test per selected project: a file stands in only for the
     // projects that discover it, so projects with their own files each need theirs.
@@ -308,6 +312,15 @@ export async function runVerify(args: VerifyArgs): Promise<void> {
       const found = await Promise.all(projects
         .filter((p) => selected.includes(p.name))
         .map((p) => discoverTestFiles(p.testMatch, config.rootDir, p.testIgnore)));
+      // A selected project with no test files would be skipped while the others
+      // pass: say so rather than report a setup it never ran as verified.
+      const empty = projects.filter((p) => selected.includes(p.name)).filter((_, i) => found[i].length === 0).map((p) => p.name);
+      if (empty.length > 0) {
+        emitError(args.json, 'NO_TESTS_RAN',
+          `No tests ran: ${empty.length === 1 ? `project "${empty[0]}" has` : `projects ${empty.map((n) => `"${n}"`).join(', ')} have`} no test files`,
+          'Add a test the project\'s testMatch covers (run `tapsmith test --list --project <name>` to check), or drop it from --project');
+        return;
+      }
       testFiles = [...new Set(found.flat())].sort();
       projectTargets = [...new Set(found.flatMap((files) => pickVerifyTarget(files) ?? []))];
     } else {
@@ -345,11 +358,12 @@ export async function runVerify(args: VerifyArgs): Promise<void> {
         target = scaffolded.file;
       }
 
-      if (!args.json) {
-        console.log(`Verifying setup with ${path.relative(config.rootDir, target)} ...`);
-      }
-
       const targets = scaffolded || projectTargets.length === 0 ? [target] : projectTargets;
+      // Every file the run was given, as named in the output.
+      const targetLabel = targets.map((t) => path.relative(config.rootDir, t)).join(', ');
+      if (!args.json) {
+        console.log(`Verifying setup with ${targetLabel} ...`);
+      }
       const child = spawnSync(process.execPath, [
         process.argv[1], 'test', ...targets, '--reporter', 'json',
         // = form: a path that starts with "-" would read as a flag.
@@ -368,7 +382,7 @@ export async function runVerify(args: VerifyArgs): Promise<void> {
       if (child.error || !fs.existsSync(resultsFile)) {
         const refusal = child.error
           ? undefined
-          : grepRefusalError(child.stderr?.toString(), path.relative(config.rootDir, target), scaffolded !== undefined);
+          : grepRefusalError(child.stderr?.toString(), targetLabel, scaffolded !== undefined);
         if (refusal) {
           emitError(args.json, 'NO_TESTS_RAN', refusal.message, refusal.fix);
           return;
@@ -394,7 +408,7 @@ export async function runVerify(args: VerifyArgs): Promise<void> {
         return;
       }
       const summary = summarizeVerifyReport(report);
-      const testFile = path.relative(config.rootDir, target);
+      const testFile = targetLabel;
       const noTests = noTestsRanError(summary, testFile, scaffolded !== undefined);
       if (noTests) {
         emitError(args.json, 'NO_TESTS_RAN', noTests.message, noTests.fix);

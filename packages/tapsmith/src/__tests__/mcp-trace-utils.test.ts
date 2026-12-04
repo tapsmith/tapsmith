@@ -186,3 +186,21 @@ describe('readTraceSummary()', () => {
     });
   });
 });
+
+describe('readTraceSummary() device logs', () => {
+  it('leaves known framework noise out of the failure details', () => {
+    const events = [
+      { type: 'action', action: 'tap' },
+      { type: 'console', source: 'device', level: 'warn', message: '[FrameTracker] Missed SF frame' },
+      { type: 'console', source: 'device', level: 'warn', message: '[ViewManagerPropertyUpdater] Could not find generated setter for class x.View' },
+      { type: 'console', source: 'device', level: 'error', message: '[ReactNativeJS] real error' },
+    ];
+    const zip = path.join(os.tmpdir(), `test-trace-noise-${Date.now()}-${Math.random()}.zip`);
+    fs.writeFileSync(zip, zipSync({ 'trace.json': new TextEncoder().encode(events.map((e) => JSON.stringify(e)).join('\n')) }));
+    try {
+      expect(readTraceSummary(zip)!.deviceLogs).toEqual(['[ERROR] [ReactNativeJS] real error']);
+    } finally {
+      fs.unlinkSync(zip);
+    }
+  });
+});
