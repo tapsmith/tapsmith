@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { EXAMPLE_TEST_PATH, GENERATED_TEST_MATCH, androidEmulatorCaptureLine, avdPickerChoices, normalizeTypedPath, typedBuildPath, validateBuildPath, generateConfig, generatedProjects, generateExampleTest, iosSimulatorCaptureLine, networkCaptureDefault, platformPrompt, withTerminalRows, placeholderKeys, placeholderNextStep, platformsToWrite, runInit, wizardNextSteps } from '../init.js';
+import { EXAMPLE_TEST_PATH, GENERATED_TEST_MATCH, androidEmulatorCaptureLine, avdPickerChoices, normalizeTypedPath, typedBuildPath, validateBuildPath, generateConfig, generatedProjects, generateExampleTest, iosSimulatorCaptureLine, networkCaptureDefault, platformPrompt, withTerminalSize, placeholderKeys, placeholderNextStep, platformsToWrite, runInit, wizardNextSteps } from '../init.js';
 import type { EnvScan } from '../env-scan.js';
 import type { AndroidConfig, IosConfig, Platform } from '../init.js';
 import { platformlessIosFields } from '../doctor.js';
@@ -992,17 +992,18 @@ describe('runInit() in a coding agent\'s shell', () => {
   }, 60_000);
 });
 
-describe('withTerminalRows() (a terminal that reports no rows)', () => {
+describe('withTerminalSize() (a terminal that reports no size)', () => {
   const question = { type: 'multiselect', message: 'Which platform(s) will you test?' };
 
-  it('gives enquirer a row count when the terminal reports 0 or none', () => {
-    expect(withTerminalRows(question, 0)).toMatchObject({ ...question, rows: 24 });
-    expect(withTerminalRows(question, undefined)).toMatchObject({ ...question, rows: 24 });
+  it('gives enquirer rows and columns when the terminal reports 0 or none', () => {
+    expect(withTerminalSize(question, { rows: 0, columns: 0 })).toMatchObject({ ...question, rows: 24, columns: 80 });
+    expect(withTerminalSize(question, {})).toMatchObject({ ...question, rows: 24, columns: 80 });
+    expect(withTerminalSize(question, { rows: 45, columns: 0 })).toEqual({ ...question, columns: 80 });
   });
 
-  it('leaves a sized terminal, and a question that sets its own rows, alone', () => {
-    expect(withTerminalRows(question, 45)).toBe(question);
-    const own = { ...question, rows: 8 };
-    expect(withTerminalRows(own, 0)).toBe(own);
+  it('leaves a sized terminal, and a question that sets its own size, alone', () => {
+    expect(withTerminalSize(question, { rows: 45, columns: 140 })).toBe(question);
+    const own = { ...question, rows: 8, columns: 60 };
+    expect(withTerminalSize(own, { rows: 0, columns: 0 })).toBe(own);
   });
 });

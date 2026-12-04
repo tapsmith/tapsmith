@@ -3047,6 +3047,7 @@ async function runSuiteContext(
     let firstFailureOnKeptScreens: boolean | undefined;
     let lastAttemptOnKeptScreens = false;
     let lastAttemptCarriedOverState = false;
+    let firstFailureCarriedOverState: boolean | undefined;
     // What the actions of those same two attempts warned about: it may be why
     // they failed. A passing attempt's warnings are only in its trace.
     let firstFailureActionWarnings: string[] = [];
@@ -3482,7 +3483,8 @@ async function runSuiteContext(
           opts._prepared?.clear();
           // With one reset per file, a test after the first starts on what the
           // previous one left; a failure that looks like that says so.
-          carriedOverState = canReset && policy.scope === 'file'
+          // A serial group's tests share state on purpose.
+          carriedOverState = canReset && policy.scope === 'file' && !serialGroup
             && appResetAction(policy).kind !== 'none' && (opts._applied?.testsSinceReset ?? 0) > 0;
 
           if (hasBeforeEachWork) {
@@ -4081,6 +4083,7 @@ async function runSuiteContext(
 
       lastAttemptOnKeptScreens = onKeptScreens;
       lastAttemptCarriedOverState = carriedOverState;
+      if (status === 'failed' && firstFailureCarriedOverState === undefined) firstFailureCarriedOverState = carriedOverState;
       if (status === 'failed' && firstFailureOnKeptScreens === undefined) firstFailureOnKeptScreens = onKeptScreens;
       if (status !== 'failed' || attempt === maxRetries || opts.abortSignal?.aborted) break;
 
@@ -4126,6 +4129,9 @@ async function runSuiteContext(
     const reportedOnKeptScreens = status === 'failed'
       ? lastAttemptOnKeptScreens
       : firstFailure !== undefined && firstFailureOnKeptScreens === true;
+    const reportedCarriedOverState = status === 'failed'
+      ? lastAttemptCarriedOverState
+      : firstFailure !== undefined && firstFailureCarriedOverState === true;
     const reportedActionWarnings = status === 'failed' ? lastAttemptActionWarnings : firstFailureActionWarnings;
 
     // Skipped on a retry after a failed attempt: reported as the failure, so a
@@ -4164,7 +4170,9 @@ async function runSuiteContext(
     noteWarningsShown(opts, warnings);
     if (status === 'failed') dropWarningsTheErrorCarries(opts, warnings, error);
     if (reportedOnKeptScreens && !warnings.includes(KEPT_SCREENS_HINT)) warnings.push(KEPT_SCREENS_HINT);
-    if (status === 'failed' && lastAttemptCarriedOverState && error && suggestsLeftoverState(error.message)
+    // A flaky pass reports its first failed attempt's error, so it carries the hint too.
+    const hintedError = status === 'failed' ? error : firstFailure?.error;
+    if (reportedCarriedOverState && hintedError && suggestsLeftoverState(hintedError.message)
       && !warnings.includes(SAME_FILE_STATE_HINT)) warnings.push(SAME_FILE_STATE_HINT);
     warnings.push(...reportedActionWarnings);
     const testResult: TestResult = {

@@ -2081,6 +2081,40 @@ describe('runner app reset (declared isolation)', () => {
       expect(three.warnings).toBeUndefined();
     });
 
+    it('says nothing in a serial group, whose tests share state on purpose', async () => {
+      const d = makeDevice();
+      pushContext();
+      tapsmithTest.describe.serial('flow', () => {
+        tapsmithTest('t1', async () => {});
+        tapsmithTest('t2', async () => { throw new Error(MISS); });
+      });
+      const ctx = popContext();
+      const [, two] = collectResults(await runSuiteContext(ctx, '', [], [], makeOpts(d, makeConfig({ appReset: 'clear' }))));
+
+      expect(two.status).toBe('failed');
+      expect(two.warnings).toBeUndefined();
+    });
+
+    it('keeps the hint on a flaky pass whose first attempt failed on the previous test\'s screen', async () => {
+      let runs = 0;
+      const [, two] = await run(makeConfig({ appReset: 'clear', retries: 1 }), [
+        async () => {},
+        async () => { if (runs++ === 0) throw new Error(MISS); },
+      ]);
+
+      expect(two).toMatchObject({ status: 'passed', warnings: [SAME_FILE_STATE_HINT] });
+    });
+
+    it('says nothing when the retry, which reset the app first, fails the same way', async () => {
+      const [, two] = await run(makeConfig({ appReset: 'clear', retries: 1 }), [
+        async () => {},
+        async () => { throw new Error(MISS); },
+      ]);
+
+      expect(two.status).toBe('failed');
+      expect(two.warnings).toBeUndefined();
+    });
+
     it('recognises the failures a leftover screen, keyboard or scroll position produces', () => {
       for (const message of [
         MISS,

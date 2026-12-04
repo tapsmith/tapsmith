@@ -117,20 +117,28 @@ function displayEnvironment(env: EnvScan, expo: ExpoProject | undefined): void {
 
 /** The rows a prompt lays out in when the terminal reports none (an IDE or CI pty sized 0x0). */
 const FALLBACK_TERMINAL_ROWS = 24;
+const FALLBACK_TERMINAL_COLUMNS = 80;
 
 /**
- * The question, with a row count when the terminal reports none. enquirer
- * sizes a list to the terminal's reported rows and, at 0, shows no choices
- * at all ("No matching choices"); an explicit `rows` makes it use that.
+ * The question, with a size when the terminal reports none. enquirer sizes a
+ * list to the terminal's reported rows and, at 0, shows no choices at all ("No
+ * matching choices"); at 0 columns it cannot erase a frame and stacks one per
+ * keypress. An explicit `rows` and `columns` make it use those instead.
  */
-export function withTerminalRows(question: Record<string, unknown>, stdoutRows: number | undefined): Record<string, unknown> {
-  if (question.rows !== undefined || (stdoutRows !== undefined && stdoutRows > 0)) return question;
-  return { ...question, rows: FALLBACK_TERMINAL_ROWS };
+export function withTerminalSize(
+  question: Record<string, unknown>,
+  stdout: { rows?: number; columns?: number },
+): Record<string, unknown> {
+  const rows = question.rows === undefined && !(stdout.rows !== undefined && stdout.rows > 0)
+    ? { rows: FALLBACK_TERMINAL_ROWS } : {};
+  const width = question.columns === undefined && !(stdout.columns !== undefined && stdout.columns > 0)
+    ? { columns: FALLBACK_TERMINAL_COLUMNS } : {};
+  return Object.keys(rows).length + Object.keys(width).length === 0 ? question : { ...question, ...rows, ...width };
 }
 
 async function ask<T>(question: Record<string, unknown>): Promise<T> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- enquirer's PromptOptions union is too narrow for dynamic question objects
-  const result = await enquirer.prompt({ ...withTerminalRows(question, process.stdout.rows), name: '_', onRun: tolerateClosedReadline } as any) as Record<string, T>;
+  const result = await enquirer.prompt({ ...withTerminalSize(question, process.stdout), name: '_', onRun: tolerateClosedReadline } as any) as Record<string, T>;
   return result['_'];
 }
 
