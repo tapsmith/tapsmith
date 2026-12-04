@@ -10,10 +10,11 @@ import XCTest
 /// whose label holds one text twice is also named by that text (`unrepeated`).
 enum LabelMatch {
     /// The input types getByLabel finds: a `switch` role's toggle too, as
-    /// Android's getByLabel walks every switch class (PILOT-697).
+    /// Android's getByLabel walks every switch class (PILOT-697), and a
+    /// date picker, labelled by its caption (DatePickerCaption, PILOT-1590).
     static let inputTypes: Set<XCUIElement.ElementType> = [
         .textField, .secureTextField, .textView,
-        .switch, .toggle, .slider, .stepper, .picker,
+        .switch, .toggle, .slider, .stepper, .picker, .datePicker,
         .checkBox, .radioButton,
     ]
 

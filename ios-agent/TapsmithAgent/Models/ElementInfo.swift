@@ -228,7 +228,11 @@ struct ElementInfo {
             || elType == .textView
             || elType == .searchField
         let placeholderValue = isTextInput ? (element.placeholderValue ?? "") : ""
-        let value = element.value as? String
+        // A compact date picker's value is the date its button shows, as the
+        // snapshot path reads it (DatePickerCaption, PILOT-1590): two more
+        // reads, for date pickers only.
+        let value = (elType == .datePicker ? ElementInfo.datePickerShownValue(element) : nil)
+            ?? element.value as? String
 
         let className = RoleMapping.typeName(for: elType)
         let traits = ElementInfo.extractTraits(from: element)
@@ -294,6 +298,14 @@ struct ElementInfo {
     /// path, so consumers see aggregated text; any future code wiring
     /// this method into a query path needs to accept the divergence or
     /// add an explicit descendant aggregator here.
+    /// The date a live date picker shows on its child button, or nil when it
+    /// has no such button (a calendar or wheels).
+    private static func datePickerShownValue(_ element: XCUIElement) -> String? {
+        let button = element.children(matching: .button).firstMatch
+        guard button.exists, let value = button.value as? String, !value.isEmpty else { return nil }
+        return value
+    }
+
     static func deriveDisplayText(
         elementType: XCUIElement.ElementType,
         value: String?,

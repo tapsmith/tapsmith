@@ -116,6 +116,13 @@ const CASES: Case[] = [
   { why: "a settings row switch's whole label still labels it", platform: 'ios', type: 'XCUIElementTypeSwitch', label: 'Wi-Fi, Join known networks', rowLabel: 'Wi-Fi', query: 'Wi-Fi, Join known networks', matches: true },
   { why: "a settings row's subtitle is no label", platform: 'ios', type: 'XCUIElementTypeSwitch', label: 'Wi-Fi, Join known networks', rowLabel: 'Wi-Fi', query: 'Join known networks', matches: false },
   { why: "RegExp tests a settings row's title", platform: 'ios', type: 'XCUIElementTypeSwitch', label: 'Personal Hotspot, Off', rowLabel: 'Personal Hotspot', query: { source: '^personal hotspot$', flags: 'i' }, matches: true },
+  // A SwiftUI DatePicker is an input (PILOT-1590): its caption, a static text
+  // beside it, labels it (`tapsmith-label`, the agent's DatePickerCaption);
+  // with .labelsHidden() the caption is its own label.
+  { why: 'a date picker by its caption', platform: 'ios', type: 'XCUIElementTypeDatePicker', label: '', rowLabel: 'Due', query: 'Due', matches: true },
+  { why: 'a date picker by its own label', platform: 'ios', type: 'XCUIElementTypeDatePicker', label: 'Due', query: 'Due', matches: true },
+  { why: 'RegExp tests a date picker\'s caption', platform: 'ios', type: 'XCUIElementTypeDatePicker', label: '', rowLabel: 'Due date', query: { source: '^due', flags: 'i' }, matches: true },
+  { why: 'a date picker is not labelled by another text', platform: 'ios', type: 'XCUIElementTypeDatePicker', label: '', rowLabel: 'Due', query: 'Start', matches: false },
 
   // Android: the classes of the agent's label roles, named by content-desc.
   { why: 'EditText', platform: 'android', type: 'android.widget.EditText', contentDesc: 'Email', query: 'Email', matches: true },

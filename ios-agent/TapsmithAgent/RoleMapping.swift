@@ -576,6 +576,7 @@ enum RoleMapping {
         case .activityIndicator: return "XCUIElementTypeActivityIndicator"
         case .picker: return "XCUIElementTypePicker"
         case .pickerWheel: return "XCUIElementTypePickerWheel"
+        case .datePicker: return "XCUIElementTypeDatePicker"
         case .stepper: return "XCUIElementTypeStepper"
         case .menu: return "XCUIElementTypeMenu"
         case .menuItem: return "XCUIElementTypeMenuItem"

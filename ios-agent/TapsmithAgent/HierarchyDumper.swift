@@ -67,6 +67,8 @@ class HierarchyDumper {
         // The row title getByLabel matches a settings row's switch by
         // (RowName), so the picker can suggest it.
         RowName.markRowLabels(in: &dict)
+        // A date picker's caption, which getByLabel matches (PILOT-1590).
+        DatePickerCaption.mark(in: &dict)
         var keyboardTop: CGFloat?
         dumpNode(dict, depth: 1, inTabBar: false, insideNonApp: false, keyboardTop: &keyboardTop, into: &xml)
         xml += "</hierarchy>\n"

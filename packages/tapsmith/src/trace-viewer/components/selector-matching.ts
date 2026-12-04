@@ -651,12 +651,14 @@ const TEXT_SELECTOR_TYPES: ReadonlySet<string> = new Set(['text', 'textContains'
 
 /**
  * getByText on an iOS node (PILOT-794): its text content, as the agent's
- * TextContent reads it. `containerLabel` is the nearest app ancestor's label.
+ * TextContent reads it. `containerLabel` is the nearest app ancestor's label;
+ * `parentType` the parent's type.
  */
 function iosNodeMatchesText(
   node: HierarchyNode, selector: ParsedSelector, containerLabel: string, rowCell: HierarchyNode | undefined,
+  parentType: string | undefined,
 ): boolean {
-  const texts = iosTexts(node, containerLabel);
+  const texts = iosTexts(node, containerLabel, parentType);
   switch (selector.type) {
     case 'text': {
       // A joined part its row shows as a static text outside it is the
@@ -1066,7 +1068,7 @@ export function findMatchingNodes(roots: HierarchyNode[], selector: ParsedSelect
 
   function walk(
     node: HierarchyNode, containerLabel: string, inAlert: boolean, parentClass: string | undefined,
-    rowCell: HierarchyNode | undefined,
+    rowCell: HierarchyNode | undefined, parentType: string | undefined,
   ) {
     // What isn't the app's never matches (PILOT-756, non-app-nodes.ts).
     if (isNonAppSubtree(node)) return;
@@ -1074,7 +1076,7 @@ export function findMatchingNodes(roots: HierarchyNode[], selector: ParsedSelect
     const appNode = !isNonAppNode(node);
     const type = node.attributes.get('type') ?? node.tagName;
     const matches = appNode && (iosText && isIos
-      ? iosNodeMatchesText(node, selector, containerLabel, rowCell) && !echoesNameOnlyChild(node)
+      ? iosNodeMatchesText(node, selector, containerLabel, rowCell, parentType) && !echoesNameOnlyChild(node)
       : !(isIos && iosInsideNativeAlert(role, type, inAlert)) && nodeMatchesSelector(node, selector, parentClass));
     let pushed = false;
     if (matches) {
@@ -1094,13 +1096,16 @@ export function findMatchingNodes(roots: HierarchyNode[], selector: ParsedSelect
     const childContainer = isIos && appNode && label !== '' ? label : containerLabel;
     const childInAlert = inAlert || (isIos && type === 'XCUIElementTypeAlert');
     for (const child of node.children) {
-      walk(child, childContainer, childInAlert, node.attributes.get('class'), isIos && type === 'XCUIElementTypeCell' ? node : rowCell);
+      walk(
+        child, childContainer, childInAlert, node.attributes.get('class'),
+        isIos && type === 'XCUIElementTypeCell' ? node : rowCell, type,
+      );
     }
     if (pushed) matchedAncestors.pop();
   }
 
   for (const root of roots) {
-    walk(root, '', false, undefined, undefined);
+    walk(root, '', false, undefined, undefined, undefined);
   }
 
   const innermost = suppressed.size === 0 ? raw : raw.filter((_, i) => !suppressed.has(i));

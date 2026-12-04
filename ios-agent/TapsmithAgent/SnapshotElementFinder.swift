@@ -250,6 +250,9 @@ class SnapshotElementFinder {
         // A settings row's switch is labelled by the row's title too
         // (RowName). After the indicators are marked, which are no text.
         RowName.markRowLabels(in: &snapshotDict)
+        // A date picker is labelled by its caption, and its button's value
+        // is the date it shows (DatePickerCaption, PILOT-1590).
+        DatePickerCaption.mark(in: &snapshotDict)
         return snapshotDict
     }
 
@@ -556,6 +559,10 @@ class SnapshotElementFinder {
                 } else {
                     displayText = v
                 }
+            } else if elType == .datePicker, let shown = DatePickerCaption.shownValue(of: nodeDict) {
+                // The date a compact date picker shows on its button, which
+                // toHaveValue reads, not its caption (PILOT-1590).
+                displayText = shown
             } else if let value = value, !value.isEmpty {
                 displayText = value
             } else if !title.isEmpty {
@@ -574,12 +581,16 @@ class SnapshotElementFinder {
             }
 
             let viewportRatio = computeViewportRatio(bounds, screenSize: screenSize)
+            // A date picker with no label of its own is named by its caption
+            // (DatePickerCaption, PILOT-1590).
+            let caption = elType == .datePicker ? RowName.label(of: nodeDict) : ""
+            let captionName: String? = caption.isEmpty ? nil : caption
 
             return ElementInfo(
                 elementId: elementId,
                 className: className,
                 text: displayText,
-                contentDescription: label.isEmpty ? (title.isEmpty ? nil : title) : label,
+                contentDescription: label.isEmpty ? (title.isEmpty ? captionName : title) : label,
                 resourceId: identifier.isEmpty ? nil : identifier,
                 hint: (placeholderValue?.isEmpty == false) ? placeholderValue : nil,
                 bounds: bounds,
@@ -1985,7 +1996,8 @@ class SnapshotElementFinder {
                 readOnlyTextView: RoleMapping.isReadOnlyTextView(
                     elType, traits: SnapshotElementFinder.extractTraits(from: node)
                 ),
-                containerLabel: containerLabel
+                containerLabel: containerLabel,
+                inDatePicker: DatePickerCaption.isInDatePicker(node)
             )
             if let text = selector.text, !TextContent.matchesExact(texts, text) { return false }
             if let textRegex = selector.textRegex, !TextContent.matchesRegex(texts, textRegex) { return false }
@@ -2159,7 +2171,8 @@ class SnapshotElementFinder {
             readOnlyTextView: RoleMapping.isReadOnlyTextView(
                 type, traits: SnapshotElementFinder.extractTraits(from: node)
             ),
-            containerLabel: containerLabel
+            containerLabel: containerLabel,
+            inDatePicker: DatePickerCaption.isInDatePicker(node)
         )
         return TextContent.rowShows(query, texts: texts, node: node, rowCell: rowCell)
     }

@@ -221,6 +221,7 @@ export const IOS_LABEL_FIELD_TYPES: ReadonlySet<string> = new Set([
   'XCUIElementTypeSlider',
   'XCUIElementTypeStepper',
   'XCUIElementTypePicker',
+  'XCUIElementTypeDatePicker',
   'XCUIElementTypeCheckBox',
   'XCUIElementTypeRadioButton',
 ]);

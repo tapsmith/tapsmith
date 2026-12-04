@@ -25,7 +25,9 @@ import XCTest
 ///   an empty EditText's hint is (`inputValueText`). A text view that can't
 ///   be edited (`RoleMapping.isReadOnlyTextView`: terms copy, React Native's
 ///   `<TextInput multiline editable={false} />`) is text on screen, not an
-///   input, so its value stays text.
+///   input, so its value stays text. So is the date a compact DatePicker
+///   draws as its button's value (`showsDatePickerValue`, PILOT-1590); the
+///   date picker's own label, its caption with `.labelsHidden()`, is a name.
 /// - A label that starts with its nearest labelled ancestor's label and ", "
 ///   (a SwiftUI Stepper's buttons: "Quantity: 1, Increment") is read without
 ///   that prefix: the text belongs to the ancestor.
@@ -53,7 +55,7 @@ import XCTest
 enum TextContent {
     /// Controls and images whose label is their accessible name, not text on screen.
     static let nameOnlyTypes: Set<XCUIElement.ElementType> = [
-        .switch, .toggle, .slider, .stepper, .image,
+        .switch, .toggle, .slider, .stepper, .image, .datePicker,
     ]
 
     /// Element types whose value is the text they show: a picker wheel's
@@ -61,6 +63,12 @@ enum TextContent {
     static let valueTextTypes: Set<XCUIElement.ElementType> = [
         .staticText, .pickerWheel,
     ]
+
+    /// Whether an element's value is the date a compact date picker shows:
+    /// a button that is a date picker's child (DatePickerCaption, PILOT-1590).
+    static func showsDatePickerValue(elementType: XCUIElement.ElementType, inDatePicker: Bool) -> Bool {
+        inDatePicker && elementType == .button
+    }
 
     /// Text inputs: their value is text only while it is the placeholder an
     /// empty field shows.
@@ -86,7 +94,8 @@ enum TextContent {
     /// The node's label, title and value as text content: each empty when it
     /// isn't. `containerLabel` is the nearest ancestor's non-empty label;
     /// `placeholder` the node's placeholderValue; `readOnlyTextView` whether
-    /// it is a text view that can't be edited (RoleMapping.isReadOnlyTextView).
+    /// it is a text view that can't be edited (RoleMapping.isReadOnlyTextView);
+    /// `inDatePicker` whether its parent is a date picker (DatePickerCaption).
     static func texts(
         elementType: XCUIElement.ElementType,
         label: String,
@@ -94,11 +103,13 @@ enum TextContent {
         value: String,
         placeholder: String,
         readOnlyTextView: Bool,
-        containerLabel: String
+        containerLabel: String,
+        inDatePicker: Bool = false
     ) -> Texts {
         let nameOnly = nameOnlyTypes.contains(elementType)
         let valueText: String
-        if valueTextTypes.contains(elementType) || readOnlyTextView {
+        if valueTextTypes.contains(elementType) || readOnlyTextView
+            || showsDatePickerValue(elementType: elementType, inDatePicker: inDatePicker) {
             valueText = value
         } else if textInputTypes.contains(elementType) {
             valueText = inputValueText(value: value, placeholder: placeholder)
