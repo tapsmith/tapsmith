@@ -456,13 +456,12 @@ function makeProgressSender(
 /**
  * What `run_tests` runs when the caller names no files. Every discovered file
  * through the dispatcher's own run-all (`wholeSuite`), which runs project
- * dependencies first, in order. A `project` or a `test` filter narrows the
- * run to a file list, and runFiles knows nothing of dependencies, so that is
- * refused when a project involved depends on another: the agent runs the
- * dependency by name first. An unknown `project` yields no files here:
- * validateProjectChoice refuses it by name. With several projects and none
- * named, files that more than one project runs are refused as for named
- * files, but with a message that asks for a project, not a list of files.
+ * dependencies first, in order. Narrowed by `project` or `test`, the run is a
+ * file list, which runFiles runs as it runs named files: without project
+ * dependencies. An unknown `project` yields no files here: validateProjectChoice
+ * refuses it by name. With several projects and none named, files that more
+ * than one project runs are refused as for named files, but with a message
+ * that asks for a project, not a list of files.
  */
 async function filesForRunAll(
   dispatcher: TestDispatcher,
@@ -471,21 +470,12 @@ async function filesForRunAll(
 ): Promise<{ files: string[]; wholeSuite: boolean } | { error: string }> {
   await dispatcher.ensureInitialized?.();
   const projects = dispatcher.getSessionInfo().projects;
-  const needsDependencies = (involved: ProjectInfo[]): string | undefined => {
-    const dependent = involved.find((p) => p.dependencies.length > 0);
-    return dependent
-      ? `Project "${dependent.name}" depends on ${dependent.dependencies.map((d) => `"${d}"`).join(', ')}, and a run narrowed by \`project\` or \`test\` without \`files\` does not run dependencies first. `
-        + `Run ${dependent.dependencies.map((d) => `project "${d}"`).join(' and ')} first (\`project\` set to its name), then this; or omit both \`project\` and \`test\` to run the whole suite in dependency order.`
-      : undefined;
-  };
   if (project !== undefined) {
     const owner = projects.find((p) => p.name === project);
     if (!owner) return { files: [], wholeSuite: false };
     if (owner.testFiles.length === 0) {
       return { error: `Project "${project}" has no test files. Use tapsmith_list_tests to see what each project runs.` };
     }
-    const unmet = needsDependencies([owner]);
-    if (unmet) return { error: unmet };
     return { files: [...owner.testFiles], wholeSuite: false };
   }
   const files = dispatcher.getTestFiles();
@@ -499,12 +489,7 @@ async function filesForRunAll(
         + `Pass \`project\` with one of: ${projects.map(describeProjectOwner).join(', ')}.`,
     };
   }
-  if (hasTestFilter) {
-    const unmet = needsDependencies(projects);
-    if (unmet) return { error: unmet };
-    return { files, wholeSuite: false };
-  }
-  return { files, wholeSuite: true };
+  return { files, wholeSuite: !hasTestFilter };
 }
 
 /**

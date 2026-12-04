@@ -270,28 +270,17 @@ describe('tapsmith_run_tests with no files', () => {
     expect(runs).toEqual([{ files: [AUTH, HOME], project: undefined }]);
   });
 
-  it('refuses a project that depends on another, naming the one to run first, and runs nothing', async () => {
+  it('runs a dependent project\'s own files when it is named, as it runs named files', async () => {
     const { dispatcher, runs } = makeDispatcher(WITH_SETUP);
     const res = await runTool(dispatcher)({ project: 'authenticated' }, extra);
-    expect(res.isError).toBe(true);
-    expect(textOf(res)).toContain('depends on "authentication"');
-    expect(textOf(res)).toContain('project "authentication"');
-    expect(runs).toEqual([]);
+    expect(res.isError).toBeFalsy();
+    expect(runs).toEqual([{ files: [HOME], project: 'authenticated' }]);
   });
 
-  it('refuses a dependent project even with a test filter', async () => {
+  it('runs a test filter over every file, not through run-all', async () => {
     const { dispatcher, runs } = makeDispatcher(WITH_SETUP);
-    const res = await runTool(dispatcher)({ project: 'authenticated', test: 'login' }, extra);
-    expect(res.isError).toBe(true);
-    expect(runs).toEqual([]);
-  });
-
-  it('refuses a test filter over projects with dependencies rather than skipping the setup', async () => {
-    const { dispatcher, runs } = makeDispatcher(WITH_SETUP);
-    const res = await runTool(dispatcher)({ test: 'login' }, extra);
-    expect(res.isError).toBe(true);
-    expect(textOf(res)).toContain('omit both `project` and `test`');
-    expect(runs).toEqual([]);
+    await runTool(dispatcher)({ test: 'login' }, extra);
+    expect(runs).toEqual([{ files: [SETUP, HOME], project: undefined }]);
   });
 
   it('runs the dependency project itself when named', async () => {
