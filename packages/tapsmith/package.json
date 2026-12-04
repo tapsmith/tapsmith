@@ -1,6 +1,6 @@
 {
   "name": "tapsmith",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Mobile app testing framework — TypeScript SDK and test runner",
   "type": "module",
   "main": "dist/index.js",
