@@ -15,7 +15,7 @@ describe('describeGrpcStatus', () => {
     const text = describeGrpcStatus(DEADLINE, busy);
     expect(text).toBe(
       "Tapsmith's daemon did not answer within 76 s. The machine is busy (load average 612.7 on 10 CPUs), "
-      + 'which slows every step of starting a device: run fewer workers or close other heavy work, then try again.',
+      + 'which slows down the daemon, the device and the app alike: run fewer workers or close other heavy work, then try again.',
     );
     expect(text).not.toMatch(/DEADLINE_EXCEEDED|remote_addr|LB pick/);
   });

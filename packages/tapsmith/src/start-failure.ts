@@ -19,7 +19,7 @@ function deadlineInWords(details: string, load: HostLoad): string {
   const busy = busyMachine(load);
   // An idle machine gives no cause to name: say where the daemon's side of it is.
   if (!busy) return `${headline} If it keeps happening, run with TAPSMITH_DAEMON_LOG=daemon.log to see what it was doing.`;
-  return `${headline} ${busy[0].toUpperCase()}${busy.slice(1)}, which slows every step of starting a device: `
+  return `${headline} ${busy[0].toUpperCase()}${busy.slice(1)}, which slows down the daemon, the device and the app alike: `
     + 'run fewer workers or close other heavy work, then try again.';
 }
 

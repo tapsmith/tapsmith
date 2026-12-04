@@ -365,7 +365,7 @@ Timed out waiting for iOS agent to start on simulator 6CBAE0DB-… after 150s. K
 ### A device target could not start
 
 ```
-!  Worker devices: 1/2 worker device(s) ready; ios iPhone 15 Pro could not start: Tapsmith's daemon did not answer within 76 s. The machine is busy (load average 612.7 on 10 CPUs), which slows every step of starting a device: run fewer workers or close other heavy work, then try again.
+!  Worker devices: 1/2 worker device(s) ready; ios iPhone 15 Pro could not start: Tapsmith's daemon did not answer within 76 s. The machine is busy (load average 612.7 on 10 CPUs), which slows down the daemon, the device and the app alike: run fewer workers or close other heavy work, then try again.
 Device target ios iPhone 15 Pro could not start; its 6 test file(s) are reported as failed. The other device targets still run.
 ```
 
