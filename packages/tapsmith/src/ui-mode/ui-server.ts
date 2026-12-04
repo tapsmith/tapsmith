@@ -37,7 +37,10 @@ import { resolveChildLoader } from '../child-scripts.js';
 import { TapsmithGrpcClient } from '../grpc-client.js';
 import type { Device } from '../device.js';
 import type { ResolvedProject } from '../project.js';
-import { collectTransitiveDeps, projectLabel } from '../project.js';
+import { collectTransitiveDeps, projectLabel, sharedDeviceGroup, targetSessionConfig } from '../project.js';
+import { classifyConfigChange, type ConfigChangePlan } from '../config-change.js';
+import type { TestSelection } from '../test-selection.js';
+import { ConfigReloader, applyPerRunSettings, describeReload, restartRequiredMessage } from './config-reload.js';
 import { LaunchSetupError, deviceTargetLabel } from '../dispatcher.js';
 import type { ProvisionedTarget, UnavailableTargets } from '../unavailable-targets.js';
 import { STOPPED_BY_USER } from '../abort.js';
@@ -246,7 +249,41 @@ export interface UIServerContext {
    * so an embedder cannot forget it: empty for a single-target session.
    */
   unavailableTargets: UnavailableTargets
+  /**
+   * Reloads the config when it, or a local module it imports, changes.
+   * Undefined only for a session with no config file to watch. Required so
+   * an embedder cannot leave its session without reloads by omission.
+   */
+  configReload: UIConfigReloadSource | undefined
 }
+
+/** How a UI session reloads its config: the CLI's load, its flags and its test selection. */
+export interface UIConfigReloadSource {
+  /** The config as declared at startup, flags applied (`cloneDeclaredConfig`): reloads are compared to it. */
+  declared: TapsmithConfig
+  /** The files the startup load read (the config and its local imports): watched for changes. */
+  dependencies: string[]
+  /** Load the config again, fresh, with the session's flags and selection applied. */
+  load(): Promise<UIConfigReloadResult>
+}
+
+export type UIConfigReloadResult =
+  | {
+    error?: undefined
+    /** The config to run, flags applied. */
+    config: TapsmithConfig
+    /** A declared copy of it, to compare the next reload to. */
+    declared: TapsmithConfig
+    selection: TestSelection
+    dependencies: string[]
+  }
+  | {
+    /** Why it did not load, validate, or select any test. */
+    error: string
+    filePath?: string
+    /** The files the failed load read, as far as it got. */
+    dependencies: string[]
+  };
 
 export interface UIServerOptions {
   port?: number
@@ -447,6 +484,9 @@ export async function startUIServer(
     isRunning = false;
     runStartedAt = 0;
     runningFiles.clear();
+    // A config saved during the run applies now — after the run-end the
+    // caller broadcasts, so the run's results come first.
+    setTimeout(() => configReloader?.idle(), 0);
     if (workersInitialized && uiWorkers.some((w) => w.codeStale && !w.retired)) {
       setTimeout(() => { if (!isRunning) void recycleStaleWorkers('source files changed during the run'); }, 250);
     }
@@ -865,10 +905,15 @@ export async function startUIServer(
   // Config-declared defaults seed the session; a person's explicit choice in
   // the UI (persisted in their browser and pushed via set-preferences on
   // connect) still wins for that session.
-  const configPreferences: Partial<UIPreferences> = {};
-  if (ctx.config.ui?.prepareBetweenRuns !== undefined) configPreferences.prepareBetweenRuns = ctx.config.ui.prepareBetweenRuns;
-  if (ctx.config.ui?.prepareDelayMs !== undefined) configPreferences.prepareDelayMs = ctx.config.ui.prepareDelayMs;
-  let preferences: UIPreferences = { ...DEFAULT_UI_PREFERENCES, ...configPreferences };
+  /** What people chose in the UI this session (set-preferences): a config reload keeps it. */
+  const chosenPreferences: Partial<UIPreferences> = {};
+  function configPreferences(config: TapsmithConfig): Partial<UIPreferences> {
+    const fromConfig: Partial<UIPreferences> = {};
+    if (config.ui?.prepareBetweenRuns !== undefined) fromConfig.prepareBetweenRuns = config.ui.prepareBetweenRuns;
+    if (config.ui?.prepareDelayMs !== undefined) fromConfig.prepareDelayMs = config.ui.prepareDelayMs;
+    return fromConfig;
+  }
+  let preferences: UIPreferences = { ...DEFAULT_UI_PREFERENCES, ...configPreferences(ctx.config) };
   const readinessTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const deviceActivityBuffer: DeviceActivityMessage[] = [];
   const MAX_ACTIVITY_BUFFER = 200;
@@ -937,9 +982,13 @@ export async function startUIServer(
   // Detect whether meaningful projects are configured (not just a synthesized
   // one). Keyed on the flag rather than the name for the same reason as
   // `projectLabel`: a config may genuinely name its only project "default".
-  const hasRealProjects = ctx.projects != null
-    && ctx.projects.length > 0
-    && !(ctx.projects.length === 1 && ctx.projects[0].synthesized);
+  // A config reload can add or remove the projects.
+  let hasRealProjects = projectsAreReal();
+  function projectsAreReal(): boolean {
+    return ctx.projects != null
+      && ctx.projects.length > 0
+      && !(ctx.projects.length === 1 && ctx.projects[0].synthesized);
+  }
 
   // Build file → project lookup. Note: when the same file matches multiple
   // projects (e.g. an Android and an iOS project both using `**\/*.test.ts`),
@@ -947,13 +996,15 @@ export async function startUIServer(
   // for example because the user clicked a test under a specific project tree
   // node — should pass `projectName` and use `projectForFile()` instead.
   const fileToProject = new Map<string, ResolvedProject>();
-  if (ctx.projects) {
-    for (const project of ctx.projects) {
+  function rebuildFileToProject(): void {
+    fileToProject.clear();
+    for (const project of ctx.projects ?? []) {
       for (const file of project.testFiles) {
         fileToProject.set(file, project);
       }
     }
   }
+  rebuildFileToProject();
 
   /** Resolve a project for a file, preferring an explicit project name when
    * supplied. This is the right call when the same file may live under
@@ -1363,6 +1414,7 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
         projects,
         deviceTargets,
         configPath: ctx.configPath,
+        ...(configWarning() ? { configWarning: configWarning() } : {}),
       };
     },
     async deviceChoiceError(files, device, project) {
@@ -4658,7 +4710,9 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
       // persistent workers hold the old module in their ESM cache, so mark
       // them for recycling. Test files re-import fresh on every run already.
       const changed = path.resolve(resolvedRootDir, filePath);
-      if (!matchesConfiguredTestFile(changed) && /\.(?:[cm]?[jt]sx?|json)$/.test(changed)) {
+      // The config file is the server's, read by the reload: workers never
+      // import it. (A module it imports may be a test helper too.)
+      if (!matchesConfiguredTestFile(changed) && changed !== configFilePath && /\.(?:[cm]?[jt]sx?|json)$/.test(changed)) {
         markWorkersCodeStale(changed);
       }
       scheduleDiscovery(filePath);
@@ -4673,6 +4727,261 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
     discoveryWatcher.on('unlink', (filePath) => {
       const resolved = path.resolve(filePath);
       handleRemovedTestFile(resolved);
+    });
+  }
+
+  // ─── Config hot-reload ───
+  //
+  // The config, and every local module it imports, is watched. A save is
+  // loaded fresh (ConfigReloader: debounced, held while a run is in progress),
+  // compared with the config the session runs (`classifyConfigChange`), and
+  // applied with the least disruption: test selection re-discovers, run
+  // settings go to the workers for their next run, the `ui` defaults apply at
+  // once. A change to a project's device target, or to what the session was
+  // started with, is not applied: the banner says to restart UI mode. A save
+  // that does not load keeps the session on its config, with the error in the
+  // banner until a save loads.
+
+  const CONFIG_RELOAD_DEBOUNCE_MS = 300;
+  const configFilePath = ctx.configPath ? path.resolve(ctx.configPath) : undefined;
+  /** The banner's state; replayed to every client that connects. */
+  let configStatus: { error?: { message: string; filePath?: string }; restartRequired: string[] } = { restartRequired: [] };
+  /** The config the session runs, as declared: what the next save is compared to. */
+  let declaredConfig = ctx.configReload?.declared;
+  let configWatcher: FSWatcher | null = null;
+  let watchedConfigFiles = new Set<string>();
+
+  /** The banner's state, for an agent reading session_info. */
+  function configWarning(): string | undefined {
+    const parts: string[] = [];
+    if (configStatus.error) {
+      parts.push(`The config was saved but could not be reloaded, so the session keeps running on the config it had: ${configStatus.error.message}`);
+    }
+    if (configStatus.restartRequired.length > 0) parts.push(`The config has changes this session has not applied. ${restartRequiredMessage(configStatus.restartRequired)}`);
+    return parts.length > 0 ? parts.join('\n') : undefined;
+  }
+
+  function setConfigStatus(next: typeof configStatus): void {
+    configStatus = next;
+    broadcast({ type: 'config-status', ...configStatus });
+  }
+
+  /**
+   * Watch these files for the reload. Through their directories: an editor
+   * that saves by writing a new file and renaming it over the old one would
+   * otherwise leave a watch on a file that no longer exists.
+   */
+  function watchConfigFiles(files: Iterable<string>): void {
+    const next = new Set([...files].map((f) => path.resolve(f)));
+    if (configFilePath) next.add(configFilePath);
+    const dirsOf = (set: Set<string>) => new Set([...set].map((f) => path.dirname(f)));
+    const before = dirsOf(watchedConfigFiles);
+    const after = dirsOf(next);
+    watchedConfigFiles = next;
+    if (!configWatcher) {
+      configWatcher = chokidarWatch([], { ignoreInitial: true, depth: 0 });
+      configWatcher.on('error', broadcastError);
+      configWatcher.on('all', (event, file) => {
+        if (event !== 'add' && event !== 'change' && event !== 'unlink') return;
+        if (watchedConfigFiles.has(path.resolve(file))) configReloader?.changed();
+      });
+    }
+    const added = [...after].filter((d) => !before.has(d));
+    const removed = [...before].filter((d) => !after.has(d));
+    if (added.length > 0) configWatcher.add(added);
+    if (removed.length > 0) configWatcher.unwatch(removed);
+  }
+
+  const configReloader = ctx.configReload ? new ConfigReloader({
+    debounceMs: CONFIG_RELOAD_DEBOUNCE_MS,
+    isBusy: () => isRunning || workerStartup.pending,
+    reload: reloadConfig,
+    onError: broadcastError,
+    onQueued: () => broadcast({ type: 'notice', message: 'The config changed: it applies when this run finishes.' }),
+  }) : undefined;
+
+  async function reloadConfig(): Promise<'done' | 'busy'> {
+    const source = ctx.configReload;
+    if (!source || !declaredConfig) return 'done';
+    const loaded = await source.load();
+    if (loaded.error !== undefined) {
+      // Keep watching what the session runs on, and what the failed load
+      // read: the fix may be in a module it imports.
+      watchConfigFiles([...watchedConfigFiles, ...loaded.dependencies]);
+      setConfigStatus({ error: { message: loaded.error, filePath: loaded.filePath }, restartRequired: configStatus.restartRequired });
+      return 'done';
+    }
+    watchConfigFiles(loaded.dependencies);
+    const plan = classifyConfigChange(declaredConfig, loaded.declared);
+    if (!plan.applicable) {
+      // Nothing from this save is applied: the session still runs the config
+      // it ran, so the next save is compared to that.
+      const restartRequired = plan.device.length > 0 ? plan.changes.map((c) => c.path) : plan.restart;
+      setConfigStatus({ restartRequired });
+      broadcast({
+        type: 'notice',
+        message: plan.device.length > 0
+          ? `The config now changes the device a project runs on, so none of it was applied. ${restartRequiredMessage(restartRequired)}`
+          : describeReload({ perRun: false, ui: false, restartRequired }),
+      });
+      return 'done';
+    }
+    // Discover the files the session has not seen before anything changes:
+    // a run may start meanwhile, and must find the session as it was.
+    const newFiles = plan.selection ? loaded.selection.testFiles.filter((f) => !discoveredFileNodes.has(f)) : [];
+    const discovered = new Map<string, TestTreeNode>();
+    await forEachWithConcurrency(newFiles, MAX_DISCOVERY_BATCH_CONCURRENCY, async (file) => {
+      const tree = await discoverFile(file);
+      if (tree) discovered.set(file, tree);
+    });
+    if (isRunning || workerStartup.pending) return 'busy';
+    applyReloadedConfig(loaded, plan, discovered);
+    return 'done';
+  }
+
+  /** Set the keys a reload does not apply back to what the session runs. */
+  function keepRestartKeys(config: TapsmithConfig, running: TapsmithConfig, paths: string[]): void {
+    const target = config as unknown as Record<string, unknown>;
+    const source = running as unknown as Record<string, unknown>;
+    for (const key of paths) {
+      if (!key.startsWith('projects.')) {
+        if (key in source) target[key] = source[key];
+        else delete target[key];
+        continue;
+      }
+      // `projects.<name>.<key>` or `projects.<name>.use.<key>`, for a project
+      // both configs declare (a name may contain dots).
+      const project = config.projects?.find((p) => key.startsWith(`projects.${p.name}.`));
+      const old = running.projects?.find((p) => p.name === project?.name);
+      if (!project || !old) continue;
+      const rest = key.slice(`projects.${project.name}.`.length);
+      const [to, from, name] = rest.startsWith('use.')
+        ? [(project.use ??= {}) as Record<string, unknown>, (old.use ?? {}) as Record<string, unknown>, rest.slice(4)]
+        : [project as unknown as Record<string, unknown>, old as unknown as Record<string, unknown>, rest];
+      if (name in from) to[name] = from[name];
+      else delete to[name];
+    }
+  }
+
+  function applyReloadedConfig(
+    loaded: Extract<UIConfigReloadResult, { error?: undefined }>,
+    plan: ConfigChangePlan,
+    discovered: Map<string, TestTreeNode>,
+  ): void {
+    const { config: next, selection } = loaded;
+    const running = ctx.config;
+    keepRestartKeys(next, running, plan.restart);
+    keepRestartKeys(loaded.declared, declaredConfig!, plan.restart);
+    // What the session wrote onto its config when it set up: the device it
+    // picked, its daemon, its worker count.
+    next.device = running.device;
+    next.daemonAddress = running.daemonAddress;
+    next.workers = running.workers;
+    // Every project runs on a device target the session already has (or the
+    // change would not be applicable): it keeps that target's device.
+    const runningBySignature = new Map((ctx.projects ?? []).map((p) => [p.deviceSignature, p.effectiveConfig]));
+    for (const project of selection.projects) {
+      if (project.effectiveConfig === next) continue;
+      const from = runningBySignature.get(project.deviceSignature) ?? ctx.targetConfig;
+      project.effectiveConfig.device = from.device;
+      project.effectiveConfig.daemonAddress = from.daemonAddress;
+    }
+
+    const projectsDeclared = next.projects !== undefined && next.projects.length > 0;
+    ctx.config = next;
+    ctx.targetConfig = targetSessionConfig(ctx.targetConfig, next);
+    declaredConfig = loaded.declared;
+
+    let rediscovered: { added: number; removed: number; files: number } | undefined;
+    if (plan.selection) {
+      const before = new Set(ctx.testFiles);
+      const after = new Set(selection.testFiles);
+      const removed = [...before].filter((f) => !after.has(f));
+      for (const file of removed) removeKnownTestFile(file);
+      ctx.projects = projectsDeclared ? selection.projects : undefined;
+      ctx.projectWaves = projectsDeclared ? selection.projectWaves : undefined;
+      if (ctx.bucketByProject) {
+        ctx.bucketByProject.clear();
+        for (const p of selection.projects) ctx.bucketByProject.set(p.name, p.deviceSignature);
+      }
+      hasRealProjects = projectsAreReal();
+      ctx.testFiles.splice(0, ctx.testFiles.length, ...selection.testFiles);
+      for (const [file, tree] of discovered) discoveredFileNodes.set(file, tree);
+      // A file whose discovery failed is in the tree as a load failure, with
+      // the reason in `discoveryErrors`; one that produced nothing is not.
+      ctx.testFiles.splice(0, ctx.testFiles.length, ...ctx.testFiles.filter((f) => discoveredFileNodes.has(f) || before.has(f)));
+      for (const project of selection.projects) {
+        project.testFiles = project.testFiles.filter((f) => ctx.testFiles.includes(f));
+      }
+      rebuildFileToProject();
+      // Results and watches of projects the config no longer declares.
+      const projectNames = new Set((ctx.projects ?? []).map((p) => p.name));
+      for (const [key, result] of testResults) {
+        if (result.projectName !== undefined && hasRealProjects && !projectNames.has(result.projectName)) testResults.delete(key);
+      }
+      for (const [filePath, entries] of [...watchedEntries]) {
+        for (const entry of [...entries]) {
+          if (entry.projectName !== undefined && !projectNames.has(entry.projectName)) {
+            stopWatching(filePath, entry.projectName, entry.testFilter);
+          }
+        }
+      }
+      // The test patterns may have moved: watch where they now point.
+      discoveryWatcher?.close().catch(() => undefined);
+      discoveryWatcher = null;
+      startTestDiscoveryWatcher();
+      rebuildTestTreeFromDiscoveredFiles();
+      broadcastTestTreeWithCurrentState();
+      rediscovered = {
+        added: ctx.testFiles.filter((f) => !before.has(f)).length,
+        removed: removed.length,
+        files: ctx.testFiles.length,
+      };
+    } else {
+      // The same projects, read from the new config: their `use` may differ.
+      if (ctx.projects) {
+        const byName = new Map(selection.projects.map((p) => [p.name, p]));
+        for (const project of ctx.projects) {
+          const fresh = byName.get(project.name);
+          if (!fresh) continue;
+          project.use = fresh.use;
+          project.effectiveConfig = fresh.effectiveConfig;
+        }
+      }
+    }
+
+    // Run settings, for every worker's next run (and any worker started later).
+    applyPerRunSettings(serializedConfig, serializeConfig(next));
+    serializedConfig.trace ??= 'on';
+    if (ctx.configByDevice) {
+      for (const [serial, workerConfig] of ctx.configByDevice) {
+        const bucket = ctx.bucketByDevice?.get(serial);
+        const bucketProjects = selection.projects.filter((p) => p.deviceSignature === bucket);
+        if (bucketProjects.length === 0) continue;
+        applyPerRunSettings(workerConfig, serializeConfig(sharedDeviceGroup(bucketProjects).config));
+      }
+    }
+    for (const worker of uiWorkers) {
+      if (worker.retired || !worker.process.connected) continue;
+      const workerConfig = ctx.configByDevice?.get(worker.deviceSerial) ?? serializedConfig;
+      try {
+        worker.process.send({ type: 'update-config', config: workerConfig } satisfies UIWorkerMessage);
+      } catch { /* exiting: a respawn starts from the updated config */ }
+    }
+
+    // The `ui` defaults, under what people chose this session.
+    const nextPreferences: UIPreferences = { ...DEFAULT_UI_PREFERENCES, ...configPreferences(next), ...chosenPreferences };
+    const preferencesChanged = JSON.stringify(nextPreferences) !== JSON.stringify(preferences);
+    if (preferencesChanged) {
+      preferences = nextPreferences;
+      broadcast({ type: 'preferences', preferences });
+      for (const w of uiWorkers) if (!w.retired) readinessEvent(w, { type: 'preferences-changed' });
+    }
+
+    setConfigStatus({ restartRequired: plan.restart });
+    broadcast({
+      type: 'notice',
+      message: describeReload({ rediscovered, perRun: plan.perRun, ui: plan.ui, restartRequired: plan.restart }),
     });
   }
 
@@ -5195,6 +5504,7 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
         break;
       }
       case 'set-preferences': {
+        Object.assign(chosenPreferences, msg.preferences);
         preferences = { ...preferences, ...msg.preferences };
         broadcast({ type: 'preferences', preferences });
         for (const w of uiWorkers) if (!w.retired) readinessEvent(w, { type: 'preferences-changed' });
@@ -5429,6 +5739,7 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
     // they are. A client that connects first gets the same set the moment
     // startup ends (PILOT-936).
     for (const msg of workerStateMessages()) ws.send(JSON.stringify(msg));
+    ws.send(JSON.stringify({ type: 'config-status', ...configStatus } satisfies ServerMessage));
 
     // Replay watch state so toggle icons restore on reconnect.
     // Derive project-level watches from watchedEntries rather than tracking
@@ -5551,6 +5862,7 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
   // Discover tests
   await discoverAllFiles();
   startTestDiscoveryWatcher();
+  if (ctx.configReload) watchConfigFiles(ctx.configReload.dependencies);
 
   // Initialize multi-worker if configured
   if (workersEnabled) {
@@ -5631,6 +5943,8 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
       try { fs.unlinkSync(portFilePath); } catch { /* already gone */ }
       if (watcher) watcher.close();
       if (discoveryWatcher) discoveryWatcher.close();
+      configReloader?.close();
+      if (configWatcher) configWatcher.close();
       if (discoveryTimer) clearTimeout(discoveryTimer);
       pendingDiscoveryFiles.clear();
       for (const ws of clients) ws.close();

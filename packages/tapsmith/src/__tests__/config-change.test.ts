@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { classifyConfigChange } from '../config-change.js';
+import { classifyConfigChange, cloneDeclaredConfig } from '../config-change.js';
 import type { TapsmithConfig, ProjectConfig } from '../config.js';
 
 function config(overrides: Partial<TapsmithConfig> = {}): TapsmithConfig {
@@ -137,5 +137,16 @@ describe('classifyConfigChange', () => {
     const plan = classifyConfigChange(config(), config({ projects: [{ name: 'all' }] }));
     expect(plan.changes).toEqual([{ path: 'projects', kind: 'selection' }]);
     expect(plan.device).toEqual([]);
+  });
+});
+
+describe('cloneDeclaredConfig', () => {
+  it('copies objects and arrays deeply, so writing to the running config is no change', () => {
+    const running = config({ grep: /x/, projects: [{ name: 'a', use: { platform: 'android' } }] });
+    const declared = cloneDeclaredConfig(running);
+    running.device = 'emulator-5554';
+    running.projects![0].use!.device = 'emulator-5554';
+    expect(classifyConfigChange(declared, config({ grep: /x/, projects: [{ name: 'a', use: { platform: 'android' } }] })).changes).toEqual([]);
+    expect(declared.grep).toBe(running.grep);
   });
 });

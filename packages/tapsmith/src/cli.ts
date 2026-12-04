@@ -10,7 +10,7 @@
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import { claimBanner, printsBanner, runCli, type CliHandlers, type TestCommandArgs } from './cli-program.js';
-import { loadConfig, configPathOf, tapsmithExecCommand, normalizeGrep, resolveDeviceGroup, primaryDevicePin, pinnedDeviceSerials, deviceGroupSize, assignGroupMemberDevices, isExplicitWorkers, isTapsmithNotInstalledError, isConfigValidationError, configLoadFailureOf, type DeviceGroupEntry, type TapsmithConfig } from './config.js';
+import { loadConfig, configPathOf, tapsmithExecCommand, normalizeGrep, resolveDeviceGroup, primaryDevicePin, pinnedDeviceSerials, deviceGroupSize, assignGroupMemberDevices, isExplicitWorkers, isTapsmithNotInstalledError, isConfigValidationError, configLoadFailureOf, configDependenciesOf, type DeviceGroupEntry, type TapsmithConfig } from './config.js';
 import figlet from 'figlet';
 import { TapsmithGrpcClient } from './grpc-client.js';
 import { Device } from './device.js';
@@ -38,6 +38,7 @@ import { claimDeviceOrThrow, claimFirstFree, claimUpTo, currentSession, ensureCl
 import { installActionProgressPrinter } from './action-progress-renderer.js';
 import { noConfigFoundMessage, relativeTestPath } from './test-file-discovery.js';
 import { applyCliConfigOverrides, resolveTestSelection } from './test-selection.js';
+import { cloneDeclaredConfig } from './config-change.js';
 import { resolveTsxBin, tsxIpcPathProblem } from './child-scripts.js';
 import { filterRanNothing } from './test-filter.js';
 import { FailureTracker, stoppedEarlyMessage } from './failure-tracker.js';
@@ -2063,9 +2064,45 @@ async function exitEmptyShard(config: TapsmithConfig): Promise<never> {
 /** Reporters `--list`'s plain listing stands in for, as Playwright's list mode does. */
 const LISTING_REPORTERS = new Set(['list', 'line', 'dot']);
 
+/**
+ * Load the config again for a UI session, as the session was started: fresh
+ * (so edits to it and its local imports are seen), with the command line's
+ * flags over it and its test selection resolved. Every failure is a result
+ * for the session to show, never an exit.
+ */
+async function reloadUiConfig(args: TestCommandArgs, configPath: string): Promise<import('./ui-mode/ui-server.js').UIConfigReloadResult> {
+  let config: TapsmithConfig;
+  try {
+    config = await loadConfig(undefined, args.config, { fresh: true });
+  } catch (err) {
+    return {
+      error: err instanceof Error ? err.message : String(err),
+      filePath: configLoadFailureOf(err)?.configPath ?? configPath,
+      dependencies: configDependenciesOf(err) ?? [configPath],
+    };
+  }
+  const dependencies = configDependenciesOf(config) ?? [configPath];
+  const loadedFrom = configPathOf(config);
+  if (loadedFrom === undefined) {
+    return { error: `The config file ${configPath} is gone. The session keeps running on the config it loaded.`, filePath: configPath, dependencies };
+  }
+  try {
+    applyCliConfigOverrides(config, args);
+    const declared = cloneDeclaredConfig(config);
+    const resolved = await resolveTestSelection(config, args);
+    if (resolved.refusal !== undefined) return { error: resolved.refusal, filePath: loadedFrom, dependencies };
+    return { config, declared, selection: resolved.selection, dependencies };
+  } catch (err) {
+    // A project the config cannot resolve (a dependency cycle, a duplicate name).
+    return { error: err instanceof Error ? err.message : String(err), filePath: loadedFrom, dependencies };
+  }
+}
+
 async function runTestCommand(args: TestCommandArgs): Promise<void> {
   // Load config
-  const config = await loadConfig(undefined, args.config);
+  // UI mode reloads the config when it changes: a fresh load records the
+  // files to watch.
+  const config = await loadConfig(undefined, args.config, { fresh: args.ui });
   const configPath = configPathOf(config);
   // No config file: a project not set up yet, with no app to test. Say how
   // to set it up, before finding files or a device the defaults would send
@@ -2075,6 +2112,9 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
     process.exit(1);
   }
   applyCliConfigOverrides(config, args);
+  // What a UI session's config reloads are compared to, before the session
+  // writes its devices and daemon onto the config.
+  const declaredConfig = args.ui ? cloneDeclaredConfig(config) : undefined;
   if (args.ui || args.watch) {
     const mode = args.ui ? '--ui' : '--watch';
     const refused = args.list ? '--list'
@@ -2908,6 +2948,11 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
         bucketByDevice: uiBucketByDevice,
         bucketByProject: uiBucketByProject,
         unavailableTargets: uiUnavailableTargets,
+        configReload: declaredConfig && {
+          declared: declaredConfig,
+          dependencies: configDependenciesOf(config) ?? [configPath],
+          load: () => reloadUiConfig(args, configPath),
+        },
       }, {
         port: args.uiPort,
         devUrl: args.uiDevUrl ?? process.env.TAPSMITH_UI_DEV_URL,

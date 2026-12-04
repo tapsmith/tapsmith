@@ -211,3 +211,20 @@ export function classifyConfigChange(before: TapsmithConfig, after: TapsmithConf
     applicable: device.length === 0 && (has('selection') || has('per-run') || has('ui')),
   };
 }
+
+/**
+ * A copy of a config as declared, to compare a reload against: the session
+ * writes the devices it picks, its daemon address and its worker count onto
+ * the config it runs, which must not read as changes. Plain objects and
+ * arrays are copied; regular expressions and functions are shared.
+ */
+export function cloneDeclaredConfig(config: TapsmithConfig): TapsmithConfig {
+  const clone = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(clone);
+    if (value !== null && typeof value === 'object' && Object.getPrototypeOf(value) === Object.prototype) {
+      return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, clone(v)]));
+    }
+    return value;
+  };
+  return clone(config) as TapsmithConfig;
+}

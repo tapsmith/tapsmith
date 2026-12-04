@@ -41,6 +41,7 @@ import { isAbortError } from '../abort.js';
 import type { AnyTraceEvent } from '../trace/types.js';
 import { createNetworkBodyEncoder } from './encode-bodies.js';
 import { streamSourcesForEvent } from './source-stream.js';
+import { PER_RUN_SERIALIZED_KEYS } from './config-reload.js';
 import type {
   UIWorkerMessage,
   UIWorkerChildMessage,
@@ -654,6 +655,18 @@ process.on('message', (msg: UIWorkerMessage) => {
       // itself when it finishes, and that record predates the touch too.
       enqueue(async () => {
         for (const s of sessions) s.prepared = undefined;
+      });
+      break;
+    case 'update-config':
+      // Queued: a run or preparation already on the device keeps the
+      // settings it started with.
+      enqueue(async () => {
+        if (!config) return;
+        const next = configFromSerialized(msg.config, config.daemonAddress);
+        // In place: the device sessions hold this object.
+        for (const key of PER_RUN_SERIALIZED_KEYS) (config as unknown as Record<string, unknown>)[key] = next[key];
+        // Forced on in UI mode, as at init.
+        if (!config.trace || config.trace === 'off') config.trace = 'on';
       });
       break;
     case 'abort':
