@@ -78,7 +78,7 @@ import { attachedDeviceAdvice, moreDevicesAdvice, noOnlineDeviceMessage } from '
 import { checkPinnedDeviceHealth } from './adb-recovery.js';
 import { rosettaNodeWarning } from './host-arch.js';
 import { yarnPnpRefusal } from './yarn-pnp.js';
-import { androidToolchainBlocker, assertAdbForEmulatorLaunch, iosToolchainBlocker, toolchainBlocker } from './toolchain.js';
+import { androidToolchainBlocker, assertAdbForEmulatorLaunch, ensureAdbOnPath, iosToolchainBlocker, toolchainBlocker } from './toolchain.js';
 import {
   createUiLaunchSteps,
   UiLaunchProgress,
@@ -1983,6 +1983,10 @@ async function main(): Promise<void> {
   // invocation forks claims devices as this one session, and this process's
   // exit releases them.
   ensureClaimSession(claimSessionCommand(process.argv.slice(2)));
+  // And adb: Android Studio installs the SDK without putting platform-tools
+  // on PATH, and Tapsmith, its daemon and every child run `adb` by name
+  // (PILOT-516).
+  ensureAdbOnPath();
 
   const code = await runCli(process.argv.slice(2), {
     handlers: cliHandlers,
