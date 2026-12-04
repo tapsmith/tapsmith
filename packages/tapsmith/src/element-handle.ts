@@ -4299,6 +4299,10 @@ export class ElementHandle {
       // whether a swipe has since been seen to change nothing.
       let screenBeforeSwipe: string | undefined;
       let reachedEnd = false;
+      // Whether any swipe was seen to move the content (PILOT-1588): at the
+      // end, the last swipe found where the content stops, not a list it
+      // could not move.
+      let sawMove = false;
       // The screen stopped changing with nothing on it to scroll, and stayed
       // so until the deadline (PILOT-1324).
       let stillLoading = false;
@@ -4384,6 +4388,7 @@ export class ElementHandle {
         if (res.swiped) {
           swipes++;
           lastStepMoved = res.moved;
+          if (res.moved === 'MOVED_YES') sawMove = true;
           stillSteps = res.moved === 'MOVED_NO' ? stillSteps + 1 : 0;
           if (directionsUsed[directionsUsed.length - 1] !== direction) directionsUsed.push(direction);
           // The container the agent picked, when the step had none.
@@ -4744,12 +4749,25 @@ export class ElementHandle {
         // finds its element pays for no read after the last swipe.
         let read = await readScreen();
         let screen = read?.signature;
+        if (swipes > 0 && screen !== undefined && screenBeforeSwipe !== undefined && screen !== screenBeforeSwipe) {
+          sawMove = true;
+        }
         if (swipes > 0 && screen !== undefined && screen === screenBeforeSwipe) {
           // Confirm once: let a tree that lags the swipe catch up first.
           try {
             await this._client.waitForIdle(SCROLL_END_CONFIRM_IDLE_MS);
           } catch (err) {
             if (isAbortError(err)) throw err;
+          }
+          // And look for the element again before calling this the end
+          // (PILOT-1588): a read one swipe behind (an app that sends no
+          // accessibility events while its list scrolls) can miss a row that
+          // is on screen, and the screen reads would agree with it.
+          const again = await probe();
+          if (again.outcome === 'visible') {
+            nextProbe = again;
+            screenBeforeSwipe = undefined;
+            continue;
           }
           read = await readScreen();
           screen = read?.signature;
@@ -4773,6 +4791,7 @@ export class ElementHandle {
           // The screen changed while it settled (a list that grew, a spinner
           // replaced): look for the element again before swiping on.
           if (read) {
+            sawMove = true;
             screenBeforeSwipe = undefined;
             continue;
           }
@@ -4848,10 +4867,16 @@ export class ElementHandle {
             `the screen stopped changing after ${swipes} scroll(s) ${how}. ` +
             // Only content that scrolls has an end, so a scrollable was on
             // screen to swipe in (PILOT-1324).
-            (region
-              ? `If the content can scroll further, the swipe inside the scrollable at ${formatRect(region)} did not ` +
-                'move it: scroll() the list that holds the element.'
-              : `If the content can scroll further, scroll() the list that holds the element ${scrollExample}.`),
+            // Earlier swipes that moved the content mean the last one found
+            // where it ends, not a list it could not move (PILOT-1588).
+            (sawMove
+              ? `Earlier scrolls moved the content${region ? ` in the scrollable at ${formatRect(region)}` : ''}, ` +
+                'so the last one found its end: if the element is in another list, scroll() that list' +
+                (region ? '.' : ` ${scrollExample}.`)
+              : region
+                ? `If the content can scroll further, the swipe inside the scrollable at ${formatRect(region)} did not ` +
+                  'move it: scroll() the list that holds the element.'
+                : `If the content can scroll further, scroll() the list that holds the element ${scrollExample}.`),
         );
       }
       let budget = '';
