@@ -251,7 +251,7 @@ await device.swipe("left", { speed: 500, distance: 0.5 });
 | `distance` | `number` | Swipe distance as a fraction of screen size, 0-1 (default `0.6`) |
 | `timeoutMs` | `number` | Override the device timeout for this swipe |
 
-A swipe that is slow or short may not turn the page of a pager (a paging `FlatList`, `ViewPager` or `UIPageViewController`): the pager decides from the gesture's velocity and distance whether to settle on the next page or snap back, and its thresholds can differ between a debug and a release build. If a swipe does nothing in a pager, raise `speed` or `distance` (for example `{ distance: 0.6, speed: 1500 }`).
+A swipe that is slow or short may not turn the page of a pager (a paging `FlatList`, `ViewPager` or `UIPageViewController`): the pager decides from the gesture's velocity and distance whether to settle on the next page or snap back, and its thresholds can differ between a debug and a release build. If a swipe does nothing in a pager, raise `speed` or `distance` (for example `{ distance: 0.6, speed: 3000 }`).
 
 ### `device.pressKey(key: DeviceKey): Promise<void>`
 
