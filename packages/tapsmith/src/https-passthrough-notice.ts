@@ -33,13 +33,25 @@ export function httpsPassthroughRouteWarning(pattern: string): string {
  * itself (CLI summary, JUnit, HTML, UI mode) names it. Frozen messages are
  * left alone: the run-level warning still says it.
  */
-export function addHttpsPassthroughHint(error: Error | undefined, deviceLabel: string | undefined): void {
-  if (!error) return;
+export function addHttpsPassthroughHint(error: Error | undefined, deviceLabel: string | undefined): Error | undefined {
+  if (!error) return error;
   const hint = `Note: ${deviceLabel ? `[${deviceLabel}] ` : ''}this test registered device.route() handlers and none fired. ${HTTPS_PASSTHROUGH_ROUTE_CAUSE}.`;
-  if (error.message.includes('none fired. HTTPS on this device is passed through')) return;
+  if (error.message.includes('none fired. HTTPS on this device is passed through')) return error;
+  // The hint belongs to this attempt: a retained error (a failed hook's)
+  // can be thrown by other tests that registered no route, so work on a copy.
   try {
-    error.message = `${error.message}\n\n${hint}`;
+    const copy: Error = Object.create(Object.getPrototypeOf(error), Object.getOwnPropertyDescriptors(error));
+    const message = `${error.message}\n\n${hint}`;
+    copy.message = message;
+    const stack = error.stack;
+    Object.defineProperty(copy, 'stack', {
+      value: typeof stack === 'string' ? stack.replace(error.message, message) : message,
+      writable: true,
+      configurable: true,
+    });
+    return copy;
   } catch {
     // A frozen or getter-only message.
+    return error;
   }
 }

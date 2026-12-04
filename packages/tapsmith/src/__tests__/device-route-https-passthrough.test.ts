@@ -65,14 +65,18 @@ describe('https passthrough notice helpers', () => {
     expect(routeMayMatchHttps(/x/)).toBe(true);
   });
 
-  it('adds the hint to an error once, and tolerates a frozen message', () => {
-    const error = new Error('boom');
-    addHttpsPassthroughHint(error, 'alice');
-    addHttpsPassthroughHint(error, 'alice');
-    expect(error.message.match(/none fired/g)).toHaveLength(1);
-    expect(error.message).toContain('[alice]');
+  it('adds the hint to a copy, once, and tolerates a frozen message', () => {
+    const original = new Error('boom');
+    const hinted = addHttpsPassthroughHint(original, 'alice')!;
+    expect(original.message).toBe('boom');
+    expect(hinted).not.toBe(original);
+    expect(hinted).toBeInstanceOf(Error);
+    expect(hinted.message).toContain('[alice]');
+    expect(hinted.stack).toContain('none fired');
+    expect(addHttpsPassthroughHint(hinted, 'alice')).toBe(hinted);
+    expect(hinted.message.match(/none fired/g)).toHaveLength(1);
     const frozen = Object.freeze(new Error('x'));
     expect(() => addHttpsPassthroughHint(frozen, undefined)).not.toThrow();
-    expect(() => addHttpsPassthroughHint(undefined, undefined)).not.toThrow();
+    expect(addHttpsPassthroughHint(undefined, undefined)).toBeUndefined();
   });
 });

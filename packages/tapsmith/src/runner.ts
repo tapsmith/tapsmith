@@ -4011,7 +4011,7 @@ async function runSuiteContext(
         });
         // The failure itself says it too, not only the warning above it.
         if (d._networkHttpsPassthrough === true) {
-          addHttpsPassthroughHint(error, devices.length > 1 ? d._traceDeviceId : undefined);
+          error = addHttpsPassthroughHint(error, devices.length > 1 ? d._traceDeviceId : undefined);
         }
       }
 
