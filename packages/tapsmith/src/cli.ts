@@ -10,7 +10,7 @@
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import { claimBanner, printsBanner, runCli, type CliHandlers, type TestCommandArgs } from './cli-program.js';
-import { loadConfig, configPathOf, tapsmithExecCommand, normalizeGrep, resolveDeviceGroup, primaryDevicePin, pinnedDeviceSerials, deviceGroupSize, assignGroupMemberDevices, EXPLICIT_WORKERS, isExplicitWorkers, isTapsmithNotInstalledError, isConfigValidationError, configLoadFailureOf, type DeviceGroupEntry, type TapsmithConfig } from './config.js';
+import { loadConfig, configPathOf, tapsmithExecCommand, normalizeGrep, resolveDeviceGroup, primaryDevicePin, pinnedDeviceSerials, deviceGroupSize, assignGroupMemberDevices, isExplicitWorkers, isTapsmithNotInstalledError, isConfigValidationError, configLoadFailureOf, configDependenciesOf, type DeviceGroupEntry, type TapsmithConfig } from './config.js';
 import figlet from 'figlet';
 import { TapsmithGrpcClient } from './grpc-client.js';
 import { Device } from './device.js';
@@ -36,7 +36,9 @@ import {
 import type { PreparedState, ResetCapabilities } from './app-reset.js';
 import { claimDeviceOrThrow, claimFirstFree, claimUpTo, currentSession, ensureClaimSession, devicesHeldByThisProcess, devicesHeldElsewhere, heldDevicesNote, listDeviceClaims, releaseDeviceClaim, skippedHeldDeviceMessage, withoutHeldDevices } from './device-claims.js';
 import { installActionProgressPrinter } from './action-progress-renderer.js';
-import { discoverTestFiles, noConfigFoundMessage, noTestFilesFoundMessage, relativeTestPath, resolveTestFileArgs } from './test-file-discovery.js';
+import { noConfigFoundMessage, relativeTestPath } from './test-file-discovery.js';
+import { applyCliConfigOverrides, resolveTestSelection } from './test-selection.js';
+import { cloneDeclaredConfig } from './config-change.js';
 import { resolveTsxBin, tsxIpcPathProblem } from './child-scripts.js';
 import { filterRanNothing } from './test-filter.js';
 import { FailureTracker, stoppedEarlyMessage } from './failure-tracker.js';
@@ -2064,9 +2066,48 @@ async function exitEmptyShard(config: TapsmithConfig): Promise<never> {
 /** Reporters `--list`'s plain listing stands in for, as Playwright's list mode does. */
 const LISTING_REPORTERS = new Set(['list', 'line', 'dot']);
 
+/**
+ * Load the config again for a UI session, as the session was started: fresh
+ * (so edits to it and its local imports are seen), with the command line's
+ * flags over it and its test selection resolved. Every failure is a result
+ * for the session to show, never an exit.
+ */
+async function reloadUiConfig(args: TestCommandArgs, configPath: string): Promise<import('./ui-mode/ui-server.js').UIConfigReloadResult> {
+  let config: TapsmithConfig;
+  try {
+    config = await loadConfig(undefined, args.config, { fresh: true });
+  } catch (err) {
+    return {
+      error: err instanceof Error ? err.message : String(err),
+      filePath: configLoadFailureOf(err)?.configPath ?? configPath,
+      dependencies: configDependenciesOf(err) ?? [configPath],
+    };
+  }
+  const dependencies = configDependenciesOf(config) ?? [configPath];
+  const loadedFrom = configPathOf(config);
+  if (loadedFrom === undefined) {
+    return { error: `The config file ${configPath} is gone. The session keeps running on the config it loaded.`, filePath: configPath, dependencies };
+  }
+  try {
+    applyCliConfigOverrides(config, args);
+    const declared = cloneDeclaredConfig(config);
+    const resolved = await resolveTestSelection(config, args);
+    if (resolved.refusal !== undefined) return { error: resolved.refusal, filePath: loadedFrom, dependencies };
+    // As the session's setup did, so the projects keep the targets it set up.
+    const { scopeRootDevicePin } = await import('./project.js');
+    scopeRootDevicePin(resolved.selection.projects, config.device);
+    return { config, declared, selection: resolved.selection, dependencies };
+  } catch (err) {
+    // A project the config cannot resolve (a dependency cycle, a duplicate name).
+    return { error: err instanceof Error ? err.message : String(err), filePath: loadedFrom, dependencies };
+  }
+}
+
 async function runTestCommand(args: TestCommandArgs): Promise<void> {
   // Load config
-  const config = await loadConfig(undefined, args.config);
+  // UI mode reloads the config when it changes: a fresh load records the
+  // files to watch.
+  const config = await loadConfig(undefined, args.config, { fresh: args.ui });
   const configPath = configPathOf(config);
   // No config file: a project not set up yet, with no app to test. Say how
   // to set it up, before finding files or a device the defaults would send
@@ -2075,49 +2116,10 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
     console.error(red(noConfigFoundMessage(config.rootDir, await tapsmithExecCommand(config.rootDir))));
     process.exit(1);
   }
-  if (args.device) {
-    // Over a project's `use.device` pin too, not just the root's (PILOT-1558).
-    const { applyDeviceFlag } = await import('./project.js');
-    applyDeviceFlag(config, args.device);
-  }
-  if (args.workers !== undefined) {
-    config.workers = args.workers;
-    Object.defineProperty(config, EXPLICIT_WORKERS, {
-      value: true,
-      enumerable: false,
-      writable: true,
-      configurable: true,
-    });
-  }
-  if (args.shard) {
-    config.shard = args.shard;
-  }
-  if (args.trace) {
-    config.trace = args.trace;
-  }
-  if (args.video) {
-    config.video = args.video;
-  }
-  if (args.grep !== undefined) {
-    config.grep = args.grep;
-  }
-  if (args.grepInvert !== undefined) {
-    config.grepInvert = args.grepInvert;
-  }
-  if (args.reporter) {
-    config.reporter = args.reporter;
-  }
-  if (args.retries !== undefined) {
-    config.retries = args.retries;
-    // Every project's too, as in Playwright: only a test file's own
-    // `retries` (describe.configure(), test.use()) is more specific.
-    const { retries } = args;
-    config.projects = config.projects?.map((p) =>
-      (p.use?.retries !== undefined ? { ...p, use: { ...p.use, retries } } : p));
-  }
-  if (args.maxFailures !== undefined) {
-    config.maxFailures = args.maxFailures;
-  }
+  applyCliConfigOverrides(config, args);
+  // What a UI session's config reloads are compared to, before the session
+  // writes its devices and daemon onto the config.
+  const declaredConfig = args.ui ? cloneDeclaredConfig(config) : undefined;
   if (args.ui || args.watch) {
     const mode = args.ui ? '--ui' : '--watch';
     const refused = args.list ? '--list'
@@ -2167,171 +2169,18 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
   }
 
   // ─── Project resolution & test file discovery ───
-  const { resolveProjects, topologicalSort, collectTransitiveDeps, findProjectsForFile, validateProjectNames, projectLabel, shardProjects } = await import('./project.js');
+  const { projectLabel, shardProjects } = await import('./project.js');
   const hasProjects = config.projects && config.projects.length > 0;
-  const hasExplicitFiles = args.files && args.files.length > 0;
   const selectedProjects = args.project && args.project.length > 0 ? args.project : undefined;
-
-  // `--project` requires a configured `projects` array (the only exception is
-  // explicitly selecting the synthetic "default" project).
-  if (selectedProjects && !hasProjects && !selectedProjects.every((n) => n === 'default')) {
-    console.error(red(
-      `--project requires a "projects" array in your config. `
-      + `Requested: ${selectedProjects.map((n) => `"${n}"`).join(', ')}`,
-    ));
-    process.exit(1);
-  }
-
-  let projects: import('./project.js').ResolvedProject[];
-  let projectWaves: import('./project.js').ResolvedProject[][];
-  // What the positional arguments failed to select, for "No tests found".
-  let unmatchedFileArgs: string[] = [];
-  let regexReadFileArgs: string[] = [];
-  const filesOutsideProjects: string[] = [];
-  const discoveredByProject = new Map<string, string[]>();
-  // The testMatch patterns the selection was drawn from, for that message.
-  let selectionTestMatch: string[] = config.testMatch;
-
-  if (hasProjects && !hasExplicitFiles) {
-    // Full project mode — discover all files per project
-    projects = resolveProjects(config);
-    if (selectedProjects) {
-      try {
-        validateProjectNames(selectedProjects, projects);
-      } catch (err) {
-        console.error(red((err as Error).message));
-        process.exit(1);
-      }
-      // Run the selected projects plus their transitive dependencies.
-      const required = collectTransitiveDeps(new Set(selectedProjects), projects);
-      projects = projects.filter((p) => required.has(p.name));
-    }
-    projectWaves = topologicalSort(projects);
-    selectionTestMatch = [...new Set(projects.flatMap((p) => p.testMatch))];
-    for (const project of projects) {
-      project.testFiles = await discoverTestFiles(project.testMatch, config.rootDir, project.testIgnore);
-    }
-  } else if (hasProjects && hasExplicitFiles) {
-    // Explicit files with projects — auto-run dependencies
-    const allProjects = resolveProjects(config);
-    if (selectedProjects) {
-      try {
-        validateProjectNames(selectedProjects, allProjects);
-      } catch (err) {
-        console.error(red((err as Error).message));
-        process.exit(1);
-      }
-    }
-    const selectedSet = selectedProjects ? new Set(selectedProjects) : undefined;
-    // Directories, globs and filters select among the files the (selected)
-    // projects discover; a file named outright is kept even if none does,
-    // and is then reported below rather than silently dropped.
-    for (const project of allProjects) {
-      if (selectedSet && !selectedSet.has(project.name)) continue;
-      const files = await discoverTestFiles(project.testMatch, config.rootDir, project.testIgnore);
-      discoveredByProject.set(project.name, files);
-    }
-    selectionTestMatch = [...new Set(allProjects
-      .filter((p) => discoveredByProject.has(p.name))
-      .flatMap((p) => p.testMatch))];
-    const resolution = resolveTestFileArgs(
-      args.files,
-      [...new Set([...discoveredByProject.values()].flat())].sort(),
-      [config.rootDir, process.cwd()],
-    );
-    unmatchedFileArgs = resolution.unmatched;
-    regexReadFileArgs = resolution.readAsRegex;
-    const explicitPaths = resolution.files;
-
-    // Find which projects the explicit files belong to
-    const targetProjectNames = new Set<string>();
-    const filesByProject = new Map<string, string[]>();
-    for (const filePath of new Set(explicitPaths)) {
-      // The projects whose discovery found it — `testMatch` may be shaped
-      // (`./…`) so only glob reads it — else, for a file named outright that
-      // none discovered, the projects whose patterns match it.
-      const discoveredBy = [...discoveredByProject].filter(([, files]) => files.includes(filePath)).map(([name]) => name);
-      const owners = (discoveredBy.length > 0 ? discoveredBy : findProjectsForFile(filePath, allProjects, config.rootDir))
-        .filter((name) => !selectedSet || selectedSet.has(name));
-      if (owners.length === 0) filesOutsideProjects.push(filePath);
-      for (const name of owners) {
-        targetProjectNames.add(name);
-        let list = filesByProject.get(name);
-        if (!list) {
-          list = [];
-          filesByProject.set(name, list);
-        }
-        list.push(filePath);
-      }
-    }
-
-    // Collect transitive dependencies
-    const requiredNames = collectTransitiveDeps(targetProjectNames, allProjects);
-
-    // Filter to only required projects
-    projects = allProjects.filter((p) => requiredNames.has(p.name));
-    projectWaves = topologicalSort(projects);
-
-    // A project another project in this run depends on runs whole, as in
-    // Playwright — even when an argument also selected some of its files, so
-    // `auth` cannot cut a setup project down to auth.setup.ts while the tests
-    // that need all of it run. Any other target runs only the selected files.
-    const dependedOn = new Set(projects.flatMap((p) => p.dependencies));
-    for (const project of projects) {
-      if (targetProjectNames.has(project.name) && !dependedOn.has(project.name)) {
-        project.testFiles = filesByProject.get(project.name) ?? [];
-      } else {
-        // Dependency project — run all its files
-        project.testFiles = discoveredByProject.get(project.name)
-          ?? await discoverTestFiles(project.testMatch, config.rootDir, project.testIgnore);
-      }
-    }
-  } else {
-    // No projects configured — single default project
-    const { deviceSignature: makeDeviceSignature } = await import('./project.js');
-    const defaultProject: import('./project.js').ResolvedProject = {
-      name: 'default',
-      // Invented because the config declares no projects — the flag is what
-      // stops the UI and MCP from presenting it as one the user can name.
-      synthesized: true,
-      testMatch: config.testMatch,
-      testIgnore: [],
-      dependencies: [],
-      testFiles: [],
-      effectiveConfig: config,
-      deviceSignature: makeDeviceSignature(config),
-    };
-    const discovered = await discoverTestFiles(config.testMatch, config.rootDir);
-    if (hasExplicitFiles) {
-      const resolution = resolveTestFileArgs(args.files, discovered, [config.rootDir, process.cwd()]);
-      unmatchedFileArgs = resolution.unmatched;
-      regexReadFileArgs = resolution.readAsRegex;
-      defaultProject.testFiles = resolution.files;
-    } else {
-      defaultProject.testFiles = discovered;
-    }
-    projects = [defaultProject];
-    projectWaves = [[defaultProject]];
-  }
-
-  // Flat list for backward-compatible code paths (reporters, tsx check, etc.)
-  let testFiles = projects.flatMap((p) => p.testFiles);
-  // Deduplicate (a file could match multiple projects' globs)
-  testFiles = [...new Set(testFiles)].sort();
-
   // Before any daemon, device or tsx work: an argument that selects nothing
   // must not cost a device boot to find out (PILOT-553).
-  if (testFiles.length === 0) {
-    console.error(red(noTestFilesFoundMessage({
-      args: hasExplicitFiles ? args.files : [],
-      unmatched: unmatchedFileArgs,
-      outsideProjects: filesOutsideProjects.map((f) => relativeTestPath(f, config.rootDir)),
-      testMatch: selectionTestMatch,
-      rootDir: config.rootDir,
-      projectsSelected: selectedProjects !== undefined,
-    })));
+  const resolved = await resolveTestSelection(config, args);
+  if (resolved.refusal !== undefined) {
+    console.error(red(resolved.refusal));
     process.exit(1);
   }
+  const { projects, projectWaves, unmatchedFileArgs, regexReadFileArgs, filesOutsideProjects } = resolved.selection;
+  let { testFiles } = resolved.selection;
 
   // `--device` names one device, so it needs a project on its platform and a
   // device the Mac knows. Before any daemon or device work, as the refusal
@@ -2665,13 +2514,11 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
   // so reporters can correctly suppress file headings / show project tags
   // when buckets or per-project `workers:` push the actual concurrency above
   // the global `config.workers` value.
-  const { allocateBucketWorkers, bucketizeProjects, pinnedBucketSignatures, sharedDeviceGroup, targetSessionConfig, workerPlanNote, platformOfSerial, scopeDevicePinToPlatform, devicePinWorkersConflict, devicesPinnedByManyBuckets } = await import('./project.js');
+  const { allocateBucketWorkers, bucketizeProjects, pinnedBucketSignatures, sharedDeviceGroup, targetSessionConfig, workerPlanNote, scopeRootDevicePin, devicePinWorkersConflict, devicesPinnedByManyBuckets } = await import('./project.js');
   // A root `device` (from `--device` or the config) reached every project,
   // the other platform's too, whose bucket then counted as pinned to a serial
   // it cannot drive. Keep it on the projects of the device's own platform.
-  if (config.device && new Set(projects.map((p) => p.effectiveConfig.platform ?? 'android')).size > 1) {
-    scopeDevicePinToPlatform(projects, config.device, platformOfSerial(config.device));
-  }
+  scopeRootDevicePin(projects, config.device);
   const budgetCap = isExplicitWorkers(config) ? config.workers : undefined;
   const runBuckets = bucketizeProjects(projects);
   // Before any device setup: the sequential setup writes the device it
@@ -3115,6 +2962,11 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
         bucketByDevice: uiBucketByDevice,
         bucketByProject: uiBucketByProject,
         unavailableTargets: uiUnavailableTargets,
+        configReload: declaredConfig && {
+          declared: declaredConfig,
+          dependencies: configDependenciesOf(config) ?? [configPath],
+          load: () => reloadUiConfig(args, configPath),
+        },
       }, {
         port: args.uiPort,
         devUrl: args.uiDevUrl ?? process.env.TAPSMITH_UI_DEV_URL,

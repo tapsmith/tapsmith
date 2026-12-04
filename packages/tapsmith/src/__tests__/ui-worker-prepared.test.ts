@@ -11,6 +11,7 @@ import type { UIWorkerChildMessage, UIWorkerMessage } from '../ui-mode/ui-protoc
 
 const mocks = vi.hoisted(() => ({
   sessions: [] as DeviceSession[],
+  realConfig: false,
   executeAppReset: vi.fn(async (_ctx: unknown, policy: unknown, _opts?: unknown) => ({ policy, steps: [] as unknown[], satisfiedBy: undefined })),
 }));
 
@@ -24,7 +25,11 @@ vi.mock('../session-preflight.js', () => ({
 }));
 vi.mock('../worker-protocol.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../worker-protocol.js')>();
-  return { ...actual, configFromSerialized: () => ({ trace: 'on' }) };
+  return {
+    ...actual,
+    configFromSerialized: (s: Parameters<typeof actual.configFromSerialized>[0], daemon: string) =>
+      (mocks.realConfig ? actual.configFromSerialized(s, daemon) : { trace: 'on' }),
+  };
 });
 vi.mock('../action-progress-renderer.js', () => ({ createActionProgressMessenger: () => () => {} }));
 vi.mock('../device-claims.js', () => ({ currentSession: () => ({ id: 'test', pid: process.pid }) }));
@@ -59,7 +64,7 @@ function fakeSession(name: string, prepared?: PreparedState): DeviceSession {
   return {
     name,
     serial: name,
-    device: { wake: vi.fn(async () => {}), unlock: vi.fn(async () => {}), tracing: {} },
+    device: { wake: vi.fn(async () => {}), unlock: vi.fn(async () => {}), tracing: {}, _applyConfigSettings: vi.fn() },
     client: { _setAbortSignal: vi.fn() },
     context: { name },
     capabilities: {},
@@ -163,5 +168,32 @@ describe('ui-worker prepared records', () => {
     expect(mocks.executeAppReset).toHaveBeenCalledTimes(2);
     expect(a.prepared?.source).toBe('background preparation');
     expect(b.prepared?.source).toBe('background preparation');
+  });
+});
+
+// A config reload (update-config) changes the run settings of the worker's
+// config and of its devices, which copied theirs when they were made, and
+// never the device the worker was set up on.
+describe('update-config', () => {
+  it('applies the run settings to the config and every device, keeps trace on and leaves the device keys', async () => {
+    const a = fakeSession('alice');
+    const b = fakeSession('bob');
+    await init([a, b]);
+    mocks.realConfig = true;
+    try {
+      deliver({
+        type: 'update-config',
+        config: { timeout: 5_000, retries: 2, trace: 'off', typingDelay: 40, apk: 'other.apk', package: 'com.other', platform: 'ios' } as never,
+      });
+      await vi.waitFor(() => expect(a.device._applyConfigSettings).toHaveBeenCalled());
+    } finally {
+      mocks.realConfig = false;
+    }
+    const applied = vi.mocked(a.device._applyConfigSettings).mock.calls[0][0] as Record<string, unknown>;
+    expect(applied).toMatchObject({ timeout: 5_000, retries: 2, trace: 'on', typingDelay: 40 });
+    expect(applied.apk).toBeUndefined();
+    expect(applied.package).toBeUndefined();
+    expect(applied.platform).toBeUndefined();
+    expect(b.device._applyConfigSettings).toHaveBeenCalledWith(applied);
   });
 });

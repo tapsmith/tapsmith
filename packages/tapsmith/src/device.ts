@@ -454,6 +454,17 @@ export class Device {
     this._appResetColdEvery = n;
   }
 
+  /**
+   * @internal — take the run settings the constructor read from a config
+   * that changed since (a UI-mode config reload), as a new device would.
+   */
+  _applyConfigSettings(config: Partial<Pick<TapsmithConfig, 'timeout' | 'typingDelay' | 'doubleTapInterval' | 'appResetColdEvery'>>): void {
+    this._defaultTimeoutMs = config.timeout ?? 30_000;
+    this._appResetColdEvery = config.appResetColdEvery ?? DEFAULT_APP_RESET_COLD_EVERY;
+    this._typingDelayMs = config.typingDelay ?? 0;
+    this._doubleTapIntervalMs = config.doubleTapInterval ?? 0;
+  }
+
   /** @internal — Get the active trace collector, if any. */
   private get _traceCollector(): TraceCollector | null {
     return this.tracing._currentCollector ?? getActiveTraceCollector();

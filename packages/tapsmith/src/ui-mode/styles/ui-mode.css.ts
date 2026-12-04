@@ -1994,6 +1994,10 @@ html, body, #app {
 .test-error-banner.info:hover { background: var(--bg-elev-2); color: var(--fg); }
 .test-error-banner-icon { font-weight: 700; flex-shrink: 0; }
 .test-error-banner-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.config-status-banner { cursor: default; align-items: flex-start; }
+.config-status-banner:hover { background: var(--color-error-bg); }
+.config-status-banner.info:hover { background: var(--bg-elev-2); color: var(--fg-dim); }
+.config-status-banner .test-error-banner-text { white-space: pre-wrap; max-height: 8em; overflow: auto; }
 .no-content { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; color: var(--fg-muted); font-size: 12px; padding: 24px; text-align: center; }
 .no-content-note { color: var(--fg-muted); font-size: 11px; margin-top: 6px; opacity: 0.7; }
 

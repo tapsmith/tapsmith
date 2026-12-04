@@ -1049,6 +1049,17 @@ export function scopeDevicePinToPlatform(
 }
 
 /**
+ * Confine the root config's `device` pin to its platform's projects, when the
+ * projects span both platforms (`scopeDevicePinToPlatform`). The session's
+ * setup and a UI-mode config reload both call it, so a reloaded project keeps
+ * the device signature its target was set up under.
+ */
+export function scopeRootDevicePin(projects: ResolvedProject[], device: string | undefined): void {
+  if (!device || new Set(projects.map((p) => p.effectiveConfig.platform ?? 'android')).size <= 1) return;
+  scopeDevicePinToPlatform(projects, device, platformOfSerial(device));
+}
+
+/**
  * Devices more than one active pinned bucket is pinned to, with the projects
  * pinning them. A pinned device hosts one worker, and the cap is per device:
  * two buckets for different apps inheriting one `--device` each got a worker

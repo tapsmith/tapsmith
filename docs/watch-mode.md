@@ -78,6 +78,7 @@ Changes to the config file (`tapsmith.config.ts`) are detected but not hot-reloa
 | Multi-worker | Yes | Yes | Yes |
 | Keyboard shortcuts | No | Yes (a/f/Enter/q) | N/A (browser UI) |
 | Trace viewer integration | Post-run only | Post-run only | Inline in results |
+| Config changes | Next run | Restart | Reloaded (device targets need a restart) |
 
 ## Tips
 

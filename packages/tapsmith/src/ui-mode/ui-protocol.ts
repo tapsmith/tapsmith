@@ -474,6 +474,20 @@ export interface NoticeMessage {
   message: string
 }
 
+/**
+ * Where the session's config stands since it was last saved, shown in a
+ * banner until it changes: the save could not be loaded (the session keeps
+ * running on the config it had), or part of it needs UI mode restarted.
+ * Sent on every reload and to every client that connects.
+ */
+export interface ConfigStatusMessage {
+  type: 'config-status'
+  /** The last save failed to load or validate. Cleared by the next good save. */
+  error?: { message: string; filePath?: string }
+  /** Config keys (`workers`, `projects.ios.use.app`) whose new values need UI mode restarted. */
+  restartRequired: string[]
+}
+
 // ─── MCP messages ───
 
 export interface McpStatusMessage {
@@ -562,6 +576,7 @@ export type ServerMessage =
   | NetworkMessage
   | ErrorMessage
   | NoticeMessage
+  | ConfigStatusMessage
   | McpStatusMessage
   | McpToolCallMessage
   | RunProgressMessage
@@ -1075,6 +1090,16 @@ export interface UIWorkerInvalidatePreparedMessage {
   type: 'invalidate-prepared'
 }
 
+/**
+ * Server → UI worker: the config was reloaded. The worker takes the run
+ * settings (`PER_RUN_SERIALIZED_KEYS`) from the next run on; its device stays
+ * as it was set up.
+ */
+export interface UIWorkerUpdateConfigMessage {
+  type: 'update-config'
+  config: import('../worker-protocol.js').SerializedConfig
+}
+
 /** Server → UI worker: shut down gracefully. */
 export interface UIWorkerShutdownMessage {
   type: 'shutdown'
@@ -1093,6 +1118,7 @@ export type UIWorkerMessage =
   | UIWorkerPrepareMessage
   | UIWorkerCancelPrepareMessage
   | UIWorkerInvalidatePreparedMessage
+  | UIWorkerUpdateConfigMessage
 
 /** UI worker → server: worker is ready. */
 export interface UIWorkerReadyMessage {

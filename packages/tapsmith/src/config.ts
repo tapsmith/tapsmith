@@ -10,8 +10,9 @@
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { createRequire } from 'node:module';
+import { createRequire, register } from 'node:module';
 import { spawnSync } from 'node:child_process';
+import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { distance as levenshtein } from 'fastest-levenshtein';
 import type { ReporterConfig } from './reporter.js';
@@ -1767,9 +1768,9 @@ function firstStackFrameIsCompileStep(err: Error): boolean {
  */
 const insideFallbackLoad = new AsyncLocalStorage<true>();
 
-async function importConfigModule(configPath: string): Promise<Record<string, unknown>> {
+async function importConfigModule(configPath: string, fresh?: FreshLoad): Promise<Record<string, unknown>> {
   try {
-    return await importConfigModuleOnce(configPath);
+    return await importConfigModuleOnce(configPath, fresh);
   } catch (err) {
     // `defineConfig`'s own checks throw while the config is imported: say
     // which file, the way load-time validation does, not as a load failure.
@@ -1855,14 +1856,15 @@ async function withoutModuleTypeWarnings<T>(load: () => Promise<T>): Promise<T> 
 /** The native import's error, kept on a tsx-retry failure for `explainMissingTapsmith`. */
 const NATIVE_ERROR = Symbol('tapsmith.nativeConfigError');
 
-async function importConfigModuleOnce(configPath: string): Promise<Record<string, unknown>> {
+async function importConfigModuleOnce(configPath: string, fresh?: FreshLoad): Promise<Record<string, unknown>> {
   let nativeError: unknown;
   try {
     // Not queued: a native import that runs while another load's tsx hooks
     // are registered is compiled by them, and `unwrapCommonJsModule` gives
     // the same result either way.
+    const url = fresh ? freshUrl(configPath, fresh.token) : pathToFileURL(configPath).href;
     return unwrapCommonJsModule(
-      (await withoutModuleTypeWarnings(() => import(pathToFileURL(configPath).href))) as Record<string, unknown>,
+      (await withoutModuleTypeWarnings(() => import(url))) as Record<string, unknown>,
     );
   } catch (err) {
     // Every loader failure is retried: whether tsx can get past one (an
@@ -1873,9 +1875,9 @@ async function importConfigModuleOnce(configPath: string): Promise<Record<string
     if (!isLoaderError(err)) throw configLoadError(configPath, err);
     nativeError = err;
   }
-  if (insideFallbackLoad.getStore()) return importConfigModuleWithTsx(configPath, nativeError);
+  if (insideFallbackLoad.getStore()) return importConfigModuleWithTsx(configPath, nativeError, fresh);
   const result = configImportQueue.then(() =>
-    insideFallbackLoad.run(true, () => importConfigModuleWithTsx(configPath, nativeError)));
+    insideFallbackLoad.run(true, () => importConfigModuleWithTsx(configPath, nativeError, fresh)));
   configImportQueue = result.catch(() => undefined);
   return result;
 }
@@ -2040,7 +2042,7 @@ function isUnresolvedForTsxToo(nativeError: unknown): boolean {
   return !['.ts', '.tsx', '.mts', '.cts'].some((ext) => fs.existsSync(stem + ext));
 }
 
-async function importConfigModuleWithTsx(configPath: string, nativeError: unknown): Promise<Record<string, unknown>> {
+async function importConfigModuleWithTsx(configPath: string, nativeError: unknown, fresh?: FreshLoad): Promise<Record<string, unknown>> {
   let esm: typeof import('tsx/esm/api');
   let cjs: typeof import('tsx/cjs/api');
   try {
@@ -2073,7 +2075,11 @@ async function importConfigModuleWithTsx(configPath: string, nativeError: unknow
     // CommonJS-compiled config (tsx 4.23) or hook a CommonJS config's own
     // `require` calls. The config sees the query in `import.meta.url`
     // (`fileURLToPath` and `import.meta.dirname` are unaffected).
-    const url = `${pathToFileURL(configPath).href}?tapsmith-config=${Date.now()}`;
+    // A fresh load re-keys the config's whole local graph instead (see
+    // `freshLoadHooks`), under a token the failed native attempt did not use.
+    const url = fresh
+      ? freshUrl(configPath, fresh.retryToken())
+      : `${pathToFileURL(configPath).href}?tapsmith-config=${Date.now()}`;
     const mod = (await import(url)) as Record<string, unknown>;
     return unwrapCommonJsModule(mod);
   } catch (err) {
@@ -2094,20 +2100,221 @@ async function importConfigModuleWithTsx(configPath: string, nativeError: unknow
   }
 }
 
+// ─── Fresh loads (config hot-reload) ───
+//
+// Node caches every module it imports, for the life of the process, so a
+// long-lived process (UI mode) that imports the config again gets the first
+// import back — the old values, or the old failure. A fresh load imports the
+// config under a URL it has never used, and a resolve hook gives every local
+// module the config imports (a relative, absolute or `#` specifier outside
+// node_modules) the same marker, so the whole local graph runs again. Bare
+// package specifiers keep resolving to the process's own instances: the SDK,
+// and anything else in node_modules, is shared, not re-run. The hook reports
+// each module it re-keyed, which is how a caller learns the files to watch.
+// CommonJS has its own cache, keyed by file: the config's own entry and the
+// local files it required last time are dropped first, and whatever local
+// file it requires this time is recorded.
+//
+// The hook is registered once, on the first fresh load, and is inert for any
+// import whose parent carries no marker. Node cannot unregister it; every
+// fresh load leaves its modules in the cache, which is fine for a config
+// saved by hand a few times a session.
+
+/** Query key marking a fresh load's modules. */
+const FRESH_LOAD_KEY = 'tapsmith-reload';
+
+/** The resolve hook, as a module source: it runs on Node's hooks thread. */
+const FRESH_LOAD_HOOKS = `
+let port;
+const KEY = ${JSON.stringify(FRESH_LOAD_KEY)};
+export function initialize(data) {
+  port = data.port;
+  port.on('message', (msg) => { if (msg && msg.flush) port.postMessage({ flushed: msg.flush }); });
+  port.unref();
+}
+export async function resolve(specifier, context, nextResolve) {
+  const parent = context.parentURL;
+  const token = parent && parent.startsWith('file:') ? new URL(parent).searchParams.get(KEY) : null;
+  let result;
+  try {
+    result = await nextResolve(specifier, context);
+  } catch (err) {
+    // A local file the load could not find: reported too, so creating it reloads.
+    if (token !== null && /^(?:\\.{1,2}(?:\\/|$)|\\/|file:)/.test(specifier)) {
+      try {
+        const missing = new URL(specifier, parent);
+        missing.search = '';
+        port.postMessage({ token, url: missing.href });
+      } catch {}
+    }
+    throw err;
+  }
+  if (token === null || !result.url || !result.url.startsWith('file:')) return result;
+  if (!/^(?:\\.{1,2}(?:\\/|$)|\\/|file:|#)/.test(specifier)) return result;
+  const url = new URL(result.url);
+  if (url.pathname.split('/').includes('node_modules')) return result;
+  if (url.searchParams.get(KEY) !== token) url.searchParams.set(KEY, token);
+  port.postMessage({ token, url: url.href });
+  return { ...result, url: url.href };
+}
+`;
+
+/** One fresh load in progress: its marker and the local files it imported. */
+interface FreshLoad {
+  readonly token: string;
+  readonly dependencies: Set<string>;
+  /** Another marker for the same load: the tsx retry cannot reuse a URL the failed native import left cached. */
+  retryToken(): string;
+  /** Wait until every module the load re-keyed has been reported, then forget the load. */
+  finish(): Promise<void>;
+}
+
+let freshLoadPort: MessagePort | undefined;
+let freshLoadCount = 0;
+/** Marker → the load it belongs to, while that load runs. */
+const freshLoadsByToken = new Map<string, FreshLoad>();
+const flushWaiters = new Map<string, () => void>();
+/** The local CommonJS files each config required on its last fresh load. */
+const cjsDependenciesByConfig = new Map<string, string[]>();
+
+function freshUrl(file: string, token: string): string {
+  return `${pathToFileURL(file).href}?${FRESH_LOAD_KEY}=${encodeURIComponent(token)}`;
+}
+
+function freshLoadHooks(): MessagePort {
+  if (freshLoadPort) return freshLoadPort;
+  const { port1, port2 } = new MessageChannel();
+  port1.on('message', (msg: { token?: string; url?: string; flushed?: string }) => {
+    if (msg.flushed !== undefined) {
+      flushWaiters.get(msg.flushed)?.();
+      return;
+    }
+    if (msg.token === undefined || msg.url === undefined) return;
+    freshLoadsByToken.get(msg.token)?.dependencies.add(fileURLToPath(msg.url));
+  });
+  port1.unref();
+  register(`data:text/javascript,${encodeURIComponent(FRESH_LOAD_HOOKS)}`, {
+    data: { port: port2 },
+    transferList: [port2],
+  });
+  freshLoadPort = port1;
+  return port1;
+}
+
+function startFreshLoad(): FreshLoad {
+  const port = freshLoadHooks();
+  const base = String(++freshLoadCount);
+  let retries = 0;
+  const tokens: string[] = [];
+  const load: FreshLoad = {
+    token: base,
+    dependencies: new Set(),
+    retryToken() {
+      const token = `${base}-${++retries}`;
+      tokens.push(token);
+      freshLoadsByToken.set(token, load);
+      return token;
+    },
+    // The hook's reports arrive on the main thread's event loop: a round
+    // trip on the same port comes back after every report sent before it.
+    async finish() {
+      await Promise.all(tokens.map((token) => new Promise<void>((resolve) => {
+        // Bounded: a hooks thread that never answers must not hang a reload.
+        const timer = setTimeout(done, 1_000);
+        function done(): void {
+          clearTimeout(timer);
+          flushWaiters.delete(token);
+          resolve();
+        }
+        flushWaiters.set(token, done);
+        port.ref();
+        port.postMessage({ flush: token });
+      })));
+      port.unref();
+      for (const token of tokens) freshLoadsByToken.delete(token);
+    },
+  };
+  tokens.push(base);
+  freshLoadsByToken.set(base, load);
+  return load;
+}
+
+/** Set on a config (or a load failure) from a fresh load: the files it was read from. */
+const CONFIG_DEPENDENCIES = Symbol.for('tapsmith.configDependencies');
+
+/**
+ * The files a fresh load of a config read — the config itself and every
+ * local module it imported, in node_modules or not excepted — from the
+ * config it returned or the error it rejected with (as far as it got). A
+ * caller watching the config for changes watches these. Undefined for a
+ * config that was not loaded fresh.
+ */
+export function configDependenciesOf(configOrError: unknown): string[] | undefined {
+  if (configOrError === null || typeof configOrError !== 'object') return undefined;
+  return (configOrError as Record<symbol, string[] | undefined>)[CONFIG_DEPENDENCIES];
+}
+
+function withDependencies<T>(target: T, files: string[]): T {
+  if (target !== null && typeof target === 'object' && Object.isExtensible(target)) {
+    Object.defineProperty(target, CONFIG_DEPENDENCIES, { value: files, enumerable: false, configurable: true, writable: true });
+  }
+  return target;
+}
+
+function withoutQuery(file: string): string {
+  const query = file.indexOf(`?${FRESH_LOAD_KEY}=`);
+  return query < 0 ? file : file.slice(0, query);
+}
+
+function isLocalModuleFile(file: string): boolean {
+  return !file.split(path.sep).includes('node_modules') && path.isAbsolute(file);
+}
+
+/** Import a config fresh, recording the local files it read. */
+async function importConfigModuleFresh(configPath: string): Promise<{ mod?: Record<string, unknown>; error?: unknown; dependencies: string[] }> {
+  const load = startFreshLoad();
+  const requireCache = createRequire(import.meta.url).cache;
+  for (const file of [configPath, ...(cjsDependenciesByConfig.get(configPath) ?? [])]) delete requireCache[file];
+  const before = new Set(Object.keys(requireCache));
+  let mod: Record<string, unknown> | undefined;
+  let error: unknown;
+  try {
+    mod = await importConfigModule(configPath, load);
+  } catch (err) {
+    error = err;
+  }
+  await load.finish();
+  // Cache keys, which tsx's CommonJS hook gives the load's marker as a query.
+  const required = Object.keys(requireCache).filter((key) => !before.has(key) && isLocalModuleFile(withoutQuery(key)));
+  cjsDependenciesByConfig.set(configPath, required);
+  const dependencies = [...new Set([configPath, ...load.dependencies, ...required.map(withoutQuery)])].filter(isLocalModuleFile);
+  return { mod, error, dependencies };
+}
+
+/** Options for {@link loadConfig}. */
+export interface LoadConfigOptions {
+  /**
+   * Import the config and its local modules again rather than from Node's
+   * module cache, and record the files it read (`configDependenciesOf`). For
+   * a long-lived process that reloads the config when it changes.
+   */
+  fresh?: boolean;
+}
+
 /**
  * Load and validate the Tapsmith config: `configFile` (relative to `dir`), or
  * the `tapsmith.config.*` file found in `dir` (default: the working directory),
  * or the defaults when there is none.
  */
-export async function loadConfig(dir?: string, configFile?: string): Promise<TapsmithConfig> {
+export async function loadConfig(dir?: string, configFile?: string, options: LoadConfigOptions = {}): Promise<TapsmithConfig> {
   const root = dir ?? process.cwd();
 
   if (configFile) {
     const configPath = path.resolve(root, configFile);
     if (!fs.existsSync(configPath)) {
-      throw new Error(`Config file not found: ${configPath}`);
+      throw withDependencies(new Error(`Config file not found: ${configPath}`), options.fresh ? [configPath] : []);
     }
-    return loadConfigFile(configPath, root);
+    return loadConfigFile(configPath, root, options);
   }
 
   const configPath = findConfigFile(root);
@@ -2116,32 +2323,48 @@ export async function loadConfig(dir?: string, configFile?: string): Promise<Tap
     // broken one is a hard error, never a reason to try the next candidate
     // or fall back to the defaults: either would run the session under a
     // config the user is not editing (PILOT-262).
-    return loadConfigFile(configPath, root);
+    return loadConfigFile(configPath, root, options);
   }
 
   const defaults: TapsmithConfig = { ...DEFAULT_CONFIG, rootDir: root };
   withExplicitRootDir(defaults, false);
   withConfigPath(defaults, undefined);
+  if (options.fresh) withDependencies(defaults, []);
   return withExplicitWorkers(defaults, false);
 }
 
-async function loadConfigFile(configPath: string, root: string): Promise<TapsmithConfig> {
-  const mod = await importConfigModule(configPath);
+async function loadConfigFile(configPath: string, root: string, options: LoadConfigOptions): Promise<TapsmithConfig> {
+  let mod: Record<string, unknown>;
+  let dependencies: string[] | undefined;
+  if (options.fresh) {
+    const fresh = await importConfigModuleFresh(configPath);
+    dependencies = fresh.dependencies;
+    if (!fresh.mod) throw withDependencies(fresh.error, dependencies);
+    mod = fresh.mod;
+  } else {
+    mod = await importConfigModule(configPath);
+  }
   // Keep the original for rawHasExplicitWorkers — omitUndefined produces a
   // fresh object, dropping the non-enumerable EXPLICIT_WORKERS symbol that
   // defineConfig-produced configs carry.
-  const original = configFromModule(mod, configPath);
-  const raw = omitUndefined(original);
   let merged: TapsmithConfig;
+  let original: Partial<TapsmithConfig>;
   try {
-    merged = applyConfigDefaults(
-      { ...DEFAULT_CONFIG, ...raw, rootDir: resolveRootDir(original, root) },
-      raw,
-    );
+    original = configFromModule(mod, configPath);
+    const raw = omitUndefined(original);
+    try {
+      merged = applyConfigDefaults(
+        { ...DEFAULT_CONFIG, ...raw, rootDir: resolveRootDir(original, root) },
+        raw,
+      );
+    } catch (err) {
+      throw withConfigFile(err, configPath);
+    }
   } catch (err) {
-    throw withConfigFile(err, configPath);
+    throw dependencies ? withDependencies(err, dependencies) : err;
   }
   withExplicitRootDir(merged, rawHasExplicitRootDir(original));
   withConfigPath(merged, configPath);
+  if (dependencies) withDependencies(merged, dependencies);
   return withExplicitWorkers(merged, rawHasExplicitWorkers(original));
 }
