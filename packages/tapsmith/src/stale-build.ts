@@ -607,7 +607,7 @@ async function testSideModules(root: string, testFiles: string[], modules: strin
   const others = modules.map((m) => path.resolve(m)).filter((m) => !tests.has(m) && isInside(root, m));
   if (!others.some((m) => changed.has(m))) return folderSide;
   try {
-    const roots = (await appScripts(root, skipDirs)).filter((f) => !tests.has(f) && !others.includes(f) && !inTestFolder(f));
+    const roots = (await appScripts(root, skipDirs)).filter((f) => !tests.has(f) && !others.includes(f));
     const { localImportGraph } = await import('./network-api-scan.js');
     // Advice must not hold up a run: give up (and warn, as before) past a few seconds.
     const graph = await localImportGraph(roots, IMPORT_GRAPH_MS);
