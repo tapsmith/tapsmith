@@ -35,6 +35,7 @@ import {
 import { createActionProgressMessenger } from './action-progress-renderer.js';
 import type { TapsmithReporter } from './reporter.js';
 import { telemetry } from './telemetry.js';
+import { describeGrpcStatus } from './start-failure.js';
 
 
 let workerId = -1;
@@ -370,7 +371,8 @@ process.on('message', async (msg: MainToWorkerMessage) => {
     }
   } catch (err) {
     const error = err instanceof Error ? err : new Error(String(err));
-    process.stderr.write(`Worker ${workerId} error: ${error.message}\n`);
+    // The parent reports the reason too; this copy is for a person reading stderr.
+    process.stderr.write(`Worker ${workerId} error: ${describeGrpcStatus(error.message)}\n`);
     send({
       type: 'error',
       workerId,

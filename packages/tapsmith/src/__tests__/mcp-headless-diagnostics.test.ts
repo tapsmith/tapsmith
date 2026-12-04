@@ -256,6 +256,14 @@ describe('fileFailureEntry', () => {
     expect(entry.fullName).toContain('toggles.test.ts');
   });
 
+  it('says a gRPC deadline in words, not gRPC status text', () => {
+    const entry = fileFailureEntry('/project/tests/a.test.ts', 'android', new Error(
+      'Failed to start the agent on emulator-5554: 4 DEADLINE_EXCEEDED: Deadline exceeded after 76.213s,remote_addr=127.0.0.1:50052',
+    ));
+    expect(entry.error).toMatch(/^Failed to start the agent on emulator-5554: Tapsmith's daemon did not answer within 76 s\./);
+    expect(entry.error).not.toMatch(/DEADLINE_EXCEEDED|remote_addr/);
+  });
+
   it('stringifies non-Error throws', () => {
     expect(fileFailureEntry('/project/tests/a.test.ts', undefined, 'worker died').error)
       .toBe('worker died');

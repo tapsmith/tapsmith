@@ -47,6 +47,7 @@ import { timingLog } from './timing-log.js';
 import { resolveAppArtifact } from './app-artifact.js';
 import { installedApkStamp, installedSimulatorAppStamp, localBuildStamp } from './build-stamp.js';
 import { verifiedBuilds } from './installed-builds.js';
+import { describeGrpcStatus, startFailureMessage } from './start-failure.js';
 import { awaitDaemonStart, captureDaemonOutput, daemonStartFailure, spawnDaemonBinary, type DaemonStartFailed, type DaemonStartOutcome } from './daemon-start.js';
 import { DaemonClaimedError, claimDeviceOrThrow, daemonDriverElsewhere, releaseDeviceClaim, type SessionIdentity } from './device-claims.js';
 
@@ -462,7 +463,7 @@ async function installAppUnderTest(
   },
 ): Promise<InstallOutcome> {
   const progress = opts.onProgress ?? (() => {});
-  const phase = opts.onPhase ?? (() => {});
+  const phase = withReadableFailures(opts.onPhase);
   // Session-start breakdown (PILOT-1134): one timing line per install check,
   // in the daemon's timing log. `check_ms` is the installed-build comparison,
   // the rest the install itself.
@@ -862,7 +863,7 @@ export async function openDeviceSession(
   opts: OpenDeviceSessionOptions,
 ): Promise<DeviceSession> {
   const progress = opts.onProgress ?? (() => {});
-  const phase = opts.onPhase ?? (() => {});
+  const phase = withReadableFailures(opts.onPhase);
   const label = `${opts.label} (${spec.serial})`;
   const config: TapsmithConfig = { ...baseConfig, device: spec.serial, daemonAddress: spec.daemonAddress };
 
@@ -964,7 +965,7 @@ export async function openDeviceSession(
             if (Date.now() - unreachableSince >= DEVICE_SELECT_UNREACHABLE_GRACE_MS) throw new Error(unreachable);
           }
         }
-        progress(`device selection failed transiently, retrying: ${message}`);
+        progress(`device selection failed transiently, retrying: ${describeGrpcStatus(message)}`);
       },
     );
 
@@ -1095,7 +1096,8 @@ export async function openDeviceSession(
     try {
       ({ appLaunchedFresh } = await startAgentWithRetry(
         startAgent,
-        (err) => progress(`agent startup failed, retrying once: ${err instanceof Error ? err.message : String(err)}`),
+        // A progress line is one line: the whole message comes with the final failure.
+        (err) => progress(`agent startup failed, retrying once: ${startFailureMessage(err).split('\n')[0]}`),
         { delayMs: AGENT_START_RETRY_DELAY_MS },
       ));
     } catch (err) {
@@ -1153,10 +1155,11 @@ export async function openDeviceSession(
     // launch on a cold emulator triggers JIT compilation and DEX optimization
     // that makes the first few tests unreasonably slow or time out.
     if (opts.freshDevice && config.package) {
-      progress('warming up fresh emulator');
+      const fresh = config.platform === 'ios' ? 'simulator' : 'emulator';
+      progress(`warming up fresh ${fresh}`);
       await device.waitForIdle(WARMUP_IDLE_TIMEOUT_MS);
       await device.terminateApp(config.package);
-      session.prepared = await launchConfiguredApp(session.context, 'emulator warmup launch');
+      session.prepared = await launchConfiguredApp(session.context, `${fresh} warmup launch`);
       await device.waitForIdle(WARMUP_IDLE_TIMEOUT_MS);
     }
 
@@ -1167,6 +1170,18 @@ export async function openDeviceSession(
     const message = err instanceof Error ? err.message : String(err);
     throw new Error(message.startsWith(label) ? message : `${label}: ${message}`);
   }
+}
+
+/**
+ * An `onPhase` sink whose failure details say any gRPC status in words: they
+ * are the ✗ rows a slow start ends on. The thrown errors keep
+ * gRPC's text for the retry and recovery checks.
+ */
+function withReadableFailures(
+  onPhase: OpenDeviceSessionOptions['onPhase'],
+): NonNullable<OpenDeviceSessionOptions['onPhase']> {
+  if (!onPhase) return () => {};
+  return (step, state, detail) => onPhase(step, state, state === 'fail' ? describeGrpcStatus(detail) : detail);
 }
 
 /**

@@ -16,6 +16,7 @@ import { openDaemonLog, readDaemonLogSince } from './daemon-log.js';
 import { awaitDaemonStart, daemonStartFailure, spawnDaemonBinary, type DaemonStartFailed } from '../daemon-start.js';
 import { withDetail } from '../error-detail.js';
 import { AGENT_START_RETRY_DELAY_MS, startAgentWithRetry } from '../worker-protocol.js';
+import { describeGrpcStatus, startFailureMessage } from '../start-failure.js';
 import {
   DaemonClaimedError,
   DeviceClaimedError,
@@ -2528,7 +2529,7 @@ async function startAgentFromConfig(
   }
 
   const fail = (what: string, msg: string): void => {
-    log(`Warning: ${what} (${msg}). Device tools may not work.`);
+    log(`Warning: ${what} (${describeGrpcStatus(msg)}). Device tools may not work.`);
     if (options?.required) throw new Error(`Failed to start the agent on ${options.serial ?? 'this device'}: ${msg}`);
   };
 
@@ -2580,7 +2581,7 @@ async function startAgentFromConfig(
         // speed-up the daemon could not apply (PILOT-1073).
         if (res?.errorMessage) log(`warning: ${res.errorMessage}`);
       },
-      (err) => log(`agent startup failed, retrying once: ${err instanceof Error ? err.message : String(err)}`),
+      (err) => log(`agent startup failed, retrying once: ${startFailureMessage(err).split('\n')[0]}`),
       { delayMs: AGENT_START_RETRY_DELAY_MS },
     );
   } catch (err) {

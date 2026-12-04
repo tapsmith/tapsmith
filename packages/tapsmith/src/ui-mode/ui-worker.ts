@@ -42,6 +42,7 @@ import type { AnyTraceEvent } from '../trace/types.js';
 import { createNetworkBodyEncoder } from './encode-bodies.js';
 import { streamSourcesForEvent } from './source-stream.js';
 import { PER_RUN_SERIALIZED_KEYS } from './config-reload.js';
+import { describeGrpcStatus } from '../start-failure.js';
 import type {
   UIWorkerMessage,
   UIWorkerChildMessage,
@@ -616,7 +617,7 @@ let opQueue: Promise<void> = Promise.resolve();
 
 function reportError(err: unknown): void {
   const error = err instanceof Error ? err : new Error(String(err));
-  process.stderr.write(`UI Worker ${workerId} error: ${error.message}\n`);
+  process.stderr.write(`UI Worker ${workerId} error: ${describeGrpcStatus(error.message)}\n`);
   send({
     type: 'error',
     workerId,
