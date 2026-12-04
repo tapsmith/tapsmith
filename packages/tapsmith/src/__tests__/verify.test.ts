@@ -249,6 +249,17 @@ describe('runVerify() outcome by what the run executed', () => {
       expect(spawnSyncMock.calls[0]).not.toContain('--project=android');
     });
 
+    it('runs each named project\'s own example test, so none is verified by another\'s file', async () => {
+      withProjects();
+      childReports(['passed', 'passed']);
+      await runVerify({ json: true, project: ['android', 'ios'] });
+      const args = spawnSyncMock.calls[0];
+      expect(args).toContain(path.join(dir, 'android', 'example.test.ts'));
+      expect(args).toContain(path.join(dir, 'ios', 'example.test.ts'));
+      expect(args).toContain('--project=android');
+      expect(args).toContain('--project=ios');
+    });
+
     it('refuses an unknown project with a BAD_ARGS error that lists the real ones', async () => {
       withProjects();
       await runVerify({ json: true, project: ['web'] });

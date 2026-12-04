@@ -284,6 +284,9 @@ export async function runVerify(args: VerifyArgs): Promise<void> {
     const { discoverTestFiles } = await import('./test-file-discovery.js');
     const selected = args.project && args.project.length > 0 ? args.project : undefined;
     let testFiles: string[];
+    // One example test per selected project: a file stands in only for the
+    // projects that discover it, so projects with their own files each need theirs.
+    let projectTargets: string[] = [];
     if (selected) {
       // The files of the selected projects: the example test the root
       // `testMatch` finds may belong to a project that was not asked for.
@@ -306,11 +309,12 @@ export async function runVerify(args: VerifyArgs): Promise<void> {
         .filter((p) => selected.includes(p.name))
         .map((p) => discoverTestFiles(p.testMatch, config.rootDir, p.testIgnore)));
       testFiles = [...new Set(found.flat())].sort();
+      projectTargets = [...new Set(found.flatMap((files) => pickVerifyTarget(files) ?? []))];
     } else {
       testFiles = await discoverTestFiles(config.testMatch, config.rootDir);
     }
 
-    let target = pickVerifyTarget(testFiles);
+    let target = projectTargets[0] ?? pickVerifyTarget(testFiles);
     let scaffolded: ScaffoldedVerifyTest | undefined;
     let testDir: string | undefined;
     let testDirCreated = false;
@@ -345,8 +349,9 @@ export async function runVerify(args: VerifyArgs): Promise<void> {
         console.log(`Verifying setup with ${path.relative(config.rootDir, target)} ...`);
       }
 
+      const targets = scaffolded || projectTargets.length === 0 ? [target] : projectTargets;
       const child = spawnSync(process.execPath, [
-        process.argv[1], 'test', target, '--reporter', 'json',
+        process.argv[1], 'test', ...targets, '--reporter', 'json',
         // = form: a path that starts with "-" would read as a flag.
         ...(args.config ? [`--config=${args.config}`] : []),
         ...(selected ?? []).map((name) => `--project=${name}`),

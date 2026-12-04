@@ -22,14 +22,14 @@ const SCREEN_ENTRIES_SHOWN = 60;
 const SCREEN_ENTRY_CHARS = 120;
 /**
  * Device log lines the default `errors` level drops: React Native and Android
- * framework chatter that is logged at error or warn level on every run and
+ * framework chatter that is logged at warn level on every run and
  * says nothing about the test. `all` still shows them.
  */
 const KNOWN_LOG_NOISE: readonly RegExp[] = [
   /\bFrameTracker\b/,
   /\bMissed SF frame\b/,
-  /ViewManagerPropertyUpdater: Could not find generated setter/,
-  /Choreographer: Skipped \d+ frames/,
+  // Stored as `[tag] message` (device.ts), not logcat's `tag: message`.
+  /\bViewManagerPropertyUpdater\b.*Could not find generated setter/,
 ];
 
 function isKnownLogNoise(message: unknown): boolean {

@@ -546,9 +546,9 @@ describe('tapsmith_read_trace device logs', () => {
 
 describe('tapsmith_read_trace known device log noise', () => {
   const noise = [
-    'FrameTracker: Missed SF frame',
-    'ViewManagerPropertyUpdater: Could not find generated setter for class com.x.View',
-    'Choreographer: Skipped 31 frames!  The application may be doing too much work on its main thread.',
+    // As the collector stores logcat entries: `[tag] message` (device.ts).
+    '[FrameTracker] Missed SF frame',
+    '[ViewManagerPropertyUpdater] Could not find generated setter for class com.x.View',
   ];
   const events = [
     { type: 'action', action: 'tap' },
@@ -561,7 +561,7 @@ describe('tapsmith_read_trace known device log noise', () => {
     expect(out).toContain('[ERROR] unhandled rejection');
     for (const line of noise) expect(out).not.toContain(line);
     expect(out).toContain('## Device Logs (1 entries)');
-    expect(out).toContain('3 known React Native / Android framework log line(s) left out; device_logs "all" shows them.');
+    expect(out).toContain('2 known React Native / Android framework log line(s) left out; device_logs "all" shows them.');
     expect(out).toContain('device_logs "none" leaves the device logs out.');
   });
 
@@ -572,7 +572,7 @@ describe('tapsmith_read_trace known device log noise', () => {
   });
 
   it('shows no log section when only noise was logged', async () => {
-    const out = text(await readTrace({ path: writeTrace({ events: events.slice(0, 4) }) }));
+    const out = text(await readTrace({ path: writeTrace({ events: events.slice(0, 3) }) }));
     expect(out).not.toContain('## Device Logs');
   });
 });

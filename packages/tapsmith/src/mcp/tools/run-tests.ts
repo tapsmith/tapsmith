@@ -136,6 +136,9 @@ export function registerRunTestsTool(server: McpServer, dispatcher?: TestDispatc
       // No files means all of them, as `tapsmith test` and Playwright do.
       const runAll = !filesArg || filesArg.length === 0;
       let files = filesArg ?? [];
+      // Whole-suite runs go through the dispatcher's own run-all, which walks
+      // project dependencies in order and skips dependents of a failed project.
+      let wholeSuite = false;
 
       if (dispatcher) {
         // Dispatcher-backed mode: UI sessions and headless MCP both provide test management.
@@ -150,11 +153,12 @@ export function registerRunTestsTool(server: McpServer, dispatcher?: TestDispatc
         // reads the file list (PILOT-836).
         await dispatcher.refreshTestFiles();
         if (runAll) {
-          const all = await filesForRunAll(dispatcher, project);
+          const all = await filesForRunAll(dispatcher, project, !!testFilter);
           if ('error' in all) {
             return { content: [{ type: 'text' as const, text: all.error }], isError: true };
           }
           files = all.files;
+          wholeSuite = all.wholeSuite;
         }
         // Then: the headless dispatcher can still pin an unresolved
         // target to `device` here, before the run resolves targets (and so
@@ -195,8 +199,7 @@ export function registerRunTestsTool(server: McpServer, dispatcher?: TestDispatc
 
         // Merge in finally so results recorded before a rejection still reach
         // the session board.
-        const result = await dispatcher
-          .runFiles(files, { testFilter, project })
+        const result = await (wholeSuite ? dispatcher.runAll() : dispatcher.runFiles(files, { testFilter, project }))
           .finally(() => {
             clearInterval(heartbeat);
             store.merge(dispatcher.getResults());
@@ -451,25 +454,39 @@ function makeProgressSender(
 }
 
 /**
- * The files `run_tests` runs when the caller names none: every file of
- * `project`, else every discovered file. An unknown `project` yields no files
- * here: validateProjectChoice refuses it by name. With several projects and
- * none named, files that more than one project runs are refused as for named
+ * What `run_tests` runs when the caller names no files. Every discovered file
+ * through the dispatcher's own run-all (`wholeSuite`), which runs project
+ * dependencies first, in order. A `project` or a `test` filter narrows the
+ * run to a file list, and runFiles knows nothing of dependencies, so that is
+ * refused when a project involved depends on another: the agent runs the
+ * dependency by name first. An unknown `project` yields no files here:
+ * validateProjectChoice refuses it by name. With several projects and none
+ * named, files that more than one project runs are refused as for named
  * files, but with a message that asks for a project, not a list of files.
  */
 async function filesForRunAll(
   dispatcher: TestDispatcher,
-  project?: string,
-): Promise<{ files: string[] } | { error: string }> {
+  project: string | undefined,
+  hasTestFilter: boolean,
+): Promise<{ files: string[]; wholeSuite: boolean } | { error: string }> {
   await dispatcher.ensureInitialized?.();
   const projects = dispatcher.getSessionInfo().projects;
+  const needsDependencies = (involved: ProjectInfo[]): string | undefined => {
+    const dependent = involved.find((p) => p.dependencies.length > 0);
+    return dependent
+      ? `Project "${dependent.name}" depends on ${dependent.dependencies.map((d) => `"${d}"`).join(', ')}, and a run narrowed by \`project\` or \`test\` without \`files\` does not run dependencies first. `
+        + `Run ${dependent.dependencies.map((d) => `project "${d}"`).join(' and ')} first (\`project\` set to its name), then this; or omit both \`project\` and \`test\` to run the whole suite in dependency order.`
+      : undefined;
+  };
   if (project !== undefined) {
     const owner = projects.find((p) => p.name === project);
-    if (!owner) return { files: [] };
+    if (!owner) return { files: [], wholeSuite: false };
     if (owner.testFiles.length === 0) {
       return { error: `Project "${project}" has no test files. Use tapsmith_list_tests to see what each project runs.` };
     }
-    return { files: [...owner.testFiles] };
+    const unmet = needsDependencies([owner]);
+    if (unmet) return { error: unmet };
+    return { files: [...owner.testFiles], wholeSuite: false };
   }
   const files = dispatcher.getTestFiles();
   if (files.length === 0) {
@@ -482,7 +499,12 @@ async function filesForRunAll(
         + `Pass \`project\` with one of: ${projects.map(describeProjectOwner).join(', ')}.`,
     };
   }
-  return { files };
+  if (hasTestFilter) {
+    const unmet = needsDependencies(projects);
+    if (unmet) return { error: unmet };
+    return { files, wholeSuite: false };
+  }
+  return { files, wholeSuite: true };
 }
 
 /**
