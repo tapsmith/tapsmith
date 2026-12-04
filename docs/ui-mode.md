@@ -159,8 +159,8 @@ UI mode watches `tapsmith.config.*` and the local files it imports (a shared con
 
 | Change | Effect |
 | --- | --- |
-| Test selection: `testMatch`, `testIgnore`, `grep`, `grepInvert`, projects added, removed or given new `dependencies` | The tests are discovered again and the tree rebuilt. Results stay for tests that still exist. |
-| Run settings: `timeout`, `retries`, `screenshot`, `trace`, `video`, `typingDelay`, `doubleTapInterval`, `appReset` and its options, `baseURL`, `extraHTTPHeaders`, and the same keys in a project's `use` | Taken from the next run, with no device work. |
+| Test selection: `testMatch`, `testIgnore`, `grep`, `grepInvert`, projects added, removed or given new `dependencies` | The tests are discovered again and the tree rebuilt. The latest run's results stay for tests that still exist. |
+| Run settings: `timeout`, `retries`, `screenshot`, `trace`, `video`, `typingDelay`, `doubleTapInterval`, `appReset` and its options, `baseURL`, `extraHTTPHeaders`, and the same keys in a project's `use` | Taken from the next run, without restarting the session. Editing a file the config imports also restarts the test worker, as editing any other imported file does. |
 | `ui: { … }` | Applied at once, except where you have chosen otherwise in the device chip's menu: as at startup, a choice this browser remembers wins. |
 | A project's device target: `platform`, `device`, `devices`, `avd`, `simulator`, `app`, `apk`, `package`, `activity`, `agentApk`, `reducedMotion`, …, or a new project on a device the session has not set up | Not applied. A banner names the changes and asks you to restart UI mode. None of that save is applied, so a project never points at a device the session has not set up. |
 | What the session was started with: `workers`, `daemonAddress`, `daemonBin`, `rootDir`, `outputDir` | Not applied; the banner asks you to restart UI mode. The rest of the save is applied. |

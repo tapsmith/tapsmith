@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { ConfigReloader, applyBucketRunSettings, carrySessionTargets, applyPerRunSettings, describeReload, keepRestartKeys, sessionPreferences } from '../ui-mode/config-reload.js';
+import { ConfigReloader, applyBucketRunSettings, carrySessionTargets, applyPerRunSettings, describeReload, keepRestartKeys, restartRequiredMessage, sessionPreferences } from '../ui-mode/config-reload.js';
 import { serializeConfig, type SerializedConfig } from '../worker-protocol.js';
 import { deviceSignature, targetSessionConfig, type ResolvedProject } from '../project.js';
 import { Device } from '../device.js';
@@ -133,6 +133,11 @@ describe('describeReload', () => {
   it('names what needs a restart', () => {
     expect(describeReload({ perRun: true, ui: false, restartRequired: ['workers'] }))
       .toBe('Config reloaded: run settings apply from the next run. Restart UI mode to apply: workers.');
+  });
+
+  it('names each path that needs a restart once', () => {
+    expect(restartRequiredMessage(['projects.ios', 'projects.ios', 'timeout']))
+      .toBe('Restart UI mode to apply: projects.ios, timeout.');
   });
 
   it('says when nothing the session uses changed', () => {

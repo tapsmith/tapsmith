@@ -4833,7 +4833,7 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
     if (!plan.applicable) {
       // Nothing from this save is applied: the session still runs the config
       // it ran, so the next save is compared to that.
-      const restartRequired = plan.device.length > 0 ? plan.changes.map((c) => c.path) : plan.restart;
+      const restartRequired = plan.device.length > 0 ? [...new Set(plan.changes.map((c) => c.path))] : plan.restart;
       setConfigStatus({ restartRequired });
       broadcast({
         type: 'notice',

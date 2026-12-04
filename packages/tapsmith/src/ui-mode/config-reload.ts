@@ -231,5 +231,5 @@ export function describeReload(effects: {
 
 /** Why some of the config is not in effect, and what to do about it. */
 export function restartRequiredMessage(paths: string[]): string {
-  return `Restart UI mode to apply: ${paths.join(', ')}.`;
+  return `Restart UI mode to apply: ${[...new Set(paths)].join(', ')}.`;
 }
