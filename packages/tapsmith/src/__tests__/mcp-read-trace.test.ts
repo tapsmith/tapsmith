@@ -33,6 +33,8 @@ function writeTrace(options: {
   events?: object[]
   metadata?: object | null
   screenshots?: Record<string, Buffer>
+  /** Archive path to hierarchy XML, e.g. `hierarchy/action-001-before.xml`. */
+  hierarchy?: Record<string, string>
 }): string {
   const files: Record<string, Uint8Array> = {};
   const encode = (s: string) => new TextEncoder().encode(s);
@@ -45,6 +47,7 @@ function writeTrace(options: {
   for (const [name, data] of Object.entries(options.screenshots ?? {})) {
     files[`screenshots/${name}`] = new Uint8Array(data);
   }
+  for (const [name, xml] of Object.entries(options.hierarchy ?? {})) files[name] = encode(xml);
   const target = path.join(tmpDir, options.name ?? 'trace.zip');
   fs.writeFileSync(target, zipSync(files));
   return target;
@@ -538,6 +541,76 @@ describe('tapsmith_read_trace device logs', () => {
   it('rejects a log level it does not know', async () => {
     const res = await readTrace({ path: writeTrace({ events }), device_logs: 'verbose' });
     expect(res.isError).toBe(true);
+  });
+});
+
+describe('tapsmith_read_trace known device log noise', () => {
+  const noise = [
+    'FrameTracker: Missed SF frame',
+    'ViewManagerPropertyUpdater: Could not find generated setter for class com.x.View',
+    'Choreographer: Skipped 31 frames!  The application may be doing too much work on its main thread.',
+  ];
+  const events = [
+    { type: 'action', action: 'tap' },
+    ...noise.map((message) => ({ type: 'console', source: 'device', level: 'warn', message })),
+    { type: 'console', source: 'device', level: 'error', message: 'unhandled rejection' },
+  ];
+
+  it('leaves the framework noise out of the default errors view and says so', async () => {
+    const out = text(await readTrace({ path: writeTrace({ events }) }));
+    expect(out).toContain('[ERROR] unhandled rejection');
+    for (const line of noise) expect(out).not.toContain(line);
+    expect(out).toContain('## Device Logs (1 entries)');
+    expect(out).toContain('3 known React Native / Android framework log line(s) left out; device_logs "all" shows them.');
+    expect(out).toContain('device_logs "none" leaves the device logs out.');
+  });
+
+  it('keeps the noise when every level is asked for', async () => {
+    const out = text(await readTrace({ path: writeTrace({ events }), device_logs: 'all' }));
+    for (const line of noise) expect(out).toContain(line);
+    expect(out).not.toContain('left out; device_logs "all"');
+  });
+
+  it('shows no log section when only noise was logged', async () => {
+    const out = text(await readTrace({ path: writeTrace({ events: events.slice(0, 4) }) }));
+    expect(out).not.toContain('## Device Logs');
+  });
+});
+
+describe('tapsmith_read_trace screen at the failed step', () => {
+  const screen = '<hierarchy><node class="android.widget.TextView" text="Dark mode is on" bounds="[0,0][100,50]"/>'
+    + '<node class="android.widget.Button" text="Sign in" clickable="true" bounds="[0,60][100,110]"/></hierarchy>';
+  const events = [
+    { type: 'group-start', name: 'Test' },
+    { type: 'action', action: 'tap', selector: 'getByText("Log in")', error: 'Element not found', actionIndex: 1, hasHierarchyBefore: true },
+    { type: 'group-end', name: 'Test' },
+  ];
+  const metadata = { version: TRACE_FORMAT_VERSION, testStatus: 'failed', error: 'Element not found' };
+
+  it('lists what the screen showed when the failed step started', async () => {
+    const out = text(await readTrace({
+      path: writeTrace({ events, metadata, hierarchy: { 'hierarchy/action-001-before.xml': screen } }),
+    }));
+    expect(out).toContain('## Screen at the failed step');
+    expect(out).toContain('"Dark mode is on"');
+    expect(out).toContain('"Sign in"');
+    expect(out.indexOf('## Screen at the failed step')).toBeLessThan(out.indexOf('## Steps'));
+  });
+
+  it('says nothing about a screen when the trace captured none', async () => {
+    const out = text(await readTrace({ path: writeTrace({ events, metadata }) }));
+    expect(out).not.toContain('Screen at the failed step');
+  });
+
+  it('says nothing about a screen for a passing test', async () => {
+    const out = text(await readTrace({
+      path: writeTrace({
+        events,
+        metadata: { version: TRACE_FORMAT_VERSION, testStatus: 'passed' },
+        hierarchy: { 'hierarchy/action-001-before.xml': screen },
+      }),
+    }));
+    expect(out).not.toContain('Screen at the failed step');
   });
 });
 

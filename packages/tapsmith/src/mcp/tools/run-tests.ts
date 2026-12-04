@@ -126,13 +126,16 @@ export function registerRunTestsTool(server: McpServer, dispatcher?: TestDispatc
     'tapsmith_run_tests',
     'Run Tapsmith test files and return structured results. Reports pass/fail counts and detailed failure information including error messages and trace file paths for debugging. Only one test run can execute at a time. Use tapsmith_list_tests first to discover available files, test names, and project names. On a failure, read its trace with tapsmith_read_trace; for a locator that matched nothing, find one that matches with tapsmith_snapshot and tapsmith_test_locator before changing the test. To fix a failing test against the live app, run just that test (`test`): the device is normally left on the screen where it failed, and the result says whether it still is (DEVICE HELD) and lists the elements on the device\'s screen closest to a locator that matched nothing.',
     {
-      files: z.array(z.string()).describe('Test file paths: absolute, relative to the config\'s directory (rootDir) or to the MCP server\'s working directory, or glob patterns matched the same way (e.g. ["/Users/me/project/e2e/tests/login.tapsmith.ts"], ["tests/login.tapsmith.ts"], ["**/login.tapsmith.ts"]). An argument that matches no discovered file is named in the error. Use tapsmith_list_tests to find available files.'),
+      files: z.array(z.string()).optional().describe('Optional: omit it (or pass []) to run every discovered test file, or every file of `project` when that is given. Test file paths: absolute, relative to the config\'s directory (rootDir) or to the MCP server\'s working directory, or glob patterns matched the same way (e.g. ["/Users/me/project/e2e/tests/login.tapsmith.ts"], ["tests/login.tapsmith.ts"], ["**/login.tapsmith.ts"]). An argument that matches no discovered file is named in the error. Use tapsmith_list_tests to find available files.'),
       test: z.string().optional().describe('Run only tests whose full name contains this text (case-insensitive substring of "Describe > test name", e.g. "submits form"). May match more than one test, and applies across all the given files. If it matches nothing, the run returns an error listing the available tests — it never silently passes. Use tapsmith_list_tests to see exact names.'),
       project: z.string().optional().describe('Project name to target a specific platform/device (e.g. "android", "ios"). Use tapsmith_list_tests to see available projects. Required when a requested file runs under more than one project — such a run is refused rather than sent to whichever project comes first. An unknown name is refused too, never ignored.'),
       device: z.string().optional().describe('Device serial, or a `use.devices` member name (e.g. "alice"), the run must use. Optional — prefer `project` to pick a platform. Never ignored: a session keeps its devices for its whole life, so this can confirm the device a run would use, or choose one on a headless session that has not run anything or used a device tool yet; any other device is refused, naming the one the session holds. UI mode accepts it only when a single worker of the files\' device target could take the run and holds that device.'),
     },
-    async ({ files, test: testFilter, project, device }, extra) => {
+    async ({ files: filesArg, test: testFilter, project, device }, extra) => {
       const sendProgress = makeProgressSender(extra);
+      // No files means all of them, as `tapsmith test` and Playwright do.
+      const runAll = !filesArg || filesArg.length === 0;
+      let files = filesArg ?? [];
 
       if (dispatcher) {
         // Dispatcher-backed mode: UI sessions and headless MCP both provide test management.
@@ -146,6 +149,13 @@ export function registerRunTestsTool(server: McpServer, dispatcher?: TestDispatc
         // the agent just wrote — must be matchable before anything below
         // reads the file list (PILOT-836).
         await dispatcher.refreshTestFiles();
+        if (runAll) {
+          const all = await filesForRunAll(dispatcher, project);
+          if ('error' in all) {
+            return { content: [{ type: 'text' as const, text: all.error }], isError: true };
+          }
+          files = all.files;
+        }
         // Then: the headless dispatcher can still pin an unresolved
         // target to `device` here, before the run resolves targets (and so
         // picks devices). A `device` it cannot honour is refused — ignoring it
@@ -384,7 +394,7 @@ export function registerRunTestsTool(server: McpServer, dispatcher?: TestDispatc
       try {
         const args = stdioTestArgs({ files, testFilter, project, device });
 
-        sendProgress(`Started test run: ${files.length} file(s)`);
+        sendProgress(runAll ? 'Started test run: every test file' : `Started test run: ${files.length} file(s)`);
         const startedAt = Date.now();
         let lastLine = '';
         const heartbeat = setInterval(() => {
@@ -438,6 +448,41 @@ function makeProgressSender(
       })
       .catch(() => { /* client gone or transport closed */ });
   };
+}
+
+/**
+ * The files `run_tests` runs when the caller names none: every file of
+ * `project`, else every discovered file. An unknown `project` yields no files
+ * here: validateProjectChoice refuses it by name. With several projects and
+ * none named, files that more than one project runs are refused as for named
+ * files, but with a message that asks for a project, not a list of files.
+ */
+async function filesForRunAll(
+  dispatcher: TestDispatcher,
+  project?: string,
+): Promise<{ files: string[] } | { error: string }> {
+  await dispatcher.ensureInitialized?.();
+  const projects = dispatcher.getSessionInfo().projects;
+  if (project !== undefined) {
+    const owner = projects.find((p) => p.name === project);
+    if (!owner) return { files: [] };
+    if (owner.testFiles.length === 0) {
+      return { error: `Project "${project}" has no test files. Use tapsmith_list_tests to see what each project runs.` };
+    }
+    return { files: [...owner.testFiles] };
+  }
+  const files = dispatcher.getTestFiles();
+  if (files.length === 0) {
+    return { error: 'No test files were discovered, so there is nothing to run. Check the config\'s testMatch, or use tapsmith_list_tests to see what was found.' };
+  }
+  const shared = files.some((f) => projects.filter((p) => p.testFiles.includes(f)).length > 1);
+  if (shared) {
+    return {
+      error: 'Running every test needs a `project`: some files run under more than one project, each on its own device. '
+        + `Pass \`project\` with one of: ${projects.map(describeProjectOwner).join(', ')}.`,
+    };
+  }
+  return { files };
 }
 
 /**

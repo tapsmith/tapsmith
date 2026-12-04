@@ -25,6 +25,8 @@ import { NO_TESTS_MATCH_FILTER_PREFIX } from './test-filter.js';
 export interface VerifyArgs {
   json: boolean;
   config?: string;
+  /** Only verify these projects of the config (as `tapsmith test --project`). */
+  project?: string[];
 }
 
 /** init's example test (PILOT-554), then the name an older init gave it. */
@@ -280,7 +282,33 @@ export async function runVerify(args: VerifyArgs): Promise<void> {
     }
 
     const { discoverTestFiles } = await import('./test-file-discovery.js');
-    const testFiles = await discoverTestFiles(config.testMatch, config.rootDir);
+    const selected = args.project && args.project.length > 0 ? args.project : undefined;
+    let testFiles: string[];
+    if (selected) {
+      // The files of the selected projects: the example test the root
+      // `testMatch` finds may belong to a project that was not asked for.
+      const { resolveProjects, validateProjectNames } = await import('./project.js');
+      if (!config.projects || config.projects.length === 0) {
+        emitError(args.json, 'BAD_ARGS',
+          `--project requires a "projects" array in your config. Requested: ${selected.map((n) => `"${n}"`).join(', ')}`,
+          'Drop --project, or add projects to the config');
+        return;
+      }
+      const projects = resolveProjects(config);
+      try {
+        validateProjectNames(selected, projects);
+      } catch (err) {
+        emitError(args.json, 'BAD_ARGS', err instanceof Error ? err.message : String(err),
+          'Name one of the config\'s projects, or drop --project to verify every project');
+        return;
+      }
+      const found = await Promise.all(projects
+        .filter((p) => selected.includes(p.name))
+        .map((p) => discoverTestFiles(p.testMatch, config.rootDir, p.testIgnore)));
+      testFiles = [...new Set(found.flat())].sort();
+    } else {
+      testFiles = await discoverTestFiles(config.testMatch, config.rootDir);
+    }
 
     let target = pickVerifyTarget(testFiles);
     let scaffolded: ScaffoldedVerifyTest | undefined;
@@ -321,6 +349,7 @@ export async function runVerify(args: VerifyArgs): Promise<void> {
         process.argv[1], 'test', target, '--reporter', 'json',
         // = form: a path that starts with "-" would read as a flag.
         ...(args.config ? [`--config=${args.config}`] : []),
+        ...(selected ?? []).map((name) => `--project=${name}`),
       ], {
         stdio: args.json ? ['ignore', 'ignore', 'pipe'] : 'inherit',
         maxBuffer: 64 * 1024 * 1024,

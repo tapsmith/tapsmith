@@ -72,7 +72,7 @@ const AFTER_HOOK_GROUPS = new Set(['afterEach Hooks', 'afterAll Hooks']);
  * tapsmith_read_trace picks it (PILOT-917), outside the after hooks. A step a timed-out test left in
  * flight is recorded with the timeout's message, so it matches too.
  */
-function failedStepHierarchy(events: TraceEvent[], files: Record<string, Uint8Array>, testError: string): string | undefined {
+export function failedStepHierarchy(events: TraceEvent[], files: Record<string, Uint8Array>, testError: string): string | undefined {
   if (!testError) return undefined;
   const open: string[] = [];
   let failed: TraceEvent | undefined;

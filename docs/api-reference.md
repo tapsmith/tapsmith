@@ -3138,7 +3138,7 @@ The AVD and simulator defaults in the flag table below apply to the wizard's pre
 **Next steps and installing Tapsmith**
 
 - The next steps start with `npx tapsmith verify` (after an install, when Tapsmith is not installed). Next steps and hints use the project's package manager to run Tapsmith (`pnpm exec tapsmith`, `yarn tapsmith` with Yarn 2 or later, `bunx tapsmith`, else `npx tapsmith`).
-- They include the install of the Tapsmith plugin for the coding agent running `init` (Claude Code, Codex or Cursor, from its environment), and no other. `--yes` run by an agent lists it ahead of `verify`; otherwise it comes after the test command. Run by a person, they list it for each agent whose project files (`.claude/`, `CLAUDE.md`, `.codex/`, `.cursor/`, `.cursorrules`) are in the project folder or a folder above it, up to the git root. Only when none is found does a command on PATH (`claude`, `codex`, `cursor`) count. With no agent found, `--yes` lists registering the MCP server by hand instead. With `--json`, or run by an agent, `--yes` also names the installed `docs/agents.md` as the page to read next.
+- They include the install of the Tapsmith plugin for the coding agent running `init` (Claude Code, Codex or Cursor, from its environment), and no other. `--yes` run by an agent lists it ahead of `verify`, unless that agent already has the plugin (Claude Code: `tapsmith@…` in its `plugins/installed_plugins.json`, under `CLAUDE_CONFIG_DIR` or `~/.claude`), when the step is left out; otherwise it comes after the test command. Run by a person, they list it for each agent whose project files (`.claude/`, `CLAUDE.md`, `.codex/`, `.cursor/`, `.cursorrules`) are in the project folder or a folder above it, up to the git root. Only when none is found does a command on PATH (`claude`, `codex`, `cursor`) count. With no agent found, `--yes` lists registering the MCP server by hand instead. With `--json`, or run by an agent, `--yes` also names the installed `docs/agents.md` as the page to read next.
 - The network capture summary checks mitmproxy as `doctor` does and lists only the iOS simulator step still missing.
 - Run outside a project that has Tapsmith installed (`npx tapsmith init` before `npm i -D tapsmith`, or a global install), it offers to install it with the project's package manager, since the files it writes import `tapsmith`. Declined, it prints the command as the first next step.
 - In a directory without a `package.json` it does not offer the install, since a bare `npm i -D tapsmith` would install into the nearest parent directory that has one (a monorepo root, say). It warns, naming that directory (run the install there if it is the project's root), and the next step creates the `package.json` first (`npm init -y && npm i -D tapsmith`, or the package manager's equivalent). `doctor`, `verify` and the config-load error give the same command.
@@ -3203,15 +3203,16 @@ npx tapsmith doctor
 npx tapsmith doctor --json -c tapsmith.config.ci.mjs   # machine-readable, against a specific config
 ```
 
-### `tapsmith verify [--json] [-c <path>]`
+### `tapsmith verify [--json] [-c <path>] [--project <name>]`
 
 Prove the setup works end to end: runs one test file through the real `tapsmith test` path (daemon, device or emulator launch, app install) and reports whether it passed. It picks `example.tapsmith.ts` (or an older init's `example.test.ts`) if the project has one, otherwise the first test file; a project with no tests yet gets a throwaway smoke test, removed afterwards. Exits 1 when the run fails, when no test ran (the file has none, every one was skipped, or a `grep` / `grepInvert` filtered them all out — a pass with nothing run proves nothing), when there is no `tapsmith.config.*` (unless `-c` names one), or when the config cannot be loaded.
 
-Each failed test is listed with the runner's whole error message, after the name of the project it ran in when the config has projects (`- [android] app launches successfully: …`), since the file runs once per project. `--json` prints `{ ok, passed, failed, skipped, duration, failures, testFile }`, each failure `{ fullName, project, error, screenshotPath }` (`project` only with projects, `screenshotPath` only when one was taken), or the [JSON error envelope](#json-output---json). `-c` / `--config` uses a specific config file.
+Each failed test is listed with the runner's whole error message, after the name of the project it ran in when the config has projects (`- [android] app launches successfully: …`), since the file runs once per project. `--json` prints `{ ok, passed, failed, skipped, duration, failures, testFile }`, each failure `{ fullName, project, error, screenshotPath }` (`project` only with projects, `screenshotPath` only when one was taken), or the [JSON error envelope](#json-output---json). `-c` / `--config` uses a specific config file. `--project <name>` (repeatable) verifies only those projects of the config, as `tapsmith test --project` does, and picks the example test from their files; without it every project that runs the file is verified. An unknown name, or `--project` on a config with no `projects`, is a `BAD_ARGS` error.
 
 ```bash
 npx tapsmith verify
 npx tapsmith verify --json
+npx tapsmith verify --project ios
 ```
 
 ### `tapsmith telemetry [status|enable|disable] [--json]`

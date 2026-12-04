@@ -231,3 +231,52 @@ describe('run_tests `device`', () => {
     expect(asked).toBe(false);
   });
 });
+
+// `files` is optional, as the files of `tapsmith test` are: a call with none
+// ran into a raw schema error (Playwright's default is every test).
+describe('tapsmith_run_tests with no files', () => {
+  it('runs every discovered file', async () => {
+    const { dispatcher, runs } = makeDispatcher(SINGLE_PLATFORM);
+    const res = await runTool(dispatcher)({}, extra);
+    expect(res.isError).toBeFalsy();
+    expect(runs).toEqual([{ files: [AUTH, HOME], project: undefined }]);
+  });
+
+  it('treats an empty list as no files', async () => {
+    const { dispatcher, runs } = makeDispatcher(SINGLE_PLATFORM);
+    await runTool(dispatcher)({ files: [] }, extra);
+    expect(runs).toEqual([{ files: [AUTH, HOME], project: undefined }]);
+  });
+
+  it('runs every file of the project named', async () => {
+    const { dispatcher, runs } = makeDispatcher(MULTI_PLATFORM);
+    const res = await runTool(dispatcher)({ project: 'android' }, extra);
+    expect(res.isError).toBeFalsy();
+    expect(runs).toEqual([{ files: [HOME, AUTH], project: 'android' }]);
+  });
+
+  it('asks for a project when files run under more than one, and runs nothing', async () => {
+    const { dispatcher, runs } = makeDispatcher(MULTI_PLATFORM);
+    const res = await runTool(dispatcher)({}, extra);
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toContain('needs a `project`');
+    expect(textOf(res)).toContain('android (android), ios (ios)');
+    expect(runs).toEqual([]);
+  });
+
+  it('refuses an unknown project by name', async () => {
+    const { dispatcher, runs } = makeDispatcher(MULTI_PLATFORM);
+    const res = await runTool(dispatcher)({ project: 'web' }, extra);
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toContain('Unknown project "web"');
+    expect(runs).toEqual([]);
+  });
+
+  it('says so when nothing was discovered', async () => {
+    const { dispatcher, runs } = makeDispatcher([]);
+    const res = await runTool(dispatcher)({}, extra);
+    expect(res.isError).toBe(true);
+    expect(textOf(res)).toContain('No test files were discovered');
+    expect(runs).toEqual([]);
+  });
+});

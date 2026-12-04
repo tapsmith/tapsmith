@@ -79,7 +79,7 @@ export function failureCandidateOf(
  * snapshot lists. WebView DOM nodes are left out: a trace captured with a
  * WebView active adds them, and a live hierarchy read has none.
  */
-function screenEntries(hierarchyXml: string): Set<string> {
+export function screenEntries(hierarchyXml: string): Set<string> {
   const entries = new Set<string>();
   for (const node of semanticNodes(parseHierarchyXml(hierarchyXml))) {
     if (node.attributes.get('webview') === 'true') continue;

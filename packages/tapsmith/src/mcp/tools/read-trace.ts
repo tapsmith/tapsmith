@@ -7,7 +7,8 @@ import { traceFormatProblem } from '../../trace/trace-format.js';
 import {
   clipText, MCP_IMAGE_BUDGET_BYTES, MCP_TEXT_BUDGET_BYTES, serializedTextBytes, truncateMiddle,
 } from '../response-limits.js';
-import { primaryError } from './trace-utils.js';
+import { screenEntries } from '../failure-screen.js';
+import { failedStepHierarchy, primaryError, type TraceEvent } from './trace-utils.js';
 
 /**
  * One step value (an error, an expected or actual value) as shown. Errors can
@@ -16,6 +17,25 @@ import { primaryError } from './trace-utils.js';
  */
 const STEP_VALUE_CHARS = 2_000;
 const LOG_LINE_CHARS = 500;
+/** Most entries of the failed step's screen the result lists. */
+const SCREEN_ENTRIES_SHOWN = 60;
+const SCREEN_ENTRY_CHARS = 120;
+/**
+ * Device log lines the default `errors` level drops: React Native and Android
+ * framework chatter that is logged at error or warn level on every run and
+ * says nothing about the test. `all` still shows them.
+ */
+const KNOWN_LOG_NOISE: readonly RegExp[] = [
+  /\bFrameTracker\b/,
+  /\bMissed SF frame\b/,
+  /ViewManagerPropertyUpdater: Could not find generated setter/,
+  /Choreographer: Skipped \d+ frames/,
+];
+
+function isKnownLogNoise(message: unknown): boolean {
+  const text = String(message ?? '');
+  return KNOWN_LOG_NOISE.some((re) => re.test(text));
+}
 /**
  * Most of the text budget the device logs may take. They come after the
  * steps, so left to the response boundary a long log section would fill the
@@ -54,6 +74,26 @@ export function registerReadTraceTool(server: McpServer): void {
   );
 }
 
+/**
+ * What the screen showed at the failed step, as the `role "text"` entries a
+ * snapshot lists, so the failure can be read without the screenshot. The
+ * capture is taken when the step starts: an action that waits may have seen
+ * the app move on.
+ */
+function failureScreenSection(hierarchyXml: string | undefined): string[] {
+  if (hierarchyXml === undefined) return [];
+  const entries = [...screenEntries(hierarchyXml)];
+  if (entries.length === 0) return [];
+  const shown = entries.slice(0, SCREEN_ENTRIES_SHOWN).map((entry) => `- ${clipText(entry, SCREEN_ENTRY_CHARS)}`);
+  return [
+    '## Screen at the failed step',
+    '(captured when the step started; the app may have moved on while it waited)',
+    ...shown,
+    ...(entries.length > shown.length ? [`… ${entries.length - shown.length} more`] : []),
+    '',
+  ];
+}
+
 /** How many failed steps the result header names before eliding the middle. */
 const MAX_LISTED_FAILED_STEPS = 10;
 
@@ -84,6 +124,8 @@ interface TraceLine {
   source?: string
   level?: string
   message?: unknown
+  actionIndex?: number
+  hasHierarchyBefore?: boolean
 }
 
 type ContentItem =
@@ -169,6 +211,11 @@ function readTraceArchive(tracePath: string, includeScreenshots: boolean, device
     if (result.length > 0) {
       lines.push('## Result', ...result, '');
     }
+    if (meta.testStatus === 'failed' || meta.error) {
+      lines.push(...failureScreenSection(
+        failedStepHierarchy(events as unknown as TraceEvent[], files, primaryError(String(meta.error ?? ''))),
+      ));
+    }
 
     lines.push(`## Trace Metadata`);
     // Multi-device traces list every device by its group name — the same
@@ -224,12 +271,15 @@ function readTraceArchive(tracePath: string, includeScreenshots: boolean, device
 
     // Device logs
     const logLines: string[] = [];
+    let hiddenNoise = 0;
     if (deviceLogs !== 'none') {
       const isErrorOnly = deviceLogs === 'errors';
-      const logEvents = events.filter((e) =>
+      const deviceEvents = events.filter((e) =>
         e.type === 'console' && e.source === 'device'
         && (!isErrorOnly || e.level === 'error' || e.level === 'warn'),
       );
+      const logEvents = isErrorOnly ? deviceEvents.filter((e) => !isKnownLogNoise(e.message)) : deviceEvents;
+      hiddenNoise = deviceEvents.length - logEvents.length;
       // One section per device in a multi-device trace; the untagged bucket
       // is the single device of an ordinary run.
       const byDevice = new Map<string | undefined, TraceLine[]>();
@@ -249,6 +299,11 @@ function readTraceArchive(tracePath: string, includeScreenshots: boolean, device
           logLines.push(`[${ev.level?.toUpperCase()}] ${clipText(String(ev.message ?? ''), LOG_LINE_CHARS)}`);
         }
       }
+      const notes = [
+        ...(hiddenNoise > 0 ? [`${hiddenNoise} known React Native / Android framework log line(s) left out; device_logs "all" shows them.`] : []),
+        ...(logLines.length > 0 ? ['device_logs "none" leaves the device logs out.'] : []),
+      ];
+      if (notes.length > 0) logLines.push('', ...notes);
     }
     // Bound the two parts separately: the steps keep their start and their
     // end (where the failure is) however long the log section is.
