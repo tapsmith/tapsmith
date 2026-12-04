@@ -647,7 +647,7 @@ function buildZeroMatchMessage(dispatcher: TestDispatcher, files: string[], test
   const matched = inFiles.filter((t) => matchesTestFilter(t.fullName, testFilter));
   if (matched.length === 0) {
     const list = inFiles.map((t) => `  - "${t.fullName}"`).join('\n');
-    return `No test matched "${testFilter}". The "test" argument is a case-insensitive substring of the full test name.\nAvailable tests:\n${list}\n\nPass one of these names (or a substring of one) as "test", or omit "test" to run the whole file.`;
+    return `No test matched "${testFilter}". The "test" argument is a case-insensitive substring of the full test name.\nAvailable tests:\n${list}\n\nPass one of these names (or a substring of one) as "test", or omit "test" to run everything the run covers.`;
   }
   const list = matched.map((t) => `  - "${t.fullName}"`).join('\n');
   return `"${testFilter}" matched ${matched.length} test(s), but they are all marked .skip() so nothing ran:\n${list}`;

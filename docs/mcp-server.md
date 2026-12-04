@@ -468,8 +468,9 @@ metadata (device, platform, test file, duration) and a step-by-step action list 
 locators, durations, and error details. For a failed test whose trace captured the screen at the
 failed step, a "Screen at the failed step" section lists the elements the screen showed (role and text),
 so the failure reads without a screenshot. Device logs at the default `errors` level leave out known
-React Native and Android framework noise (`FrameTracker` missed frames and `ViewManagerPropertyUpdater`
-setter warnings) and say how many lines they hid; `all` shows them and
+React Native and Android framework noise (`FrameTracker` missed frames, `ViewManagerPropertyUpdater`
+setter warnings, `RNScreens` "prop is not available on Android", `BridgelessReact` lifecycle lines and
+`WindowOnBackDispatcher`) and say how many lines they hid; `all` shows them and
 `none` leaves the logs out.
 Each error, expected or actual value is cut to 2,000 characters. With
 `include_screenshots`, the response holds the latest screenshots that fit the

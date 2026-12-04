@@ -62,6 +62,10 @@ const KNOWN_LOG_NOISE: readonly RegExp[] = [
   /\bFrameTracker\b/,
   /\bMissed SF frame\b/,
   /\bViewManagerPropertyUpdater\b.*Could not find generated setter/,
+  // React Native Screens / bridgeless lifecycle chatter, logged at warn on every screen mount.
+  /\bRNScreens\b.*is not available on Android/,
+  /\bBridgelessReact\b.*ReactHost\{/,
+  /\bWindowOnBackDispatcher\b/,
 ];
 
 export function isKnownLogNoise(message: unknown): boolean {
@@ -85,7 +89,7 @@ const AFTER_HOOK_GROUPS = new Set(['afterEach Hooks', 'afterAll Hooks']);
  * A failed step did not necessarily fail the test (user code catches errors,
  * soft assertions carry on, a fixture's teardown runs after the test), so the
  * failed step is the last one whose error is the test's error, as
- * tapsmith_read_trace picks it (PILOT-917), outside the after hooks. A step a timed-out test left in
+ * tapsmith_read_trace picks it, outside the after hooks. A step a timed-out test left in
  * flight is recorded with the timeout's message, so it matches too.
  */
 export function failedStepHierarchy(events: TraceEvent[], files: Record<string, Uint8Array>, testError: string): string | undefined {
