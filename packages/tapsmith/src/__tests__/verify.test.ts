@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { SpawnSyncOptions, SpawnSyncReturns } from 'node:child_process';
-import { pickVerifyTarget, formatVerifyFailure, cleanupVerifySmokeTest, scaffoldVerifySmokeTest, summarizeVerifyReport, noTestsRanError, grepRefusalError, runVerify, stderrTail, configLoadFix, runFailedFix } from '../verify.js';
+import { pickVerifyTarget, formatVerifyFailure, cleanupVerifySmokeTest, scaffoldVerifySmokeTest, summarizeVerifyReport, projectsWithoutExecutedTests, noTestsRanError, grepRefusalError, runVerify, stderrTail, configLoadFix, runFailedFix } from '../verify.js';
 import { TapsmithNotInstalledError } from '../config.js';
 
 // runVerify spawns the real `tapsmith test`; the tests below replace that
@@ -143,6 +143,19 @@ describe('formatVerifyFailure()', () => {
   it('has no prefix without projects', () => {
     expect(formatVerifyFailure({ fullName: 'app launches successfully', error: 'boom' }))
       .toBe('  - app launches successfully: boom');
+  });
+});
+
+describe('projectsWithoutExecutedTests()', () => {
+  const r = (tests: Array<[string, Status]>) => ({
+    stats: { passed: 0, failed: 0, skipped: 0, duration: 1 },
+    suites: [{ tests: tests.map(([project, status]) => ({ fullName: 't', project, status })), suites: [] }],
+  });
+  it('names a selected project whose tests were all skipped', () => {
+    expect(projectsWithoutExecutedTests(r([['android', 'passed'], ['ios', 'skipped']]), ['android', 'ios'])).toEqual(['ios']);
+  });
+  it('is empty when every selected project executed a test', () => {
+    expect(projectsWithoutExecutedTests(r([['android', 'passed'], ['ios', 'failed']]), ['android', 'ios'])).toEqual([]);
   });
 });
 

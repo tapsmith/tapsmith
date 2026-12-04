@@ -114,6 +114,25 @@ export function summarizeVerifyReport(report: VerifyReport): VerifySummary {
 }
 
 /**
+ * The selected projects in which no test executed (all skipped, or none
+ * ran): a pass in one project must not vouch for another's setup.
+ */
+export function projectsWithoutExecutedTests(report: VerifyReport, selected: string[]): string[] {
+  const ran = new Set<string>();
+  let attributed = false;
+  const walk = (suite: ReportSuite): void => {
+    for (const t of suite.tests) {
+      if (t.project) attributed = true;
+      if (t.project && t.status !== 'skipped') ran.add(t.project);
+    }
+    suite.suites.forEach(walk);
+  };
+  report.suites.forEach(walk);
+  // A report that names no project cannot be split by one.
+  return attributed ? selected.filter((name) => !ran.has(name)) : [];
+}
+
+/**
  * The NO_TESTS_RAN error when the run executed no test (none in the file, or
  * every one skipped), else undefined. A run with failures did run: that is
  * the `ok: false` result, not this. Playwright fails "No tests found" the
@@ -412,6 +431,13 @@ export async function runVerify(args: VerifyArgs): Promise<void> {
       const noTests = noTestsRanError(summary, testFile, scaffolded !== undefined);
       if (noTests) {
         emitError(args.json, 'NO_TESTS_RAN', noTests.message, noTests.fix);
+        return;
+      }
+      const idle = selected && selected.length > 1 ? projectsWithoutExecutedTests(report, selected) : [];
+      if (idle.length > 0) {
+        emitError(args.json, 'NO_TESTS_RAN',
+          `No tests ran in project ${idle.map((n) => `"${n}"`).join(', ')}: every test there was skipped`,
+          'Give each selected project a test that is not skipped: check for test.skip / describe.skip, and for a grep / grepInvert that filters out every test');
         return;
       }
 

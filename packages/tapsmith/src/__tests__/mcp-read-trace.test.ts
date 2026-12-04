@@ -556,6 +556,12 @@ describe('tapsmith_read_trace known device log noise', () => {
     { type: 'console', source: 'device', level: 'error', message: 'unhandled rejection' },
   ];
 
+  it('keeps an app error that names a framework class', async () => {
+    const message = '[ReactNativeJS] Error: FrameTracker initialisation failed';
+    const out = text(await readTrace({ path: writeTrace({ events: [{ type: 'action', action: 'tap' }, { type: 'console', source: 'device', level: 'error', message }] }) }));
+    expect(out).toContain(message);
+  });
+
   it('leaves the framework noise out of the default errors view and says so', async () => {
     const out = text(await readTrace({ path: writeTrace({ events }) }));
     expect(out).toContain('[ERROR] unhandled rejection');

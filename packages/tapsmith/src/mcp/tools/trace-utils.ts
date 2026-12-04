@@ -59,13 +59,14 @@ function parseMetadata(metadataJson: string | undefined): TraceMetadata {
  * `[tag] message` (device.ts), so the patterns match that form.
  */
 const KNOWN_LOG_NOISE: readonly RegExp[] = [
-  /\bFrameTracker\b/,
-  /\bMissed SF frame\b/,
-  /\bViewManagerPropertyUpdater\b.*Could not find generated setter/,
+  // Anchored on the tag: an app error that merely names a framework class stays visible.
+  /^\[FrameTracker\]/,
+  /^\[[^\]]*\] Missed SF frame\b/,
+  /^\[ViewManagerPropertyUpdater\].*Could not find generated setter/,
   // React Native Screens / bridgeless lifecycle chatter, logged at warn on every screen mount.
-  /\bRNScreens\b.*is not available on Android/,
-  /\bBridgelessReact\b.*ReactHost\{/,
-  /\bWindowOnBackDispatcher\b/,
+  /^\[RNScreens\].*is not available on Android/,
+  /^\[BridgelessReact\] ReactHost\{/,
+  /^\[WindowOnBackDispatcher\]/,
 ];
 
 export function isKnownLogNoise(message: unknown): boolean {
