@@ -83,15 +83,22 @@ async function localModules(entries: string[]): Promise<string[]> {
  * local modules it imports directly. Throws as {@link localModules} does.
  */
 export async function localImportGraph(entries: string[]): Promise<Map<string, string[]>> {
-  return new Map((await buildGraph(entries)).inputs.map((input) => [input.path, input.imports]));
+  // One bundle for all of them (a module the entries share is linked once)
+  // rather than one per entry, which grows with files times closure size.
+  const inputs = (await buildGraph(entries, true)).inputs.filter((input) => !input.path.endsWith(`${path.sep}<stdin>`));
+  return new Map(inputs.map((input) => [input.path, input.imports]));
 }
 
-async function buildGraph(entries: string[]): Promise<{ inputs: Array<{ path: string; imports: string[] }> }> {
+async function buildGraph(entries: string[], together = false): Promise<{ inputs: Array<{ path: string; imports: string[] }> }> {
   // Inputs come back relative to the working directory the build ran in.
   const cwd = process.cwd();
   const result = await build({
     absWorkingDir: cwd,
-    entryPoints: entries,
+    ...(together
+      ? { stdin: { contents: entries.map((e) => `import ${JSON.stringify(e)};`).join('\n'), resolveDir: cwd, loader: 'js' as const } }
+      : { entryPoints: entries }),
+    // React Native projects write JSX in `.js` files.
+    loader: { '.js': 'jsx' },
     bundle: true,
     write: false,
     metafile: true,

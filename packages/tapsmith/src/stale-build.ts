@@ -588,7 +588,7 @@ export async function checkStaleBuild(
  * error), the second kind is not exempted: the check stays advice, and errs
  * toward warning.
  */
-async function testSideModules(root: string, testFiles: string[], modules: string[], skipDirs: string[]): Promise<string[]> {
+async function testSideModules(root: string, testFiles: string[], modules: string[], skipDirs: string[], candidates: string[]): Promise<string[]> {
   const topFolder = (file: string): string | undefined => {
     const rel = path.relative(root, path.resolve(file));
     if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return undefined;
@@ -602,12 +602,20 @@ async function testSideModules(root: string, testFiles: string[], modules: strin
   };
   const folderSide = modules.filter(inTestFolder);
   const tests = new Set([...testFiles, ...folderSide].map((f) => path.resolve(f)));
+  // Only a changed file's answer matters: the others are not asked about.
+  const changed = new Set(candidates.map((c) => path.resolve(c)));
   const others = modules.map((m) => path.resolve(m)).filter((m) => !tests.has(m) && isInside(root, m));
-  if (others.length === 0) return folderSide;
+  if (!others.some((m) => changed.has(m))) return folderSide;
+  let timer: NodeJS.Timeout | undefined;
   try {
     const roots = (await appScripts(root, skipDirs)).filter((f) => !tests.has(f) && !others.includes(f));
     const { localImportGraph } = await import('./network-api-scan.js');
-    const graph = await localImportGraph(roots);
+    // Advice must not hold up a run: give up (and warn, as before) past a few seconds.
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('import graph timed out')), IMPORT_GRAPH_MS);
+      timer.unref();
+    });
+    const graph = await Promise.race([localImportGraph(roots), timeout]);
     const reached = new Set<string>(roots);
     const pending = [...roots];
     while (pending.length > 0) {
@@ -621,8 +629,13 @@ async function testSideModules(root: string, testFiles: string[], modules: strin
     return [...folderSide, ...others.filter((m) => !reached.has(m))];
   } catch {
     return folderSide;
+  } finally {
+    clearTimeout(timer);
   }
 }
+
+/** How long reading the app's imports may take before the check settles for the folder rule. */
+const IMPORT_GRAPH_MS = 4_000;
 
 function isInside(root: string, file: string): boolean {
   const rel = path.relative(root, file);
@@ -672,13 +685,13 @@ async function runCheck(config: CheckedConfig, artifact: string, baselineDir: st
     countJs: info?.embedsJs === true,
     skipDirs,
     baselineDir,
-    isTestCode: async () => {
+    isTestCode: async (candidates) => {
       // Every project's tests, not only the ones this run selects: any of
       // them may import the file.
       const files = await discoverTestFiles(allTestMatchPatterns(config), rootDir);
       const { testFileModules } = await import('./network-api-scan.js');
       const modules = await testFileModules(files).catch(() => files);
-      return new Set([...files, ...await testSideModules(root, files, modules, skipDirs)].map((f) => path.resolve(f)));
+      return new Set([...files, ...await testSideModules(root, files, modules, skipDirs, candidates)].map((f) => path.resolve(f)));
     },
   });
 }

@@ -401,6 +401,14 @@ describe('checkStaleBuild', () => {
     expect(await checkStaleBuild(config(root, apk), { ci: false, baselineDir: BASELINES })).toMatchObject({ newestRelative: 'helpers/ids.ts', count: 1 });
   });
 
+  it('leaves out screen objects in an app written in JavaScript with JSX in .js files', async () => {
+    const { root, apk } = expoApp();
+    write(path.join(root, 'tests', 'login.test.ts'), AFTER, "import { S } from '../screens/s';\nS;\n");
+    write(path.join(root, 'screens', 's.js'), AFTER, 'export const S = 1;\n');
+    write(path.join(root, 'App.js'), BEFORE, "import { View } from 'react-native';\nexport default () => <View testID=\"x\" />;\n");
+    expect(await checkStaleBuild(config(root, apk), { ci: false, baselineDir: BASELINES })).toBeUndefined();
+  });
+
   it('still counts a helper when the app code cannot be read, rather than hide a change', async () => {
     const { root, apk } = expoApp();
     write(path.join(root, 'tests', 'login.test.ts'), AFTER, "import { S } from '../screens/s';\nS;\n");
