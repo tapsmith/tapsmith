@@ -1392,6 +1392,45 @@ class ElementFinder(
     }
 
     /**
+     * Bring the accessibility cache up to date with the app's windows, so
+     * the next find reads the screen as it is now (PILOT-1588). From API 34
+     * every find clears the cache itself, so there is nothing to do. Below
+     * that, the find refreshes only the nodes it examines while its walk
+     * reads each node's children from the cache, which an app that sends no
+     * events while it scrolls (Jetpack Compose) leaves holding the rows from
+     * before a drag: refresh every shown node of the app's windows instead
+     * ([TreeRefresh]), one round-trip each. Hierarchy dumps read the same
+     * cache, so they see the fresh tree too. Best effort: a failure leaves
+     * the find to read the cache as before.
+     */
+    fun freshenTree() {
+        if (android.os.Build.VERSION.SDK_INT >= 34) return
+        val started = SystemClock.uptimeMillis()
+        try {
+            val excluded = nonAppWindowIds()
+            val roots =
+                instrumentation.uiAutomation.windows
+                    .filter { it.id !in excluded }
+                    .mapNotNull { it.root }
+            val count =
+                TreeRefresh.walk(
+                    roots,
+                    refresh = { node ->
+                        CommandCancellation.checkpoint()
+                        node.refresh()
+                    },
+                    children = { node -> (0 until node.childCount).mapNotNull { node.getChild(it) } },
+                    isVisible = { it.isVisibleToUser },
+                )
+            android.util.Log.d(FIND_LOG_TAG, "freshen tree: $count node(s) in ${SystemClock.uptimeMillis() - started}ms")
+        } catch (e: CommandCancelledException) {
+            throw e
+        } catch (e: Exception) {
+            warnOnce("freshenTree", e)
+        }
+    }
+
+    /**
      * Clear the accessibility cache so this find's tree walk fetches every
      * node fresh from the app (PILOT-539). UIAutomator's walk reads nodes
      * through that cache, which the app's accessibility events keep only
