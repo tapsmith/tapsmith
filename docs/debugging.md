@@ -345,6 +345,34 @@ Error: 14 UNAVAILABLE: failed to connect to all addresses
 3. Check that no other process is using port 50051 (the default daemon port)
 4. If using a custom `daemonAddress`, verify the daemon is running at that address
 
+### Timed out waiting for iOS agent to start
+
+```
+Timed out waiting for iOS agent to start on simulator 6CBAE0DB-… after 150s. Killed xcodebuild, which reported no error, so the start was slow or stuck: see … The machine is busy (load average 612.7 on 10 CPUs), which slows every step of starting the agent, and it did not start in 2 attempts: run fewer workers or close other heavy work (on CI, use a larger runner or run fewer jobs on it).
+  Last ping: Failed to connect to agent socket: Connection refused (os error 61)
+  xcodebuild output (last lines):
+  Command line invocation: …
+```
+
+**What happened:** Tapsmith starts the iOS agent with `xcodebuild test-without-building` and waits up to 150 s for it to answer. It did not answer in time, twice (Tapsmith retries once). The message says whether xcodebuild reported an error and, when more work is waiting to run than the Mac has CPUs, how busy the machine was. Under heavy load (other simulators, Xcode builds, emulators, a parallel run with many workers), every step of starting the agent slows down together: booting the simulator, installing the runner, launching the app.
+
+**Fixes:**
+
+1. **The machine is busy:** run fewer workers (`--workers`), quit other simulators and heavy processes, and run again. The next run usually starts without any change. On CI, use a larger runner or run fewer jobs on it.
+2. **xcodebuild reported an error:** the excerpt under the message shows it. Rebuild the agent for this Tapsmith version (`npx tapsmith ios build-agent` for a physical device; for a simulator, delete `~/.tapsmith/ios-simulator-agent/<version>` and Tapsmith rebuilds it), and check that `iosXctestrun` names a current build.
+3. **Neither:** the runner may be stuck on the simulator. Reboot the simulator (`xcrun simctl shutdown <udid> && xcrun simctl boot <udid>`) and run again. [`TAPSMITH_DAEMON_LOG`](#tapsmith_daemon_log) records what the start was doing when it ran out of time.
+
+### A device target could not start
+
+```
+!  Worker devices: 1/2 worker device(s) ready; ios iPhone 15 Pro could not start: Tapsmith's daemon did not answer within 76 s. The machine is busy (load average 612.7 on 10 CPUs), which slows every step of starting a device: run fewer workers or close other heavy work, then try again.
+Device target ios iPhone 15 Pro could not start; its 6 test file(s) are reported as failed. The other device targets still run.
+```
+
+**What happened:** A run with more than one device target (an Android and an iOS project, or two simulators) prepares each target's devices and workers before any test runs. One target could not start, so each of its test files is reported as one failed test with the reason, and the other targets run as usual (see [Parallel and sharding](parallel-and-sharding.md)). The reason is the first thing to read: a device that was not found, an agent that did not start, or, as above, Tapsmith's daemon not answering in time while it set up the device.
+
+**Fixes:** Follow the reason. When it says the machine is busy, run fewer workers or close other heavy work and run again: nothing needs to change in your project. When a target fails every time, run its project alone (`npx tapsmith test --project <name>`) to see its whole start, and run `npx tapsmith doctor`.
+
 ### The agent stopped answering
 
 ```

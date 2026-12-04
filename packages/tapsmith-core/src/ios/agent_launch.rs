@@ -494,11 +494,14 @@ async fn start_agent_impl(
                 bail!("{}", stale_ios_agent_message(udid, xctestrun_path));
             }
             bail!(
-                "Timed out waiting for iOS agent to start on {target_kind} {udid} after 150s. \
-                 Killed xcodebuild. Check that the XCUITest bundle is built correctly.\n\
-                 Last ping: {last_ping_error}\n\
-                 xcodebuild output (last lines):\n{out_lines}\n\
-                 xcodebuild stderr (last lines):\n{err_lines}"
+                "{}",
+                agent_start_timeout_message(
+                    target_kind,
+                    udid,
+                    &last_ping_error,
+                    &out_lines,
+                    &err_lines
+                )
             );
         }
 
@@ -654,10 +657,9 @@ async fn start_agent_impl(
                 drop(iproxy_handle);
                 bail!(
                     "xcodebuild exited with {status} before the iOS agent became \
-                     ready on {target_kind} {udid}.{hint}\n\
-                     xcodebuild output (last lines):\n{out_lines}\n\
-                     xcodebuild stderr (last lines):\n{err_lines}",
-                    hint = arch_hint.map(|h| format!("\n{h}")).unwrap_or_default()
+                     ready on {target_kind} {udid}.{hint}{blocks}",
+                    hint = arch_hint.map(|h| format!("\n{h}")).unwrap_or_default(),
+                    blocks = xcodebuild_tail_blocks(&out_lines, &err_lines)
                 );
             }
             Ok(None) => {} // still running, continue probing
@@ -1587,6 +1589,64 @@ pub(crate) async fn port_listener_commands(port: u16) -> Vec<String> {
     commands
 }
 
+/// The xcodebuild excerpt under an agent-start failure: each tail that holds
+/// something, under its heading, each on lines of its own after the message.
+/// An empty block only suggests xcodebuild's silence means something
+/// (PILOT-1591).
+fn xcodebuild_tail_blocks(out_lines: &str, err_lines: &str) -> String {
+    let mut blocks = String::new();
+    for (heading, tail) in [
+        ("xcodebuild output (last lines):", out_lines),
+        ("xcodebuild stderr (last lines):", err_lines),
+    ] {
+        let tail = tail.trim_end();
+        if tail.trim().is_empty() {
+            continue;
+        }
+        blocks.push('\n');
+        blocks.push_str(heading);
+        blocks.push('\n');
+        blocks.push_str(tail);
+    }
+    blocks
+}
+
+/// Whether an xcodebuild tail reports something going wrong, rather than
+/// only its command line and progress.
+fn xcodebuild_reported_error(tail: &str) -> bool {
+    tail.lines().any(|line| {
+        let line = line.to_ascii_lowercase();
+        line.contains("error:") || line.contains("error domain") || line.contains("failed")
+    })
+}
+
+/// The failure when the agent did not answer within its 150 s start window.
+/// It blames the XCUITest bundle only when xcodebuild said something went
+/// wrong: a silent xcodebuild means the start was slow (usually a busy
+/// machine, which the SDK names on the headline) or stuck, not a bad build
+/// (PILOT-1591). The headline's wording is matched by the SDK's retry and
+/// docs; keep its first sentence.
+fn agent_start_timeout_message(
+    target_kind: &str,
+    udid: &str,
+    last_ping_error: &str,
+    out_lines: &str,
+    err_lines: &str,
+) -> String {
+    let advice = if xcodebuild_reported_error(out_lines) || xcodebuild_reported_error(err_lines) {
+        "which reported an error (below): check that the XCUITest bundle is built correctly."
+    } else {
+        "which reported no error, so the start was slow or stuck: see \
+         https://tapsmith.dev/guides/debugging/#timed-out-waiting-for-ios-agent-to-start"
+    };
+    format!(
+        "Timed out waiting for iOS agent to start on {target_kind} {udid} after 150s. \
+         Killed xcodebuild, {advice}\n\
+         Last ping: {last_ping_error}{blocks}",
+        blocks = xcodebuild_tail_blocks(out_lines, err_lines)
+    )
+}
+
 /// The start failure for an iOS agent build from before agent authentication,
 /// naming the build and how to replace it: a same-version auto-build cache
 /// is not rebuilt on its own.
@@ -1609,6 +1669,62 @@ async fn ping_agent(port: u16) -> Result<()> {
 #[cfg(target_os = "macos")]
 mod tests {
     use super::*;
+
+    // PILOT-1591: under load the timeout blamed the XCUITest bundle above an
+    // excerpt holding only xcodebuild's command line and an empty stderr block.
+    #[test]
+    fn a_timeout_with_a_silent_xcodebuild_blames_no_bundle_and_drops_empty_blocks() {
+        let out = "Command line invocation:\n    /usr/bin/xcodebuild test-without-building";
+        let msg = agent_start_timeout_message("simulator", "SIM-1", "none answered", out, "\n");
+        let headline = msg.lines().next().unwrap();
+        assert!(
+            headline.starts_with(
+                "Timed out waiting for iOS agent to start on simulator SIM-1 after 150s."
+            ),
+            "{msg}"
+        );
+        assert!(!msg.contains("XCUITest bundle"), "{msg}");
+        assert!(
+            headline.contains("Killed xcodebuild, which reported no error"),
+            "{msg}"
+        );
+        assert!(
+            headline.contains("debugging/#timed-out-waiting-for-ios-agent-to-start"),
+            "{msg}"
+        );
+        assert!(
+            msg.contains("xcodebuild output (last lines):\nCommand line"),
+            "{msg}"
+        );
+        assert!(!msg.contains("stderr"), "{msg}");
+    }
+
+    #[test]
+    fn a_timeout_points_at_the_bundle_when_xcodebuild_reported_an_error() {
+        let msg = agent_start_timeout_message(
+            "device",
+            "UDID-1",
+            "none answered",
+            "",
+            "xcodebuild: error: Failed to load the test bundle",
+        );
+        assert!(
+            msg.contains("check that the XCUITest bundle is built correctly"),
+            "{msg}"
+        );
+        assert!(!msg.contains("xcodebuild output"), "{msg}");
+        assert!(
+            msg.ends_with(
+                "xcodebuild stderr (last lines):\nxcodebuild: error: Failed to load the test bundle"
+            ),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn xcodebuild_tail_blocks_shows_nothing_for_two_empty_tails() {
+        assert_eq!(xcodebuild_tail_blocks("", "  \n"), "");
+    }
 
     #[test]
     fn architecture_mismatch_hint_reads_xcodes_refusal() {
