@@ -80,6 +80,7 @@ import { configLoadFailure, runDoctor, type DoctorJson } from '../doctor.js';
 import { loadConfig } from '../config.js';
 import { resolveProjects } from '../project.js';
 import { findMitmRedirector } from '../setup-ios.js';
+import { ensureAdbOnPath } from '../toolchain.js';
 
 // ─── Fake machine ───
 
@@ -149,6 +150,7 @@ beforeEach(() => {
   delete process.env.ANDROID_SDK_ROOT;
   delete process.env.ANDROID_AVD_HOME;
   delete process.env.TAPSMITH_REDIRECTOR_APP;
+  delete process.env.TAPSMITH_ADB_FROM_SDK;
   // The emulator lookup scans PATH itself: keep the host's emulator out of it.
   process.env.PATH = path.join(home, 'empty-bin');
   exec.table.clear();
@@ -916,6 +918,25 @@ describe('doctor platform gating (PILOT-263 item 6)', () => {
     const { code, json } = await doctorJson();
     expect(check(json, 'adb')?.fix).toContain(`adb is in ${path.join(sdk, 'platform-tools')} but not on PATH`);
     expect(ids(json)).not.toContain('no-platform');
+    expect(code).toBe(0);
+  });
+
+  // What a real `tapsmith doctor` sees: the CLI's main() has put the SDK's
+  // platform-tools on PATH first (PILOT-516), so adb runs and Android is checked.
+  it('passes ADB found in the SDK after the CLI put it on PATH, naming where it came from', async () => {
+    const tools = path.join(home, 'Library', 'Android', 'sdk', 'platform-tools');
+    fs.mkdirSync(tools, { recursive: true });
+    fs.writeFileSync(path.join(tools, 'adb'), '');
+    setPlatform('darwin');
+    expect(ensureAdbOnPath()).toBe(tools);
+    withAdb();
+    withXcode();
+    const { code, json } = await doctorJson();
+    expect(check(json, 'adb')).toMatchObject({
+      status: 'pass',
+      label: 'ADB 37.0.0',
+      detail: `from ${tools}, which is not on your PATH: Tapsmith adds it for its own runs`,
+    });
     expect(code).toBe(0);
   });
 

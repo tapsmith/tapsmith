@@ -101,8 +101,8 @@ export const ADB_FROM_SDK_ENV = 'TAPSMITH_ADB_FROM_SDK';
  * not on PATH but the SDK has it — the usual Android Studio install, which
  * sets neither ANDROID_HOME nor PATH. Tapsmith runs adb by name everywhere
  * (here, and in the daemon, which inherits this environment), so the CLI calls
- * this once before it starts anything, as it stamps the session environment
- * (PILOT-516). The SDK roots are checked as for the emulator binary:
+ * this once before it starts anything, as it stamps the session environment.
+ * The SDK roots are checked as for the emulator binary:
  * ANDROID_HOME, ANDROID_SDK_ROOT, then the OS default.
  *
  * Appended, never prepended: an adb the user has on PATH always wins, and
