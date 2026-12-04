@@ -91,6 +91,14 @@ export async function localImportGraph(entries: string[], timeoutMs: number): Pr
   const ctx = await context({
     ...graphOptions(cwd),
     stdin: { contents: entries.map((e) => `import ${JSON.stringify(e)};`).join('\n'), resolveDir: cwd, loader: 'js' },
+    // What Metro resolves and esbuild does not: a platform's own file
+    // (`Button.ios.tsx` for `./Button`), and images by their base name when
+    // only `@2x`/`@3x` files exist.
+    resolveExtensions: [
+      ...['.ios', '.android', '.native'].flatMap((platform) => ['.tsx', '.ts', '.jsx', '.js'].map((ext) => platform + ext)),
+      '.tsx', '.ts', '.jsx', '.js', '.json',
+    ],
+    external: ['*.png', '*.jpg', '*.jpeg', '*.gif', '*.webp', '*.bmp', '*.svg', '*.ttf', '*.otf', '*.mp3', '*.mp4', '*.wav', '*.m4a'],
     plugins: [emptyAssets],
   });
   let timer: NodeJS.Timeout | undefined;

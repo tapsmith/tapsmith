@@ -429,6 +429,17 @@ describe('checkStaleBuild', () => {
     expect(Date.now() - started).toBeLessThan(3500);
   }, 20_000);
 
+  it("reads an app with Metro's platform files and density-suffixed images", async () => {
+    const { root, apk } = expoApp();
+    write(path.join(root, 'tests', 'login.test.ts'), AFTER, "import { S } from '../screens/s';\nS;\n");
+    write(path.join(root, 'screens', 's.ts'), AFTER, 'export const S = 1;\n');
+    write(path.join(root, 'src', 'App.tsx'), BEFORE, "import { Picker } from './Picker';\nconst logo = require('./logo.png');\nexport default () => [Picker, logo];\n");
+    write(path.join(root, 'src', 'Picker.ios.tsx'), BEFORE, 'export const Picker = 1;\n');
+    write(path.join(root, 'src', 'Picker.android.tsx'), BEFORE, 'export const Picker = 2;\n');
+    write(path.join(root, 'src', 'logo@2x.png'), BEFORE, 'png');
+    expect(await checkStaleBuild(config(root, apk), { ci: false, baselineDir: BASELINES })).toBeUndefined();
+  });
+
   it('still counts a helper when the app code cannot be read, rather than hide a change', async () => {
     const { root, apk } = expoApp();
     write(path.join(root, 'tests', 'login.test.ts'), AFTER, "import { S } from '../screens/s';\nS;\n");
