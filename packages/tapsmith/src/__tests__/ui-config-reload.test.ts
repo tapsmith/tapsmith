@@ -1,6 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { ConfigReloader, applyPerRunSettings, describeReload } from '../ui-mode/config-reload.js';
-import type { SerializedConfig } from '../worker-protocol.js';
+import { ConfigReloader, applyBucketRunSettings, applyPerRunSettings, describeReload, keepRestartKeys, sessionPreferences } from '../ui-mode/config-reload.js';
+import { serializeConfig, type SerializedConfig } from '../worker-protocol.js';
+import { deviceSignature, type ResolvedProject } from '../project.js';
+import { Device } from '../device.js';
+import type { TapsmithConfig } from '../config.js';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -135,5 +138,80 @@ describe('describeReload', () => {
   it('says when nothing the session uses changed', () => {
     expect(describeReload({ perRun: false, ui: false, restartRequired: [] }))
       .toBe('Config reloaded: nothing the session uses changed.');
+  });
+});
+
+function config(overrides: Partial<TapsmithConfig> = {}): TapsmithConfig {
+  return {
+    timeout: 30_000, retries: 0, screenshot: 'only-on-failure', testMatch: ['**/*.test.ts'],
+    daemonAddress: 'localhost:50051', rootDir: '/p', outputDir: 'out', workers: 1, launchEmulators: false,
+    ...overrides,
+  };
+}
+
+describe('keepRestartKeys', () => {
+  it('puts back root keys, project keys and project use keys as the session runs them', () => {
+    const running = config({ workers: 2, projects: [{ name: 'a', workers: 1, use: { devices: 1 } }] });
+    const next = config({ workers: 4, outputDir: 'new', projects: [{ name: 'a', workers: 3, use: { devices: 2 } }] });
+    (next as unknown as Record<string, unknown>).somethingNew = 1;
+    keepRestartKeys(next, running, ['workers', 'somethingNew', 'projects.a.workers', 'projects.a.use.devices']);
+    expect(next.workers).toBe(2);
+    expect('somethingNew' in next).toBe(false);
+    expect(next.outputDir).toBe('new');
+    expect(next.projects![0].workers).toBe(1);
+    expect(next.projects![0].use!.devices).toBe(1);
+  });
+
+  it('removes a key the session does not have', () => {
+    const next = config({ projects: [{ name: 'a', workers: 3 }] });
+    keepRestartKeys(next, config({ projects: [{ name: 'a' }] }), ['projects.a.workers']);
+    expect('workers' in next.projects![0]).toBe(false);
+  });
+
+  it('finds the project whose name has dots, not the one its name starts with', () => {
+    const running = config({ projects: [{ name: 'a' }, { name: 'a.b', workers: 1 }] });
+    const next = config({ projects: [{ name: 'a' }, { name: 'a.b', workers: 5 }] });
+    keepRestartKeys(next, running, ['projects.a.b.workers']);
+    expect(next.projects![1].workers).toBe(1);
+    expect(Object.keys(next.projects![0])).toEqual(['name']);
+  });
+});
+
+describe('sessionPreferences', () => {
+  it('takes the config\'s ui defaults, under what people chose', () => {
+    expect(sessionPreferences(config({ ui: { prepareBetweenRuns: false, prepareDelayMs: 500 } }), {}))
+      .toMatchObject({ prepareBetweenRuns: false, prepareDelayMs: 500 });
+    expect(sessionPreferences(config({ ui: { prepareBetweenRuns: false, prepareDelayMs: 500 } }), { prepareBetweenRuns: true }))
+      .toMatchObject({ prepareBetweenRuns: true, prepareDelayMs: 500 });
+  });
+});
+
+describe('applyBucketRunSettings', () => {
+  const project = (name: string, effective: TapsmithConfig): ResolvedProject => ({
+    name, testMatch: [], dependencies: [], use: {}, testFiles: [], effectiveConfig: effective, deviceSignature: deviceSignature(effective),
+  } as unknown as ResolvedProject);
+
+  it('gives each device the run settings of its own target\'s projects', () => {
+    const android = project('android', config({ platform: 'android', apk: 'a.apk', timeout: 5_000 }));
+    const ios = project('ios', config({ platform: 'ios', app: 'A.app', timeout: 9_000, retries: 2 }));
+    const byDevice = new Map<string, SerializedConfig>([
+      ['emulator-5554', serializeConfig(config({ platform: 'android', apk: 'a.apk' }))],
+      ['SIM-1', serializeConfig(config({ platform: 'ios', app: 'A.app' }))],
+      ['other', serializeConfig(config({ timeout: 1 }))],
+    ]);
+    const buckets = new Map([['emulator-5554', android.deviceSignature], ['SIM-1', ios.deviceSignature], ['other', 'gone']]);
+    applyBucketRunSettings(byDevice, buckets, [android, ios]);
+    expect(byDevice.get('emulator-5554')).toMatchObject({ timeout: 5_000, retries: 0, apk: 'a.apk' });
+    expect(byDevice.get('SIM-1')).toMatchObject({ timeout: 9_000, retries: 2, app: 'A.app' });
+    expect(byDevice.get('other')!.timeout).toBe(1);
+  });
+});
+
+describe('Device._applyConfigSettings', () => {
+  it('replaces the waits and typing settings the device copied when it was made', () => {
+    const device = new Device({} as never, { timeout: 30_000, appResetColdEvery: 3 });
+    device._applyConfigSettings({ timeout: 5_000, appResetColdEvery: 7, typingDelay: 40 });
+    expect(device._getDefaultTimeout()).toBe(5_000);
+    expect(device._getAppResetColdEvery()).toBe(7);
   });
 });

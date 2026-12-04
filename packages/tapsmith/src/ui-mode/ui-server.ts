@@ -37,10 +37,10 @@ import { resolveChildLoader } from '../child-scripts.js';
 import { TapsmithGrpcClient } from '../grpc-client.js';
 import type { Device } from '../device.js';
 import type { ResolvedProject } from '../project.js';
-import { collectTransitiveDeps, projectLabel, sharedDeviceGroup, targetSessionConfig } from '../project.js';
+import { collectTransitiveDeps, projectLabel, targetSessionConfig } from '../project.js';
 import { classifyConfigChange, type ConfigChangePlan } from '../config-change.js';
 import type { TestSelection } from '../test-selection.js';
-import { ConfigReloader, applyPerRunSettings, describeReload, restartRequiredMessage } from './config-reload.js';
+import { ConfigReloader, applyBucketRunSettings, applyPerRunSettings, describeReload, keepRestartKeys, restartRequiredMessage, sessionPreferences } from './config-reload.js';
 import { LaunchSetupError, deviceTargetLabel } from '../dispatcher.js';
 import type { ProvisionedTarget, UnavailableTargets } from '../unavailable-targets.js';
 import { STOPPED_BY_USER } from '../abort.js';
@@ -83,7 +83,7 @@ import { RunQueue } from '../watch-queue.js';
 import { DeviceReadiness, holdReason, McpCallsInFlight, mcpToolWorkers, MUTATING_MCP_TOOLS, toWireReadiness, type Candidate, type ReadinessCommand, type ReadinessEvent, type StaleReason } from './device-readiness.js';
 import { capabilitiesAfterRespawn, mergeResetCapabilities, nextCandidate as pickCandidate, policyForFile, type CandidateProject } from './readiness-candidate.js';
 import type { AppResetPolicy, PreparedState, ResetCapabilities } from '../app-reset.js';
-import { DEFAULT_UI_PREFERENCES, type DeviceActivityMessage, type UIPreferences } from './ui-protocol.js';
+import { type DeviceActivityMessage, type UIPreferences } from './ui-protocol.js';
 import { knownInstalledBuilds, rememberInstalledBuilds } from '../installed-builds.js';
 import { beginTestRun, endTestRun } from '../mcp/sdk-device.js';
 import { evaluateLiveLocator, LatestOnlyRunner, LiveHierarchyCache, PickGenerations, suggestLiveLocators, type LiveLocatorEvaluation } from './live-locators.js';
@@ -907,13 +907,7 @@ export async function startUIServer(
   // connect) still wins for that session.
   /** What people chose in the UI this session (set-preferences): a config reload keeps it. */
   const chosenPreferences: Partial<UIPreferences> = {};
-  function configPreferences(config: TapsmithConfig): Partial<UIPreferences> {
-    const fromConfig: Partial<UIPreferences> = {};
-    if (config.ui?.prepareBetweenRuns !== undefined) fromConfig.prepareBetweenRuns = config.ui.prepareBetweenRuns;
-    if (config.ui?.prepareDelayMs !== undefined) fromConfig.prepareDelayMs = config.ui.prepareDelayMs;
-    return fromConfig;
-  }
-  let preferences: UIPreferences = { ...DEFAULT_UI_PREFERENCES, ...configPreferences(ctx.config) };
+  let preferences: UIPreferences = sessionPreferences(ctx.config, chosenPreferences);
   const readinessTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const deviceActivityBuffer: DeviceActivityMessage[] = [];
   const MAX_ACTIVITY_BUFFER = 200;
@@ -1017,6 +1011,10 @@ export async function startUIServer(
     return fileToProject.get(filePath);
   }
 
+  /** Config reloads applied so far: a worker set up before the latest one needs its settings. */
+  let configGeneration = 0;
+  /** Every worker handle started, whether or not it is in `uiWorkers` yet: a reload reaches each. */
+  const startedWorkers = new Set<UIWorkerHandle>();
   const serializedConfig: SerializedConfig = {
     ...serializeConfig(ctx.targetConfig),
     // UI mode always enables tracing for the trace viewer
@@ -2359,6 +2357,7 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
     // Resolve per-worker config (multi-bucket) or fall back to the
     // server-wide serializedConfig built from ctx.targetConfig.
     const workerConfig = ctx.configByDevice?.get(deviceSerial) ?? serializedConfig;
+    const initGeneration = configGeneration;
     const workerBucketSig = ctx.bucketByDevice?.get(deviceSerial);
 
     // Daemon: adopt the primary's, or spawn one for this worker.
@@ -2607,9 +2606,22 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
       releaseWorkerResources(worker);
     });
     attachReadiness(worker);
+    // Its init carried the config as it was then: a reload since reached only
+    // the workers already started.
+    startedWorkers.add(worker);
+    if (configGeneration !== initGeneration) sendConfigUpdate(worker);
     broadcastWorkerStatus(worker, 'idle');
     readinessEvent(worker, { type: 'worker-ready', initialPolicy: worker.initialPolicy, hold });
     return worker;
+  }
+
+  /** Send a worker the run settings of the config as it is now. */
+  function sendConfigUpdate(worker: UIWorkerHandle): void {
+    if (worker.retired || !worker.process.connected) return;
+    const config = ctx.configByDevice?.get(worker.deviceSerial) ?? serializedConfig;
+    try {
+      worker.process.send({ type: 'update-config', config } satisfies UIWorkerMessage);
+    } catch { /* exiting: a respawn starts from the updated config */ }
   }
 
   function workerStatusMessage(worker: UIWorkerHandle, status: 'idle' | 'running' | 'done' | 'initializing' | 'error'): ServerMessage {
@@ -2733,6 +2745,9 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
       ctx.configByDevice?.set(serial, cfg);
       ctx.bucketByDevice?.set(serial, signature);
     }
+    // Set up from the config the session started with: the run settings of a
+    // reload since apply to it too.
+    if (configGeneration > 0) applyBucketRunSettings(target.configByDevice, ctx.bucketByDevice, ctx.projects ?? []);
     for (const [serial, group] of target.deviceGroupByDevice) ctx.deviceGroupByDevice?.set(serial, group);
     ctx.launchedEmulators.push(...target.launched);
 
@@ -4841,30 +4856,6 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
     return 'done';
   }
 
-  /** Set the keys a reload does not apply back to what the session runs. */
-  function keepRestartKeys(config: TapsmithConfig, running: TapsmithConfig, paths: string[]): void {
-    const target = config as unknown as Record<string, unknown>;
-    const source = running as unknown as Record<string, unknown>;
-    for (const key of paths) {
-      if (!key.startsWith('projects.')) {
-        if (key in source) target[key] = source[key];
-        else delete target[key];
-        continue;
-      }
-      // `projects.<name>.<key>` or `projects.<name>.use.<key>`, for a project
-      // both configs declare (a name may contain dots).
-      const project = config.projects?.find((p) => key.startsWith(`projects.${p.name}.`));
-      const old = running.projects?.find((p) => p.name === project?.name);
-      if (!project || !old) continue;
-      const rest = key.slice(`projects.${project.name}.`.length);
-      const [to, from, name] = rest.startsWith('use.')
-        ? [(project.use ??= {}) as Record<string, unknown>, (old.use ?? {}) as Record<string, unknown>, rest.slice(4)]
-        : [project as unknown as Record<string, unknown>, old as unknown as Record<string, unknown>, rest];
-      if (name in from) to[name] = from[name];
-      else delete to[name];
-    }
-  }
-
   function applyReloadedConfig(
     loaded: Extract<UIConfigReloadResult, { error?: undefined }>,
     plan: ConfigChangePlan,
@@ -4962,24 +4953,15 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
     // Run settings, for every worker's next run (and any worker started later).
     applyPerRunSettings(serializedConfig, serializeConfig(ctx.targetConfig));
     serializedConfig.trace ??= 'on';
-    if (ctx.configByDevice) {
-      for (const [serial, workerConfig] of ctx.configByDevice) {
-        const bucket = ctx.bucketByDevice?.get(serial);
-        const bucketProjects = selection.projects.filter((p) => p.deviceSignature === bucket);
-        if (bucketProjects.length === 0) continue;
-        applyPerRunSettings(workerConfig, serializeConfig(sharedDeviceGroup(bucketProjects).config));
-      }
-    }
-    for (const worker of uiWorkers) {
-      if (worker.retired || !worker.process.connected) continue;
-      const workerConfig = ctx.configByDevice?.get(worker.deviceSerial) ?? serializedConfig;
-      try {
-        worker.process.send({ type: 'update-config', config: workerConfig } satisfies UIWorkerMessage);
-      } catch { /* exiting: a respawn starts from the updated config */ }
+    if (ctx.configByDevice) applyBucketRunSettings(ctx.configByDevice, ctx.bucketByDevice, selection.projects);
+    configGeneration++;
+    for (const worker of startedWorkers) {
+      if (worker.retired) startedWorkers.delete(worker);
+      else sendConfigUpdate(worker);
     }
 
     // The `ui` defaults, under what people chose this session.
-    const nextPreferences: UIPreferences = { ...DEFAULT_UI_PREFERENCES, ...configPreferences(next), ...chosenPreferences };
+    const nextPreferences = sessionPreferences(next, chosenPreferences);
     const preferencesChanged = JSON.stringify(nextPreferences) !== JSON.stringify(preferences);
     if (preferencesChanged) {
       preferences = nextPreferences;
@@ -4990,7 +4972,7 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
     setConfigStatus({ restartRequired: plan.restart });
     broadcast({
       type: 'notice',
-      message: describeReload({ rediscovered, perRun: plan.perRun, ui: plan.ui, restartRequired: plan.restart }),
+      message: describeReload({ rediscovered, perRun: plan.perRun, ui: preferencesChanged, restartRequired: plan.restart }),
     });
   }
 

@@ -438,6 +438,8 @@ export interface SerializedConfig {
   appResetScope?: AppResetScope
   appResetRoute?: string
   appResetColdEvery?: number
+  typingDelay?: number
+  doubleTapInterval?: number
   baseURL?: string
   extraHTTPHeaders?: Record<string, string>
   /** Device group declaration (`use.devices`), verbatim — plain data already. */
@@ -484,6 +486,8 @@ export function serializeConfig(config: TapsmithConfig): SerializedConfig {
     appResetScope: config.appResetScope,
     appResetRoute: config.appResetRoute,
     appResetColdEvery: config.appResetColdEvery,
+    typingDelay: config.typingDelay,
+    doubleTapInterval: config.doubleTapInterval,
     baseURL: config.baseURL,
     extraHTTPHeaders: config.extraHTTPHeaders,
     devices: config.devices,
@@ -528,6 +532,8 @@ export function configFromSerialized(s: SerializedConfig, daemonAddress: string)
     appResetScope: s.appResetScope,
     appResetRoute: s.appResetRoute,
     appResetColdEvery: s.appResetColdEvery,
+    typingDelay: s.typingDelay,
+    doubleTapInterval: s.doubleTapInterval,
     baseURL: s.baseURL,
     extraHTTPHeaders: s.extraHTTPHeaders,
     devices: s.devices,

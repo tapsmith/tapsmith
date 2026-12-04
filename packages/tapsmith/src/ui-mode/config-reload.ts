@@ -7,7 +7,10 @@
  * never overlap; a save during one reloads again once it is done.
  */
 
-import type { SerializedConfig } from '../worker-protocol.js';
+import type { TapsmithConfig } from '../config.js';
+import { sharedDeviceGroup, type ResolvedProject } from '../project.js';
+import { serializeConfig, type SerializedConfig } from '../worker-protocol.js';
+import { DEFAULT_UI_PREFERENCES, type UIPreferences } from './ui-protocol.js';
 
 export interface ConfigReloaderOptions {
   debounceMs: number;
@@ -104,7 +107,7 @@ export class ConfigReloader {
 export const PER_RUN_SERIALIZED_KEYS = [
   'timeout', 'retries', 'screenshot', 'trace', 'video', 'testMatch', 'grep', 'grepInvert',
   'resetAppDeepLink', 'resetAppWaitMs', 'appReset', 'appResetScope', 'appResetRoute', 'appResetColdEvery',
-  'baseURL', 'extraHTTPHeaders', 'telemetry',
+  'baseURL', 'extraHTTPHeaders', 'telemetry', 'typingDelay', 'doubleTapInterval',
 ] as const satisfies ReadonlyArray<keyof SerializedConfig>;
 
 /** Copy the per-run settings of `from` onto `to`, in place. */
@@ -112,6 +115,67 @@ export function applyPerRunSettings(to: SerializedConfig, from: SerializedConfig
   for (const key of PER_RUN_SERIALIZED_KEYS) {
     (to as unknown as Record<string, unknown>)[key] = from[key];
   }
+}
+
+/**
+ * Copy the run settings of each device's projects onto that device's worker
+ * config (`configByDevice`, a multi-target session), in place. A device whose
+ * target no project runs on keeps its config.
+ */
+export function applyBucketRunSettings(
+  configByDevice: ReadonlyMap<string, SerializedConfig>,
+  bucketByDevice: ReadonlyMap<string, string> | undefined,
+  projects: readonly ResolvedProject[],
+): void {
+  for (const [serial, workerConfig] of configByDevice) {
+    const bucket = bucketByDevice?.get(serial);
+    const bucketProjects = projects.filter((p) => p.deviceSignature === bucket);
+    if (bucketProjects.length === 0) continue;
+    applyPerRunSettings(workerConfig, serializeConfig(sharedDeviceGroup(bucketProjects).config));
+  }
+}
+
+/**
+ * Put back, on `config`, the keys at `paths` (`classifyConfigChange`'s
+ * `restart` paths) as `running` has them, in place: a reload leaves what
+ * needs a restart as the session runs it.
+ */
+export function keepRestartKeys(config: TapsmithConfig, running: TapsmithConfig, paths: readonly string[]): void {
+  const target = config as unknown as Record<string, unknown>;
+  const source = running as unknown as Record<string, unknown>;
+  for (const key of paths) {
+    if (!key.startsWith('projects.')) {
+      if (key in source) target[key] = source[key];
+      else delete target[key];
+      continue;
+    }
+    // `projects.<name>.<key>` or `projects.<name>.use.<key>`, for a project
+    // both configs declare. A name may contain dots: the longest that fits.
+    const project = (config.projects ?? [])
+      .filter((p) => key.startsWith(`projects.${p.name}.`))
+      .sort((a, b) => b.name.length - a.name.length)[0];
+    const old = running.projects?.find((p) => p.name === project?.name);
+    if (!project || !old) continue;
+    const rest = key.slice(`projects.${project.name}.`.length);
+    const [to, from, name] = rest.startsWith('use.')
+      ? [(project.use ??= {}) as Record<string, unknown>, (old.use ?? {}) as Record<string, unknown>, rest.slice(4)]
+      : [project as unknown as Record<string, unknown>, old as unknown as Record<string, unknown>, rest];
+    if (name in from) to[name] = from[name];
+    else delete to[name];
+  }
+}
+
+/** The `ui` defaults a config declares. */
+export function configPreferences(config: TapsmithConfig): Partial<UIPreferences> {
+  const fromConfig: Partial<UIPreferences> = {};
+  if (config.ui?.prepareBetweenRuns !== undefined) fromConfig.prepareBetweenRuns = config.ui.prepareBetweenRuns;
+  if (config.ui?.prepareDelayMs !== undefined) fromConfig.prepareDelayMs = config.ui.prepareDelayMs;
+  return fromConfig;
+}
+
+/** The session's preferences: the config's `ui` defaults, under what people chose in the UI. */
+export function sessionPreferences(config: TapsmithConfig, chosen: Partial<UIPreferences>): UIPreferences {
+  return { ...DEFAULT_UI_PREFERENCES, ...configPreferences(config), ...chosen };
 }
 
 /** One line for the reload notice: what the reload did. */

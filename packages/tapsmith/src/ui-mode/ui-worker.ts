@@ -663,10 +663,12 @@ process.on('message', (msg: UIWorkerMessage) => {
       enqueue(async () => {
         if (!config) return;
         const next = configFromSerialized(msg.config, config.daemonAddress);
-        // In place: the device sessions hold this object.
+        // In place: the runner reads this object on every run.
         for (const key of PER_RUN_SERIALIZED_KEYS) (config as unknown as Record<string, unknown>)[key] = next[key];
         // Forced on in UI mode, as at init.
         if (!config.trace || config.trace === 'off') config.trace = 'on';
+        // Each device copied its waits and typing settings when it was made.
+        for (const s of sessions) s.device._applyConfigSettings(config);
       });
       break;
     case 'abort':
