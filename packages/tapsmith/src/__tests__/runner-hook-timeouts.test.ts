@@ -217,6 +217,48 @@ describe('runTestFile — hook timeouts (PILOT-583)', () => {
     expect(result.status).toBe('passed');
   });
 
+  it('gives a nested describe that declares no test.use({ timeout }) its parent\'s budget, for tests and hooks', async () => {
+    const filePath = writeFile('nested-inherit.test.mjs', `
+      describe('outer', () => {
+        test.use({ timeout: ${BUDGET * 4} });
+        describe('middle', () => {
+          describe('inner', () => {
+            beforeAll(async () => { await sleep(${BUDGET * 2}); });
+            beforeEach(async () => { await sleep(${BUDGET * 2}); });
+            afterEach(async () => { await sleep(${BUDGET * 2}); });
+            test('inherits', async () => { await sleep(${BUDGET * 2}); });
+          });
+        });
+      });
+    `);
+
+    const [result] = collectResults(await runTestFile(filePath, makeOpts()));
+
+    expect(result.status).toBe('passed');
+  });
+
+  it('lets a nested describe override its parent\'s timeout, and a sibling keeps the parent\'s', async () => {
+    const filePath = writeFile('nested-override.test.mjs', `
+      describe('outer', () => {
+        test.use({ timeout: ${BUDGET * 4} });
+        describe('overrides', () => {
+          test.use({ timeout: ${BUDGET * 2} });
+          test('a test past its own budget fails', async () => { await sleep(${BUDGET * 3}); });
+        });
+        describe('inherits', () => {
+          test('a test inside the parent budget passes', async () => { await sleep(${BUDGET * 3}); });
+        });
+      });
+    `);
+
+    const results = collectResults(await runTestFile(filePath, makeOpts()));
+
+    expect(results.map((r) => [r.fullName, r.status])).toEqual([
+      ['outer > overrides > a test past its own budget fails', 'failed'],
+      ['outer > inherits > a test inside the parent budget passes', 'passed'],
+    ]);
+  });
+
   it('does not count time inside slow device actions against a hook\'s budget, as for a test body', async () => {
     const filePath = writeFile('device-action.test.mjs', `
       beforeEach(async () => { await slowDeviceAction(${BUDGET * 2}); });
