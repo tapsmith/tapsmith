@@ -488,6 +488,11 @@ class CommandHandler(
                         actionExecutor.swipeScreen(direction, speed, distance, drag)
                     }
                 }
+                // The next read sees the list where the swipe left it: below
+                // API 34 an app that sends no accessibility events while it
+                // scrolls (Jetpack Compose) leaves the rows from before the
+                // swipe in the cache (PILOT-1588), as after a scroll step.
+                elementFinder.freshenTree()
                 JSONObject().put("success", true)
             }
 
