@@ -1957,9 +1957,10 @@ function runTraceConfig(opts: RunOptions): TraceConfig {
 }
 
 /**
- * Apply a scope's `test.use()` overrides. `timeout` is handled separately via
- * the device (it only affects assertion/action auto-wait, not the test-level
- * safety timeout); `appState` is folded into the reset policy and cascades
+ * Apply a scope's `test.use()` overrides. `timeout` is handled separately: it
+ * sets the device's action/assertion timeout and raises the scope's test and
+ * hook budget (see runSuiteContext), and a nested scope that declares none
+ * inherits its parent's (`parentScopeTimeout`); `appState` is folded into the reset policy and cascades
  * through it (Playwright `test.use` semantics), so a nested describe that
  * declares nothing keeps its parent's restored state instead of resetting to
  * clear on entry — an explicit `appState: ''` still overrides.
@@ -1968,8 +1969,9 @@ function resolveScope(
   useOptions: SuiteContext['useOptions'],
   parentOpts: RunOptions,
   parentPolicy: AppResetPolicy | undefined,
+  parentScopeTimeout?: number,
 ): { opts: RunOptions; policy: AppResetPolicy; scopeTimeout: number | undefined } {
-  const { timeout: scopeTimeout, appState: scopeAppState, ...configOverrides } = useOptions ?? {};
+  const { timeout: ownTimeout, appState: scopeAppState, ...configOverrides } = useOptions ?? {};
   const opts: RunOptions = Object.keys(configOverrides).length > 0
     ? { ...parentOpts, config: { ...parentOpts.config, ...configOverrides } }
     : parentOpts;
@@ -1978,7 +1980,7 @@ function resolveScope(
     opts.config,
     opts.resetCapabilities,
   );
-  return { opts, policy, scopeTimeout };
+  return { opts, policy, scopeTimeout: ownTimeout ?? parentScopeTimeout };
 }
 
 /**
@@ -2158,6 +2160,11 @@ interface InheritedScopeSetup {
   retrySetup?: ScopeRetryStep[];
   /** File-wide state of the fresh starts retries and failures need. */
   retryState?: RetryState;
+  /**
+   * The enclosing scope's effective `test.use({ timeout })`, which a nested
+   * describe that declares none keeps, as Playwright's cascade does.
+   */
+  scopeTimeout?: number;
 }
 
 /**
@@ -2588,7 +2595,7 @@ async function runSuiteContext(
 ): Promise<SuiteResult> {
   // Apply test.use() overrides for this scope (cascading from parent) and
   // resolve the isolation policy it declares — see resolveScope.
-  const { opts, policy, scopeTimeout } = resolveScope(ctx.useOptions, parentOpts, parentPolicy);
+  const { opts, policy, scopeTimeout } = resolveScope(ctx.useOptions, parentOpts, parentPolicy, inherited.scopeTimeout);
   // Safety timeout for a test body, and the budget each of the scope's hooks
   // gets of its own (PILOT-583): 3× the action timeout, or the scope-level
   // override (test.use({ timeout })) when it exceeds that, so tests and
@@ -4222,6 +4229,7 @@ async function runSuiteContext(
       serialGroup,
       retrySetup: retryChain,
       retryState,
+      scopeTimeout,
     };
     const childResult = await runSuiteContext(
       childCtx, prefix, allBeforeEach, allAfterEach, opts, policy, childInherited,

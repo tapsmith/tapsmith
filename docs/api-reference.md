@@ -1903,6 +1903,8 @@ A skipped test is not retried, and it does not stop a `describe.serial` group. A
 
 Override configuration options for all tests in the current describe scope. Overrides cascade — inner describe blocks inherit and can further override outer ones.
 
+This includes `timeout`: a nested describe that declares no `test.use({ timeout })` of its own keeps its parent's, for its device actions and assertions, its tests' safety timeout and its hooks' budgets alike. A nested `test.use({ timeout })` replaces the inherited value for that describe.
+
 ```typescript
 describe("slow animations screen", () => {
   test.use({ timeout: 60000 })
