@@ -10,8 +10,12 @@
  */
 
 export function formatToolArgs(tool: string, args: Record<string, unknown>): string {
-  if (tool === 'tapsmith_run_tests' && Array.isArray(args.files)) {
-    const files = args.files as string[];
+  if (tool === 'tapsmith_run_tests') {
+    // No files (omitted or empty) runs every test, or every file of `project`.
+    const files = Array.isArray(args.files) ? args.files as string[] : [];
+    if (files.length === 0) {
+      return typeof args.project === 'string' && args.project ? `Running every test of ${args.project}` : 'Running every test';
+    }
     const names = files.map(f => {
       const parts = String(f).split('/');
       return parts[parts.length - 1];

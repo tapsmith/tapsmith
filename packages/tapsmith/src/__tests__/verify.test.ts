@@ -280,6 +280,7 @@ describe('runVerify() outcome by what the run executed', () => {
       childReports(['passed']);
       await runVerify({ json: true, project: ['default'] });
       expect(jsonOut()).toMatchObject({ ok: true });
+      expect(spawnSyncMock.calls[0].some((a) => a.startsWith('--project'))).toBe(false);
     });
 
     it('refuses an unknown project with a BAD_ARGS error that lists the real ones', async () => {

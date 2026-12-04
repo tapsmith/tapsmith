@@ -1608,6 +1608,13 @@ describe('the device tools the server advertises', () => {
     }
   });
 
+  it('says what a run_tests call with no files runs', () => {
+    expect(formatToolArgs('tapsmith_run_tests', {})).toBe('Running every test');
+    expect(formatToolArgs('tapsmith_run_tests', { files: [] })).toBe('Running every test');
+    expect(formatToolArgs('tapsmith_run_tests', { project: 'ios' })).toBe('Running every test of ios');
+    expect(formatToolArgs('tapsmith_run_tests', { files: ['/a/b/login.tapsmith.ts'] })).toBe('Running login.tapsmith.ts');
+  });
+
   it('reports the installed package version to the client, not a placeholder', async () => {
     // Both transports build their server here, so this covers UI mode too.
     const pkgPath = path.resolve(fileURLToPath(import.meta.url), '../../../package.json');
