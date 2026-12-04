@@ -25,6 +25,9 @@ defaults apply only when no config file exists, and `tapsmith test` does not run
 says so and names the `init` command that creates it (`npx tapsmith init`, or your package
 manager's equivalent).
 
+[UI mode](ui-mode.md#config-changes-apply-without-a-restart) reloads the config when you save it or a
+local file it imports; watch mode and `tapsmith mcp-server` read it once, at start.
+
 The config must be the file's default export (`export default defineConfig({ ... })`), and Tapsmith
 checks it before doing any work, because a config runs without type-checking. An unknown option, a
 value of the wrong type or a value outside the allowed set (at the top level, in a project or in a
