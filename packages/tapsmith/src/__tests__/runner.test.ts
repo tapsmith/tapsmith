@@ -32,6 +32,7 @@ import { getActiveTraceCollector, type TraceCollector } from '../trace/trace-col
 import { rememberCaptureFailures } from '../capture-warnings.js';
 import { isCurrentAttemptClosed } from '../attempt-fence.js';
 import { EventEmitter } from 'node:events';
+import { STOPPED_BY_USER, TestAbortedError } from '../abort.js';
 import { NetworkRouteManager } from '../network.js';
 import type { TapsmithGrpcClient } from '../grpc-client.js';
 
@@ -1203,6 +1204,8 @@ describe('runner execution', () => {
         tlsRejectedHosts?: string[]
         osServiceTlsRejectedHosts?: string[]
         loopbackDestinations?: string[]
+        /** The device passes all HTTPS through uncaptured (no trusted CA). */
+        httpsPassthrough?: boolean
         name?: string
       }) => {
         const base = makeRoutedDevice({ proxyRunning: false, registered: 0, name: opts.name });
@@ -1212,6 +1215,7 @@ describe('runner execution', () => {
         const device = Object.assign(base, {
           _setOnDemandNetworkCapture: vi.fn((start: (() => Promise<void>) | null) => { starter = start; }),
           _takeProxyStartedOnDemand: () => { const v = startedOnDemand; startedOnDemand = false; return v; },
+          _networkHttpsPassthrough: opts.httpsPassthrough === true,
           _takeRouteHandlerCalls: () => opts.handled,
           _takeRouteRegistrationLog: () => opts.registrations ?? [],
           /** What Device.route() does: start capture on demand, then register. */
@@ -1317,8 +1321,7 @@ describe('runner execution', () => {
       // the proxy saw no host, and it is part of the failure itself.
       it('names a device that passes HTTPS through, with no request seen, in the warning and the error', async () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-        const device = makeOnDemandDevice({ handled: 0 });
-        device._networkHttpsPassthrough = true;
+        const device = makeOnDemandDevice({ handled: 0, httpsPassthrough: true });
         try {
           const result = await runBody('mocks on a play image', failAfter(() => device.route()), [{ name: 'device-1', device }]);
           const warnings = routeWarnings(warn);
@@ -1331,6 +1334,21 @@ describe('runner execution', () => {
           expect(message).toContain('registered device.route() handlers and none fired. HTTPS on this device is passed through');
           expect(message).toContain('npx tapsmith create-avd');
           expect(message.match(/none fired/g)).toHaveLength(1);
+        } finally {
+          warn.mockRestore();
+        }
+      });
+
+      it("leaves a user's stop exactly as `Stopped by user` on a device that passes HTTPS through", async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const device = makeOnDemandDevice({ handled: 0, httpsPassthrough: true });
+        try {
+          const result = await runBody('stopped mid-test', async () => {
+            await device.route();
+            throw new TestAbortedError();
+          }, [{ name: 'device-1', device }]);
+          expect(result.tests[0].error?.message).toBe(STOPPED_BY_USER);
+          expect(routeWarnings(warn)).toEqual([]);
         } finally {
           warn.mockRestore();
         }

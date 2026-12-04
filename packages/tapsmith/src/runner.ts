@@ -3994,7 +3994,10 @@ async function runSuiteContext(
       // never fired: say why when the capture shows a likely reason
       // (PILOT-775). A passing test's unfired route is just a mock the app
       // did not need.
-      for (const [d, { proxyStartedLate, registrations }] of status === 'failed' ? unfiredRouteDevices : []) {
+      // A user's stop is not a failure to explain, and UI mode and MCP
+      // recognise it by its exact message.
+      const stoppedByUser = !!error && (isAbortError(error) || error.message === STOPPED_BY_USER);
+      for (const [d, { proxyStartedLate, registrations }] of status === 'failed' && !stoppedByUser ? unfiredRouteDevices : []) {
         const captured = capturedAppRequests.get(d);
         const earlyRequests = captured ? earlyRouteRequests(captured, registrations) : [];
         _warnUnfiredRoutes(fullName, d._traceDeviceId, {
