@@ -191,7 +191,8 @@ describe('loadConfig({ fresh: true })', () => {
       const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: root, encoding: 'utf-8', timeout: 30_000 });
       expect(child.status, child.stderr).toBe(0);
       expect(JSON.parse(child.stdout)).toEqual({ platform: 'ios', retries: 2 });
-      expect(child.stderr).toBe('');
+      // Not `toBe('')`: Node 26 prints its own DEP0205 for `module.register()`.
+      expect(child.stderr).not.toMatch(/MODULE_TYPELESS_PACKAGE_JSON|Failed to load the ES module|"type": "module"/);
     });
   });
 });

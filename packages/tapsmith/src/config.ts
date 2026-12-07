@@ -1716,7 +1716,7 @@ function isLoaderError(err: unknown): boolean {
 
 // The ESM and CommonJS compile steps, and ESM linking (a named import the
 // target does not export — a type-only import, which tsx elides).
-const COMPILE_STEP_FRAME = /^(?:compileSourceTextModule|wrapSafe|compileFunctionForCJSLoader|loadCJSModuleWithSpecialRequire|#?(?:async)?[Ii]nstantiate|ModuleJob\.#?_?(?:async)?[Ii]nstantiate|ModuleJob\.(?:sync)?[Ll]ink|ModuleJobSync\.\w+) \(node:/;
+const COMPILE_STEP_FRAME = /^(?:compileSourceTextModule|wrapSafe|compileFunctionForCJSLoader|loadCJSModule(?:WithSpecialRequire)?|#?(?:async)?[Ii]nstantiate|ModuleJob\.#?_?(?:async)?[Ii]nstantiate|ModuleJob\.(?:sync)?[Ll]ink|ModuleJobSync\.\w+) \(node:/;
 
 function firstStackFrameIsCompileStep(err: Error): boolean {
   for (const line of (err.stack ?? '').split('\n')) {
