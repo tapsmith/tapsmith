@@ -821,7 +821,21 @@ describe('a plain Debug build and its route to Metro (PILOT-1615)', () => {
       const { ctx } = plainDebug([RED]);
       const err = connectDevClient(ctx, { fetch: on8082 }).catch((e: unknown) => e as Error);
       await vi.advanceTimersByTimeAsync(15_000);
-      expect((await err as Error).message).toContain('Metro is running on port 8082, but the build asks for it on port 8081');
+      expect((await err as Error).message).toContain('The build asks for Metro on port 8081, not 8082: start Metro on port 8081');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says the build\'s port came from RCT_METRO_PORT, which a build made without it does not use', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubEnv('RCT_METRO_PORT', '8088');
+      const on8088: DevServerFetch = async (url) => (url.includes(':8088/') ? bareMetro(url.replace(':8088/', ':8081/'), {}, 0) : undefined);
+      const { ctx } = plainDebug([RED]);
+      const err = connectDevClient(ctx, { fetch: on8088 }).catch((e: unknown) => e as Error);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect((await err as Error).message).toContain('Tapsmith took the port the build asks for from RCT_METRO_PORT (8088): a build made without it asks for port 8081.');
     } finally {
       vi.useRealTimers();
     }

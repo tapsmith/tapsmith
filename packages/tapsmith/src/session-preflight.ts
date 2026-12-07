@@ -2259,6 +2259,7 @@ function metroUnreachableError(ctx: DevClientContext, pkg: string, screen: DevCl
     serial: ctx.deviceSerial ?? ctx.config.device ?? '',
     buildPort: devServerPorts()[0]!,
     serverPort,
+    buildPortFromEnv: devServerPorts().length === 1,
   });
   return devServerError(pkg, screen, `Metro is running on this machine (port ${serverPort}), but the app could not reach it from the device, also after a relaunch. ${hint}`, 'unreachable');
 }

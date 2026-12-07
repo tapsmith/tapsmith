@@ -239,9 +239,10 @@ Metro on `10.0.2.2`, the emulator's address for your machine. For a physical And
 for the port. A physical iPhone connects to your Mac's network address, so it must be on the same network.
 
 A Debug build without `expo-dev-client` finds Metro by itself: React Native asks for it at `10.0.2.2:8081` on a stock
-emulator image, and at `localhost:8081` on a physical device and on other images. So before Tapsmith launches such a
-build on Android, emulator or device, it runs `adb reverse tcp:8081 tcp:8081` (on `RCT_METRO_PORT` when you set it), as
-`npx react-native run-android` does. The forward stays in place after the run, as run-android's does.
+emulator image, and at `localhost:8081` on a physical device and on other images. So when a test session starts such a
+build on Android, emulator or device, Tapsmith first runs `adb reverse tcp:8081 tcp:8081` (on `RCT_METRO_PORT` when you
+set it), as `npx react-native run-android` does. The forward stays in place after the run, as run-android's does. An MCP
+tool's own launch forwards the port only if the app shows the red screen below.
 
 Checked with Debug builds on Expo SDK 54 to 58 on an Android 16 emulator and iOS 26.1 and 26.4 simulators, and on bare
 React Native 0.88 on Android 11 (Google APIs) and Android 16 emulators, where the build finds Metro at `10.0.2.2`. The

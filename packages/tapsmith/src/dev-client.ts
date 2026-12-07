@@ -263,12 +263,21 @@ export function reverseDevServerPort(serial: string, port: number, deps: { adb?:
  * Why a device may fail to reach a Metro that answers this machine, and what
  * to check, for the error a Debug build's "no dev server" screen ends in.
  * `buildPort` is the port the build asks for ({@link devServerPorts}' first),
- * `serverPort` the one Metro answered on.
+ * `serverPort` the one Metro answered on, and `buildPortFromEnv` whether
+ * `buildPort` came from `RCT_METRO_PORT` in Tapsmith's environment (which
+ * says nothing certain about the build, made with its own environment).
  */
-export function devServerRouteHint(options: { platform: 'android' | 'ios'; serial: string; buildPort: number; serverPort: number }): string {
+export function devServerRouteHint(options: { platform: 'android' | 'ios'; serial: string; buildPort: number; serverPort: number; buildPortFromEnv: boolean }): string {
+  const hint = routeHint(options);
+  return options.buildPortFromEnv && options.buildPort !== 8081
+    ? `${hint} Tapsmith took the port the build asks for from RCT_METRO_PORT (${options.buildPort}): a build made without it asks for port 8081.`
+    : hint;
+}
+
+function routeHint(options: { platform: 'android' | 'ios'; serial: string; buildPort: number; serverPort: number }): string {
   const { platform, serial, buildPort, serverPort } = options;
   if (serverPort !== buildPort) {
-    return `Metro is running on port ${serverPort}, but the build asks for it on port ${buildPort}: start Metro on port ${buildPort} `
+    return `The build asks for Metro on port ${buildPort}, not ${serverPort}: start Metro on port ${buildPort} `
       + `(\`npx react-native start --port ${buildPort}\`), or set RCT_METRO_PORT=${serverPort} both when you build the app and when you run Tapsmith.`;
   }
   const port = buildPort;
