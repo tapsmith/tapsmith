@@ -234,19 +234,25 @@ app or project. The link also turns off the dev menu that opens at launch and, o
 and later, hides the floating tools button until the app is next restarted. Expo SDK 56 and the first releases
 of SDK 57 (`expo-dev-launcher` before 57.0.20) ignore that switch, so after a clear the menu still opens over
 the app. Tapsmith closes it by starting the app again with the link, which costs one more bundle load per
-cleared launch: set `showMenuAtLaunch` as below to avoid it. An Android emulator reaches Metro at `10.0.2.2`. For a physical
-Android device, Tapsmith runs `adb reverse` for the port. A physical iPhone connects to
-your Mac's network address, so it must be on the same network. A Debug build without
-`expo-dev-client` finds Metro by itself, so on a physical Android device run
-`adb reverse tcp:8081 tcp:8081` first.
+cleared launch: set `showMenuAtLaunch` as below to avoid it. Tapsmith points a dev client on an Android emulator at
+Metro on `10.0.2.2`, the emulator's address for your machine. For a physical Android device, it runs `adb reverse`
+for the port. A physical iPhone connects to your Mac's network address, so it must be on the same network.
 
-Checked with Debug builds on Expo SDK 54 to 58 and on bare React Native 0.88, on an Android 16 emulator and
-iOS 26.1 and 26.4 simulators. The physical-device connections (`adb reverse`, the Mac's network address) have not been
-checked on hardware yet.
+A Debug build without `expo-dev-client` finds Metro by itself: React Native asks for it at `10.0.2.2:8081` on a stock
+emulator image, and at `localhost:8081` on a physical device and on other images. So before Tapsmith launches such a
+build on Android, emulator or device, it runs `adb reverse tcp:8081 tcp:8081` (on `RCT_METRO_PORT` when you set it), as
+`npx react-native run-android` does. The forward stays in place after the run, as run-android's does.
 
-If Metro is not running, the run stops with an error that names the screen the app is
-stuck on (the dev launcher, or React Native's "Unable to load script" red screen) and
-how to start Metro. When the device's request for the bundle hangs instead of failing (a
+Checked with Debug builds on Expo SDK 54 to 58 on an Android 16 emulator and iOS 26.1 and 26.4 simulators, and on bare
+React Native 0.88 on Android 11 (Google APIs) and Android 16 emulators, where the build finds Metro at `10.0.2.2`. The
+physical-device connections (`adb reverse`, the Mac's network address) have not been checked on hardware yet.
+
+If the app shows React Native's "Unable to load script" red screen, Tapsmith asks Metro on your machine. If no Metro
+answers, the run stops with an error that says so and how to start Metro. If Metro answers, Tapsmith launches the app
+once more; if the red screen comes back, the error says that Metro is running but the device cannot reach it, and what
+to check. On Android, one cause is an HTTP proxy left set on the device (`adb shell settings get global http_proxy`;
+`adb shell settings put global http_proxy :0` clears it). When the dev launcher has no Metro to connect to, the run
+stops with an error that names the screen and how to start Metro. When the device's request for the bundle hangs instead of failing (a
 proxy or firewall that never answers), the app stays on its splash screen until the request
 gives up, and only then shows the red screen. So after each launch of the app in a test run
 (at startup, by a reset, by the check before each test, or by a test's own `launchApp()`)
