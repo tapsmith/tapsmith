@@ -9,7 +9,7 @@ import { isAbortError } from './abort.js';
 import { isTestEndedError } from './attempt-fence.js';
 import { withActionProgress, type ActionProgressHandle } from './action-progress.js';
 import { appDependsOn, appDependsOnTapsmithHooks } from './init-detect.js';
-import { devClientLaunchUrl, devClientScheme, devServerUrlForDevice, findDevServer, inspectDevBuild, type DevServerFetch } from './dev-client.js';
+import { devClientLaunchUrl, devClientScheme, devServerPorts, devServerRouteHint, devServerUrlForDevice, findDevServer, inspectDevBuild, reverseDevServerPort, type DevServerFetch, type HostAdb } from './dev-client.js';
 import { devClientScreen, GETTING_STARTED_DEV_CLIENT, type DevClientScreen } from './dev-screen.js';
 
 type SessionDevice = Pick<Device, '_sessionLaunches' | 'startAgent' | 'terminateApp' | 'launchApp' | 'restartApp' | 'waitForIdle' | 'currentPackage' | 'getByText' | 'locator' | 'pressBack' | 'clearAppData' | 'restoreAppState' | 'openDeepLink' | 'getAppState' | '_resetApp'>
@@ -866,6 +866,7 @@ export async function launchConfiguredApp(
     await ensureSessionReady(ctx, phase, readinessAttempts);
     return prepared();
   }
+  if (!options.appLaunched) await reverseMetroPortForBuild(ctx);
 
   if (options.freshInstall) {
     // Fresh install: there's no state to clear. On Android,
@@ -911,11 +912,12 @@ export interface EarlyLaunch {
  * as it always has.
  */
 export async function startAndroidLaunchEarly(
-  ctx: Pick<SessionPreflightContext, 'config' | 'device'>,
+  ctx: Pick<SessionPreflightContext, 'config' | 'device' | 'deviceSerial' | 'capabilities'>,
   options: { freshInstall: boolean },
 ): Promise<EarlyLaunch | undefined> {
   const pkg = ctx.config.package;
   if (!pkg || ctx.config.platform === 'ios') return undefined;
+  await reverseMetroPortForBuild(ctx);
   if (!options.freshInstall) {
     try {
       await ctx.device.terminateApp(pkg);
@@ -1881,6 +1883,7 @@ export const LINK_SETTLE_MS = 2_000;
 /** {@link connectDevClient}'s options: `settleMs` is how long a blank screen is looked at again. */
 interface DevClientDeps {
   fetch?: DevServerFetch
+  adb?: HostAdb
   settleMs?: number
   /**
    * When the launch this look follows returned. A build that loads from Metro
@@ -1900,8 +1903,35 @@ interface DevClientDeps {
  * build one of these for a launch they make outside any test session.
  */
 export type DevClientContext = Pick<SessionPreflightContext, 'config' | 'client' | 'deviceSerial' | 'capabilities'> & {
-  device: Pick<SessionDevice, 'openDeepLink' | 'terminateApp' | 'currentPackage' | '_sessionLaunches'>
+  device: Pick<SessionDevice, 'openDeepLink' | 'terminateApp' | 'launchApp' | 'restartApp' | 'currentPackage' | '_sessionLaunches'>
 };
+
+/**
+ * Before a launch of a React Native Debug build that finds Metro by itself:
+ * forward the build's Metro port from the Android device to this machine
+ * (`adb reverse`), as `react-native run-android` does. React Native asks
+ * for Metro at `localhost` on a physical device and on emulator images it
+ * does not take for stock ones (at `10.0.2.2` on those, which needs no
+ * forward). Best effort: a failed reverse leaves the launch as it was, and
+ * the red screen it may end on is handled after it. Only for a build known
+ * to load from Metro: the forward holds the device's port, which another
+ * app may want to listen on.
+ */
+async function reverseMetroPortForBuild(
+  ctx: Pick<DevClientContext, 'config' | 'deviceSerial' | 'capabilities'>,
+  deps: { adb?: HostAdb } = {},
+): Promise<void> {
+  if (ctx.config.platform === 'ios' || devBuildKind(ctx).kind !== 'metro') return;
+  await reverseMetroPort(ctx, deps);
+}
+
+/** {@link reverseMetroPortForBuild}'s forward, for any build. Resolves to whether adb was run. */
+async function reverseMetroPort(ctx: Pick<DevClientContext, 'config' | 'deviceSerial'>, deps: { adb?: HostAdb }): Promise<boolean> {
+  const serial = ctx.deviceSerial ?? ctx.config.device;
+  if (ctx.config.platform === 'ios' || !serial) return false;
+  await reverseDevServerPort(serial, devServerPorts()[0]!, deps);
+  return true;
+}
 
 /** The build Tapsmith installed for this session, resolved against `rootDir`. */
 function configuredBuildPath(config: SessionPreflightContext['config']): string | undefined {
@@ -1982,7 +2012,7 @@ export function connectDevClientForTool(target: {
 }
 
 /** The error a session stops with when Metro cannot be used. */
-function devServerError(pkg: string, screen: DevClientScreen, why: string, metro: 'missing' | 'answers' = 'missing'): Error {
+function devServerError(pkg: string, screen: DevClientScreen, why: string, metro: 'missing' | 'answers' | 'unreachable' = 'missing'): Error {
   const where = screen === 'launcher'
     ? 'is an Expo development build and opened on Expo\'s dev launcher'
     : screen === 'dev-menu'
@@ -1990,6 +2020,7 @@ function devServerError(pkg: string, screen: DevClientScreen, why: string, metro
       : screen === 'load-error'
         ? 'could not load its JavaScript'
         : 'is a React Native Debug build and could not load its JavaScript from Metro (React Native\'s red "Unable to load script" / "No bundle URL present" screen)';
+  if (metro === 'unreachable') return new Error(`${pkg} ${where}: ${why} See ${GETTING_STARTED_DEV_CLIENT}`);
   return new Error(
     metro === 'answers'
       ? `${pkg} ${where}: ${why}, although Metro answers this machine. Check the Metro terminal for a bundling error. See ${GETTING_STARTED_DEV_CLIENT}`
@@ -2112,6 +2143,8 @@ async function leaveDevScreens(
   }
   let links = 0;
   let menuLinks = 0;
+  /** When a Debug build was started again from React Native's red screen (once at most). */
+  let metroRelaunchedAt: number | undefined;
   await withActionProgress('loadDevBundle', pkg, async (progress) => {
     const start = Date.now();
     let target: { link: string; serverUrl: string } | undefined;
@@ -2135,10 +2168,29 @@ async function leaveDevScreens(
           throw devServerError(pkg, screen, 'its bundle does not compile', 'answers');
         }
         if (build.kind === 'metro' && screen === 'no-dev-server') {
-          const reverse = ctx.config.platform !== 'ios' && !/^emulator-/.test(ctx.deviceSerial ?? '')
-            ? ' (a physical Android device also needs `adb reverse tcp:8081 tcp:8081`)'
-            : '';
-          throw devServerError(pkg, screen, `Metro is not reachable from the device${reverse}`);
+          // The red screen that a relaunch was made from can still be up for a moment.
+          if (metroRelaunchedAt === undefined || Date.now() - metroRelaunchedAt >= DEV_SCREEN_STALE_MS) {
+            const metroServer = await hostMetroFor(ctx, pkg, screen, deps);
+            if (metroRelaunchedAt !== undefined) throw metroUnreachableError(ctx, pkg, screen, metroServer.port);
+            // Metro answers this machine: forward its port (a build Tapsmith
+            // could not read was not forwarded before its launch) and start
+            // the app once more, for a load an emulator on a busy machine dropped.
+            await reverseMetroPort(ctx, deps);
+            progress.setDetail(`relaunching: Metro answers on port ${metroServer.port}`);
+            await sessionLaunch(ctx, async () => {
+              if (ctx.config.platform === 'ios') {
+                await ctx.device.restartApp(pkg);
+              } else {
+                await ctx.device.terminateApp(pkg);
+                await ctx.device.launchApp(pkg, launchOptions(ctx.config));
+              }
+            });
+            metroRelaunchedAt = Date.now();
+          }
+          if (Date.now() - start >= DEV_BUNDLE_LOAD_TIMEOUT_MS) throw devBundleTimeout(pkg, build.kind, screen, undefined);
+          await delay(HIERARCHY_POLL_INTERVAL_MS);
+          seen = await look();
+          continue;
         }
         if (screen !== 'no-dev-server') (ctx.capabilities ??= {}).devClientSeen = true;
         const failed = screen === 'load-error' || screen === 'no-dev-server';
@@ -2187,7 +2239,29 @@ async function leaveDevScreens(
       seen = await look();
     }
   });
-  return links > 0;
+  return links > 0 || metroRelaunchedAt !== undefined;
+}
+
+/**
+ * The Metro on this machine serving a Debug build that showed React Native's
+ * "no dev server" red screen; when none does, the error that says so.
+ */
+async function hostMetroFor(ctx: DevClientContext, pkg: string, screen: DevClientScreen, deps: { fetch?: DevServerFetch }): Promise<{ port: number }> {
+  const search = await findDevServer(pkg, ctx.config.platform === 'ios' ? 'ios' : 'android', deps.fetch ? { fetch: deps.fetch } : {});
+  if (!search.server) throw devServerError(pkg, screen, search.reason);
+  return search.server;
+}
+
+/** The error for a Debug build that could not reach a Metro that answers this machine, after a relaunch. */
+function metroUnreachableError(ctx: DevClientContext, pkg: string, screen: DevClientScreen, serverPort: number): Error {
+  const hint = devServerRouteHint({
+    platform: ctx.config.platform === 'ios' ? 'ios' : 'android',
+    serial: ctx.deviceSerial ?? ctx.config.device ?? '',
+    buildPort: devServerPorts()[0]!,
+    serverPort,
+    buildPortFromEnv: devServerPorts().length === 1,
+  });
+  return devServerError(pkg, screen, `Metro is running on this machine (port ${serverPort}), but the app could not reach it from the device, also after a relaunch. ${hint}`, 'unreachable');
 }
 
 /** The Metro to point a dev client at, and the link that does. */

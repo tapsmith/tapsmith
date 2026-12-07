@@ -1,12 +1,29 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
 import { strToU8, zipSync } from 'fflate';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { connectDevClient, devBundleAllowanceMs, connectDevClientForTool, ensureSessionReady, executeAppReset, launchConfiguredApp, reopenStartRoute, type SessionPreflightContext } from '../session-preflight.js';
+import { connectDevClient, devBundleAllowanceMs, connectDevClientForTool, ensureSessionReady, executeAppReset, launchConfiguredApp, reopenStartRoute, startAndroidLaunchEarly, type SessionPreflightContext } from '../session-preflight.js';
 import { TestAbortedError } from '../abort.js';
 import { onActionProgress, type ActionProgressEvent } from '../action-progress.js';
 import type { DevServerFetch } from '../dev-client.js';
+
+// Host-side adb (`adb reverse`) runs through execFile: record it, never run it.
+const childProcess = vi.hoisted(() => ({
+  adbCalls: [] as string[][],
+  adbError: undefined as Error | undefined,
+}));
+vi.mock('node:child_process', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:child_process')>();
+  return {
+    ...actual,
+    execFile: vi.fn((cmd: string, args: string[], _options: unknown, cb: (err: Error | null) => void) => {
+      if (cmd !== 'adb') throw new Error(`unexpected execFile ${cmd}`);
+      childProcess.adbCalls.push(args);
+      cb(childProcess.adbError ?? null);
+    }),
+  };
+});
 
 const fixture = (name: string): string => fs.readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf-8');
 
@@ -90,9 +107,27 @@ function makeContext(screens: string[], overrides: { rootDir?: string; platform?
   return { ctx, device, client };
 }
 
+beforeEach(() => {
+  childProcess.adbCalls.length = 0;
+  childProcess.adbError = undefined;
+  // No Metro on this machine unless a test serves one: a Metro the developer
+  // has running must not change what these tests see.
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('ECONNREFUSED'); }));
+});
+
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
+
+/** Serve `get` as the global fetch (the path the startup launch probes Metro through). */
+function serveFetch(get: DevServerFetch): void {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    const r = await get(url, {}, 0);
+    if (!r) throw new Error('ECONNREFUSED');
+    return { status: r.status, text: async () => r.body };
+  }));
+}
 
 describe('connectDevClient', () => {
   it('points a dev client on its launcher at Metro and waits for the app', async () => {
@@ -674,5 +709,175 @@ describe('connectDevClientForTool (the MCP server\'s own launches)', () => {
     await connectDevClientForTool({ client: ctx.client, device, packageName: PKG, platform: 'android', rootDir: PLAIN_RN_PROJECT });
     expect(client.getUiHierarchy).not.toHaveBeenCalled();
     expect(device.openDeepLink).not.toHaveBeenCalled();
+  });
+});
+
+describe('a plain Debug build and its route to Metro (PILOT-1615)', () => {
+  /** A bare React Native Metro on 8081: its `/` is no Expo manifest. */
+  const bareMetro: DevServerFetch = async (url) => {
+    if (!url.startsWith('http://127.0.0.1:8081/')) return undefined;
+    if (url.endsWith('/status')) return { status: 200, body: 'packager-status:running' };
+    return { status: 404, body: 'Cannot GET /' };
+  };
+  /** Metro on 8081 for another Expo app only. */
+  const otherMetro: DevServerFetch = async (url) => {
+    if (!url.startsWith('http://127.0.0.1:8081/')) return undefined;
+    if (url.endsWith('/status')) return { status: 200, body: 'packager-status:running' };
+    return { status: 200, body: JSON.stringify({ extra: { expoClient: { slug: 'other', android: { package: 'com.other' } } } }) };
+  };
+  const reverse = (serial: string, port: number): string[] => ['-s', serial, 'reverse', `tcp:${port}`, `tcp:${port}`];
+
+  /** A plain Debug build (no dev client) on `device`, whose reads return `screens`. */
+  function plainDebug(screens: string[], overrides: { platform?: 'android' | 'ios'; device?: string; apk?: boolean } = {}) {
+    const made = makeContext(screens, { rootDir: PLAIN_RN_PROJECT, ...overrides });
+    if (overrides.apk !== false) made.ctx.config.apk = buildApk([], PLAIN_RN_PROJECT);
+    return made;
+  }
+
+  /** Records launches and adb calls in one sequence. */
+  function order(device: ReturnType<typeof makeContext>['device']): string[] {
+    const seen: string[] = [];
+    device.launchApp.mockImplementation(async () => { seen.push(`launch (adb calls so far: ${childProcess.adbCalls.length})`); });
+    return seen;
+  }
+
+  it('reverses the Metro port on an Android emulator before the startup launch, as run-android does', async () => {
+    const { ctx, device } = plainDebug([APP]);
+    const seen = order(device);
+    await launchConfiguredApp(ctx, 'startup', { hooksProbeMs: 0 });
+    expect(childProcess.adbCalls).toEqual([reverse('emulator-5554', 8081)]);
+    expect(seen).toEqual(['launch (adb calls so far: 1)']);
+  });
+
+  it('and before the launch that overlaps the agent start', async () => {
+    const { ctx, device } = plainDebug([APP]);
+    const seen = order(device);
+    const early = await startAndroidLaunchEarly(ctx, { freshInstall: true });
+    await early?.launched;
+    expect(childProcess.adbCalls).toEqual([reverse('emulator-5554', 8081)]);
+    expect(seen).toEqual(['launch (adb calls so far: 1)']);
+  });
+
+  it('on a physical Android device, on the port RCT_METRO_PORT names', async () => {
+    vi.stubEnv('RCT_METRO_PORT', '8099');
+    const { ctx } = plainDebug([APP], { device: 'R5CT1234ABC' });
+    await launchConfiguredApp(ctx, 'startup', { hooksProbeMs: 0 });
+    expect(childProcess.adbCalls).toEqual([reverse('R5CT1234ABC', 8099)]);
+  });
+
+  it('not for a dev client, a build that carries its JavaScript, an app that is not React Native, or iOS', async () => {
+    await launchConfiguredApp(makeContext([APP]).ctx, 'startup', { hooksProbeMs: 0 });
+    const release = plainDebug([APP]);
+    release.ctx.config.apk = buildApk(['assets/index.android.bundle'], PLAIN_RN_PROJECT);
+    await launchConfiguredApp(release.ctx, 'startup', { hooksProbeMs: 0 });
+    const native = makeContext([APP], { rootDir: project({}) });
+    native.ctx.config.apk = buildApk([], native.ctx.config.rootDir!);
+    await launchConfiguredApp(native.ctx, 'startup', { hooksProbeMs: 0 });
+    const ios = plainDebug(['<hierarchy><XCUIElementTypeApplication label="app"><XCUIElementTypeStaticText label="Welcome" /></XCUIElementTypeApplication></hierarchy>'], { platform: 'ios', device: '4178D98F-5543-4DD8-B444-C409CE0EFB78' });
+    ios.ctx.config.app = ios.ctx.config.apk;
+    await launchConfiguredApp(ios.ctx, 'startup', { freshInstall: true, hooksProbeMs: 0 });
+    expect(childProcess.adbCalls).toEqual([]);
+  });
+
+  it('launches anyway when the reverse fails', async () => {
+    childProcess.adbError = new Error('adb: device offline');
+    const { ctx, device } = plainDebug([APP]);
+    await launchConfiguredApp(ctx, 'startup', { hooksProbeMs: 0 });
+    expect(device.launchApp).toHaveBeenCalledTimes(1);
+  });
+
+  it('relaunches once from React Native\'s red screen when Metro answers this machine', async () => {
+    const { ctx, device } = plainDebug([RED, RED, APP]);
+    expect(await connectDevClient(ctx, { fetch: bareMetro })).toBe(true);
+    expect(device.terminateApp).toHaveBeenCalledTimes(1);
+    expect(device.launchApp).toHaveBeenCalledTimes(1);
+    expect(device.openDeepLink).not.toHaveBeenCalled();
+    expect(childProcess.adbCalls).toEqual([reverse('emulator-5554', 8081)]);
+  });
+
+  it('says Metro runs here but the device cannot reach it when the red screen comes back', async () => {
+    vi.useFakeTimers();
+    try {
+      const { ctx, device } = plainDebug([RED]);
+      const err = connectDevClient(ctx, { fetch: bareMetro }).catch((e: unknown) => e as Error);
+      await vi.advanceTimersByTimeAsync(15_000);
+      const message = (await err as Error).message;
+      expect(message).toContain(`${PKG} is a React Native Debug build and could not load its JavaScript from Metro`);
+      expect(message).toContain('Metro is running on this machine (port 8081), but the app could not reach it from the device');
+      expect(message).toContain('10.0.2.2:8081');
+      expect(message).toContain('adb reverse tcp:8081 tcp:8081');
+      expect(message).toContain('adb -s emulator-5554 shell settings get global http_proxy');
+      expect(message).not.toContain('start it in the app\'s folder');
+      expect(device.launchApp).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('names a Metro on another port than the build asks for', async () => {
+    vi.useFakeTimers();
+    try {
+      const on8082: DevServerFetch = async (url) => bareMetro(url.replace(':8082/', ':8081/'), {}, 0).then((r) => (url.includes(':8082/') ? r : undefined));
+      const { ctx } = plainDebug([RED]);
+      const err = connectDevClient(ctx, { fetch: on8082 }).catch((e: unknown) => e as Error);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect((await err as Error).message).toContain('The build asks for Metro on port 8081, not 8082: start Metro on port 8081');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says the build\'s port came from RCT_METRO_PORT, which a build made without it does not use', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.stubEnv('RCT_METRO_PORT', '8088');
+      const on8088: DevServerFetch = async (url) => (url.includes(':8088/') ? bareMetro(url.replace(':8088/', ':8081/'), {}, 0) : undefined);
+      const { ctx } = plainDebug([RED]);
+      const err = connectDevClient(ctx, { fetch: on8088 }).catch((e: unknown) => e as Error);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect((await err as Error).message).toContain('Tapsmith took the port the build asks for from RCT_METRO_PORT (8088): a build made without it asks for port 8081.');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('says no Metro answered, without a relaunch, when none does', async () => {
+    const { ctx, device } = plainDebug([RED]);
+    await expect(connectDevClient(ctx, { fetch: noMetro })).rejects.toThrow(/could not load its JavaScript from Metro.*: no Metro server answered on ports 8081–8090\. A Debug build loads the app from the Metro dev server: start it/);
+    expect(device.launchApp).not.toHaveBeenCalled();
+  });
+
+  it('says whose app the Metro that runs is for', async () => {
+    const { ctx, device } = plainDebug([RED]);
+    await expect(connectDevClient(ctx, { fetch: otherMetro })).rejects.toThrow(/are for other apps \(com\.other on 8081\), none for dev\.tapsmith\.devclient/);
+    expect(device.launchApp).not.toHaveBeenCalled();
+  });
+
+  it('a startup launch of a build it could not read reverses the port at the red screen, then relaunches', async () => {
+    serveFetch(bareMetro);
+    const { ctx, device } = plainDebug([RED, RED, APP], { apk: false });
+    await launchConfiguredApp(ctx, 'startup', { hooksProbeMs: 0 });
+    expect(childProcess.adbCalls).toEqual([reverse('emulator-5554', 8081)]);
+    // The startup launch, then the relaunch.
+    expect(device.launchApp).toHaveBeenCalledTimes(2);
+  });
+
+  it('restarts an iOS app once and names the iPhone\'s network for a physical one', async () => {
+    vi.useFakeTimers();
+    try {
+      const ios = (inner: string): string => `<hierarchy><XCUIElementTypeApplication label="app">${inner}</XCUIElementTypeApplication></hierarchy>`;
+      const red = ios('<XCUIElementTypeStaticText label="No bundle URL present. Make sure you\'re running a packager server or have included a .jsbundle file in your application bundle." />');
+      const { ctx, device } = plainDebug([red], { platform: 'ios', device: '00008110-001A2B3C4D5E801E' });
+      ctx.config.app = ctx.config.apk;
+      const err = connectDevClient(ctx, { fetch: bareMetro }).catch((e: unknown) => e as Error);
+      await vi.advanceTimersByTimeAsync(15_000);
+      const message = (await err as Error).message;
+      expect(message).toContain('Metro is running on this machine (port 8081), but the app could not reach it from the device');
+      expect(message).toContain('same network');
+      expect(device.restartApp).toHaveBeenCalledTimes(1);
+      expect(childProcess.adbCalls).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
