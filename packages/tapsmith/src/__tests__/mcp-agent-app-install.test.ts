@@ -61,6 +61,15 @@ vi.mock('../worker-protocol.js', async (importOriginal) => ({
   AGENT_START_RETRY_DELAY_MS: 0,
 }));
 
+// Where the bundled agent APKs are installed; undefined when the package is absent.
+let bundledApk: string | undefined;
+let bundledTestApk: string | undefined;
+vi.mock('../agent-resolve.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../agent-resolve.js')>()),
+  findAgentApk: () => bundledApk,
+  findAgentTestApk: () => bundledTestApk,
+}));
+
 vi.mock('../daemon-bin.js', () => ({ findDaemonBin: () => '/fake/tapsmith-core' }));
 vi.mock('../ios-simulator-build.js', () => ({
   ensureSimulatorAgent: async () => '/fake/Agent_iphonesimulator27.0-arm64.xctestrun',
@@ -160,6 +169,8 @@ beforeEach(() => {
   simApp = 'absent';
   installAppError = undefined;
   apkInstalled = false;
+  bundledApk = undefined;
+  bundledTestApk = undefined;
   stderr = '';
   vi.spyOn(process.stderr, 'write').mockImplementation((chunk: string | Uint8Array) => {
     stderr += String(chunk);
@@ -335,6 +346,57 @@ describe('an Android agent, once started in a headless session', () => {
     mcpConfig = androidConfig;
     await target(androidConfig);
     await expect(resolveDeviceTarget({ device: 'emulator-5554' })).resolves.toMatchObject({ device: 'emulator-5554' });
+  });
+});
+
+// The agent APKs ship in @tapsmith/agent-android; every embedder but the MCP
+// server resolved them when the config named none, so the first MCP call on an
+// emulator no `tapsmith test` had touched failed "agent is not installed"
+// (PILOT-1614).
+describe('the Android agent APKs of a headless session', () => {
+  const androidConfig = { ...iosConfig, platform: 'android', app: undefined, package: 'com.x' } as Partial<TapsmithConfig>;
+  const NOT_INSTALLED = 'Tapsmith agent is not installed on the device. Set agentApk and agentTestApk in your Tapsmith config, or install manually with: adb install <path-to-agent.apk>';
+
+  beforeEach(() => {
+    devices = [{ serial: 'emulator-5554', state: 'Active', platform: 'android' }];
+  });
+
+  it('are the bundled ones when the config names none', async () => {
+    bundledApk = '/nm/@tapsmith/agent-android/agent.apk';
+    bundledTestApk = '/nm/@tapsmith/agent-android/agent-test.apk';
+    await target(androidConfig);
+    expect(startAgentArgs[1]).toBe(bundledApk);
+    expect(startAgentArgs[2]).toBe(bundledTestApk);
+  });
+
+  it('are the config\'s when it names them, even with bundled ones present', async () => {
+    bundledApk = '/nm/agent.apk';
+    bundledTestApk = '/nm/agent-test.apk';
+    await target({ ...androidConfig, agentApk: 'build/a.apk', agentTestApk: 'build/t.apk' });
+    expect(startAgentArgs[1]).toBe(path.resolve(ROOT, 'build/a.apk'));
+    expect(startAgentArgs[2]).toBe(path.resolve(ROOT, 'build/t.apk'));
+  });
+
+  it('are not passed to an iOS start', async () => {
+    devices = [sim];
+    bundledApk = '/nm/agent.apk';
+    bundledTestApk = '/nm/agent-test.apk';
+    await target();
+    expect(startAgentArgs[1]).toBeUndefined();
+    expect(startAgentArgs[2]).toBeUndefined();
+  });
+
+  it('name the package, not the config keys, when none are found and the device has no agent', async () => {
+    startAgentResponse = () => Promise.resolve({ success: false, errorMessage: NOT_INSTALLED });
+    const err = await target(androidConfig).then(() => undefined, (e: Error) => e);
+    expect(err?.message).toContain('@tapsmith/agent-android');
+    expect(err?.message).toMatch(/Install it with `.*@tapsmith\/agent-android`/);
+    expect(err?.message).toMatch(/^Failed to start the agent on emulator-5554: /);
+  });
+
+  it('leave a failure unrelated to missing APKs untouched', async () => {
+    startAgentResponse = () => Promise.resolve({ success: false, errorMessage: 'instrumentation crashed' });
+    await expect(target(androidConfig)).rejects.toThrow('Failed to start the agent on emulator-5554: instrumentation crashed');
   });
 });
 
