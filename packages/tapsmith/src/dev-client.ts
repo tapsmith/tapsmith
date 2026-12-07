@@ -242,6 +242,52 @@ async function run(cmd: string, args: string[], timeoutMs: number): Promise<Erro
 }
 
 const SIMULATOR_UDID = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
+const EMULATOR_SERIAL = /^emulator-\d+$/;
+
+/** Runs adb with these arguments, resolving to its error, if any. */
+export type HostAdb = (args: string[]) => Promise<Error | undefined>;
+
+const defaultAdb: HostAdb = (args) => run('adb', args, 10_000);
+
+/**
+ * Forward `port` on the Android device `serial` to the same port on this
+ * machine (`adb reverse`), so the device's `localhost:<port>` reaches a server
+ * here, as `react-native run-android` and `expo run:android` set up for Metro.
+ * Resolves to adb's error, if any.
+ */
+export function reverseDevServerPort(serial: string, port: number, deps: { adb?: HostAdb } = {}): Promise<Error | undefined> {
+  return (deps.adb ?? defaultAdb)(['-s', serial, 'reverse', `tcp:${port}`, `tcp:${port}`]);
+}
+
+/**
+ * Why a device may fail to reach a Metro that answers this machine, and what
+ * to check, for the error a Debug build's "no dev server" screen ends in.
+ * `buildPort` is the port the build asks for ({@link devServerPorts}' first),
+ * `serverPort` the one Metro answered on.
+ */
+export function devServerRouteHint(options: { platform: 'android' | 'ios'; serial: string; buildPort: number; serverPort: number }): string {
+  const { platform, serial, buildPort, serverPort } = options;
+  if (serverPort !== buildPort) {
+    return `Metro is running on port ${serverPort}, but the build asks for it on port ${buildPort}: start Metro on port ${buildPort} `
+      + `(\`npx react-native start --port ${buildPort}\`), or set RCT_METRO_PORT=${serverPort} both when you build the app and when you run Tapsmith.`;
+  }
+  const port = buildPort;
+  if (platform === 'android') {
+    const s = serial ? `-s ${serial} ` : '';
+    const proxy = `Check for an HTTP proxy set on the device, which its requests to Metro go through (\`adb ${s}shell settings get global http_proxy\`; `
+      + `\`adb ${s}shell settings put global http_proxy :0\` clears it), and for a VPN or firewall in the way.`;
+    if (EMULATOR_SERIAL.test(serial)) {
+      return `On an Android emulator, React Native asks for Metro at 10.0.2.2:${port} (the host's address on stock emulator images) or at localhost:${port}, `
+        + `which Tapsmith forwards to this machine with \`adb reverse tcp:${port} tcp:${port}\`. ${proxy}`;
+    }
+    return `A physical Android device asks for Metro at localhost:${port}, which Tapsmith forwards to this machine with \`adb reverse tcp:${port} tcp:${port}\`. ${proxy}`;
+  }
+  if (!serial || SIMULATOR_UDID.test(serial)) {
+    return `A simulator asks for Metro at localhost:${port} on this Mac: check for a proxy or VPN on this Mac that takes over local connections.`;
+  }
+  return `A physical iPhone asks for Metro at the Mac's network address it was built with: it must be on the same network as this Mac, `
+    + `and the Mac's firewall must let it connect to port ${port}.`;
+}
 
 /**
  * The server's address as the device sees it: an Android emulator reaches
@@ -252,13 +298,12 @@ const SIMULATOR_UDID = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F
  */
 export async function devServerUrlForDevice(
   options: DevServerHostOptions,
-  deps: { adb?: (args: string[]) => Promise<Error | undefined>; hostIp?: () => string | undefined } = {},
+  deps: { adb?: HostAdb; hostIp?: () => string | undefined } = {},
 ): Promise<string> {
   const { platform, serial, port } = options;
   if (platform === 'android') {
-    if (/^emulator-\d+$/.test(serial)) return `http://10.0.2.2:${port}`;
-    const adb = deps.adb ?? ((args) => run('adb', args, 10_000));
-    const err = await adb(['-s', serial, 'reverse', `tcp:${port}`, `tcp:${port}`]);
+    if (EMULATOR_SERIAL.test(serial)) return `http://10.0.2.2:${port}`;
+    const err = await reverseDevServerPort(serial, port, deps.adb ? { adb: deps.adb } : {});
     if (err) throw new Error(`could not forward port ${port} to ${serial} for Metro (adb reverse failed: ${err.message})`);
     return `http://localhost:${port}`;
   }
