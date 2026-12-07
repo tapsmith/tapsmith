@@ -15,6 +15,7 @@ import type { UiSessionProject } from './ui-session.js';
 import { openDaemonLog, readDaemonLogSince } from './daemon-log.js';
 import { awaitDaemonStart, daemonStartFailure, spawnDaemonBinary, type DaemonStartFailed } from '../daemon-start.js';
 import { withDetail } from '../error-detail.js';
+import { findAgentApk, findAgentTestApk, missingAndroidAgentError } from '../agent-resolve.js';
 import { AGENT_START_RETRY_DELAY_MS, startAgentWithRetry } from '../worker-protocol.js';
 import { describeGrpcStatus, startFailureMessage } from '../start-failure.js';
 import {
@@ -2534,8 +2535,17 @@ async function startAgentFromConfig(
   };
 
   const rootDir = config?.rootDir ?? process.cwd();
-  const agentApk = config?.agentApk ? path.resolve(rootDir, config.agentApk) : undefined;
-  const agentTestApk = config?.agentTestApk ? path.resolve(rootDir, config.agentTestApk) : undefined;
+  // As every other embedder (resolveAgentArtifacts): the config's APKs, else
+  // the ones @tapsmith/agent-android ships. Without the fallback the first
+  // call on an emulator no test run had touched found no agent to start
+  // (PILOT-1614). iOS has no APKs.
+  const androidTarget = config?.platform !== 'ios';
+  const agentApk = config?.agentApk
+    ? path.resolve(rootDir, config.agentApk)
+    : androidTarget ? findAgentApk() : undefined;
+  const agentTestApk = config?.agentTestApk
+    ? path.resolve(rootDir, config.agentTestApk)
+    : androidTarget ? findAgentTestApk() : undefined;
 
   let iosXctestrun: string | undefined;
   if (config?.platform === 'ios') {
@@ -2586,6 +2596,12 @@ async function startAgentFromConfig(
     );
   } catch (err) {
     failure = err instanceof Error ? err.message : String(err);
+    // No agent on the device and no APKs to install it from: name the missing
+    // package, not the config keys the daemon's own advice points at.
+    if (androidTarget) {
+      failure = await missingAndroidAgentError(failure, { agentApkPath: agentApk, agentTestApkPath: agentTestApk }, rootDir)
+        .catch(() => undefined) ?? failure;
+    }
   }
   if (failure !== undefined) return fail('agent start failed', failure);
   // Android: StartAgent can answer while the agent it replaced is still being
