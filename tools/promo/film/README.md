@@ -1,14 +1,15 @@
 # The Tapsmith film
 
-`tapsmith-promo.mp4`: 93 s, 1080p30, a Gemini TTS voiceover, an original score
+`tapsmith-promo.mp4`: 85 s, 1080p30, a Gemini TTS voiceover, an original score
 and sound design generated in code, real UI-mode / trace footage at 2× source
 resolution, and true motion blur.
 
-The Dec 2026 cut (this one) reworked the Oct 2026 revamp after feedback that it
-opened too negatively and read as AI-made: the problem montage is 10 s instead
-of 16 and names no competitor (the YAML "hit a wall" station and the YAML→TS
-morph are gone), the eight-card feature montage is cut, and the narration was
-rewritten in plain, concrete sentences and re-voiced.
+The Dec 2026 cut reworked the Oct 2026 revamp after feedback that it opened too
+negatively and read as AI-made. It opens on the mark assembling instead of a
+problem montage and names no competitor; the YAML→TS morph and the eight-card
+feature montage are gone; chapter cards are plain titles with no numbered
+eyebrows or callout pills; the narration was rewritten in plain, concrete
+sentences and re-voiced.
 
 ## Voiceover
 
@@ -30,8 +31,8 @@ cp vo-takes/seg6.take2.wav vo/seg6.wav                     # keep the pick
 `judge-vo.mjs` asks Gemini 3.1 Pro to listen. Its rankings vary from run to run,
 so run it more than once (in different take orders) before trusting a pick.
 Also check the words: `film/vo-words.py` prints what Whisper heard in each
-segment, which shows up dropped or changed words. The Sep 2026 ElevenLabs clips and `generate-vo.mjs` are in git
-history. Sam's plan can't use library voices through the ElevenLabs API.
+segment, which shows up dropped or changed words. The Sep 2026 ElevenLabs clips are in git
+history; `generate-vo.mjs` (ElevenLabs) is still here. Sam's plan can't use library voices through the ElevenLabs API.
 
 Everything is a pure function of time. `index.html` loads the scenes, and
 `window.seekFrame(t)` renders the exact frame for any `t`. Any frame can be
