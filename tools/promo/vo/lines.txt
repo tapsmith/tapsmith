@@ -4,6 +4,6 @@
 3|Run them in UI mode and watch every step live: each tap, assertion and network request, with the accessibility tree a click away.
 4|To target an element, just click it on the device mirror. Tapsmith suggests a locator from its role and name, the way a screen reader would describe it.
 5|Testing a chat? Give the test two devices. Alice sends, Bob receives, and both phones are recorded side by side.
-6|UI mode also runs an MCP server, so your coding agent can use it too. Here, Claude Code looks at the screen, writes a test with a mocked API error, and runs it to check it passes.
+6|UI mode also runs an MCP server, so your coding agent can use all of this too. Here, Claude Code looks at the screen, writes a test with a mocked API error, and runs it to check it passes. Then CI runs that test without a model.
 7|And when a test fails on CI, download the trace and step back through it: screenshots, actions and network calls, right up to the moment it broke.
 9|Tapsmith. Mobile tests that feel like web tests. Get started at tapsmith dot dev.

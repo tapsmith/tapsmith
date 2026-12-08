@@ -136,10 +136,11 @@ PLAN = [   # each plan must fill its section exactly (asserted below)
     (S['ui'][0], [('D', 2), ('Bm', 2), ('A', 1)]),
     (S['pick'][0], [('Bm', 2), ('G', 2), ('A', 1)]),
     (S['multi'][0], [('G', 2), ('D', 2), ('A', 1)]),
-    (S['mcp'][0], [('D', 2), ('Bm', 2), ('G', 2), ('A', 1)]),
     (S['trace'][0], [('Bm', 2), ('G', 2), ('Em', 1), ('A', 1)]),
+    (S['mcp'][0], [('D', 2), ('Bm', 2), ('G', 2), ('Em', 1), ('A', 2)]),
 ]
-_ends = [S['ui'][0], S['pick'][0], S['multi'][0], S['mcp'][0], S['trace'][0], OUT]
+PLAN.sort(key=lambda p: p[0])
+_ends = [p[0] for p in PLAN[1:]] + [OUT]
 for (start, seq), end in zip(PLAN, _ends):
     assert abs(start + sum(b for _, b in seq) * 2.0 - end) < 1e-6, (start, end)
 CHORDS = []   # (t0, t1, name)
@@ -246,7 +247,9 @@ DROP = (TR, TR + 2.0)    # the CI failure: drums, bass and arp drop out for a ba
 section_drums(BEAT, S['ui'][0], kick_beats=(0, 2), clap_on=False, shake=True, kgain=0.85)
 section_drums(S['ui'][0], TR, kick_beats=(0, 1, 2, 3))
 section_drums(TR, TR + 2.0, kick_beats=(), clap_on=False, hats=True, shake=False)
-section_drums(TR + 2.0, OUT - 0.5, kick_beats=(0, 1, 2, 3), opens=True, kgain=1.05)   # the lift into the end card
+MC = S['mcp'][0]
+section_drums(TR + 2.0, MC, kick_beats=(0, 1, 2, 3))
+section_drums(MC, OUT - 0.5, kick_beats=(0, 1, 2, 3), opens=True, kgain=1.05)   # the agent climax lifts into the end card
 for tt in (S['ui'][0], S['pick'][0], S['multi'][0], S['mcp'][0], TR):
     add(drums, stereo(crash(0.55), 0.15), tt)
 fill(S['ui'][0], 0.5)

@@ -47,7 +47,7 @@
   `;
   h('style', '', document.head, CSS);
 
-  const S = { id: 'mcp', range: [A - 0.3, Bn + 0.05] };
+  const S = { id: 'mcp', range: [A - 0.3, Bn + 0.3] };
   let world, foot, colwrap, term, els = {}, chap;
   S.build = (root) => {
     ({ world } = E.viewport(root));
@@ -153,9 +153,12 @@
       cam = { x: E.lerp(wx, -40, k) + kf(t, [[T.its + 0.9, 0], [T.discovers, -20], [T.passes, 30, 'none']]), y: E.lerp(wy, 0, k), s: E.lerp(2.45, 0.98, k) * kf(t, [[T.its + 0.9, 1], [Bn, 1.06, 'none']]),
         ry: kf(t, [[T.its, 0], [T.its + 1.2, -5], [Bn, -2]]), rx: kf(t, [[T.its, 0], [T.its + 1.2, 3], [Bn, 1]]) };
     }
+    // exit: the two-up drops back into depth as the end card lands
+    const ex = EP(t, Bn - 0.25, Bn + 0.3, 'power3.in');
+    cam.s *= 1 - 0.45 * ex;
     E.cam(world, cam);
     chap.update(t, T.mcp - 0.3, T.connect + 0.5);
-    op(world, P(t, A - 0.3, A));
+    op(world, P(t, A - 0.3, A) * (1 - P(t, Bn - 0.05, Bn + 0.3)));
     return job;
   };
   SCENES.push(S);

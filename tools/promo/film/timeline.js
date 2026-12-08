@@ -5,20 +5,20 @@
 // each voiceover segment starts a beat or two into its scene.
 window.TL = {
   FPS: 30,
-  DUR: 85.0,
+  DUR: 89.0,
   BPM: 120,
   BEAT: 2.0,             // the mark locks on this downbeat, then the VO names it
   VO: { '2a': 2.2, '2b': 6.55, '3': 18.55, '4': 28.6, '5': 38.5,
-        '6': 48.5, '7': 62.5, '9': 74.3 },
+        '7': 48.5, '6': 60.5, '9': 78.3 },
   S: {
     turn:    [0, 7.0],
     code:    [6.2, 18.45],
     ui:      [18, 28],
     pick:    [28, 38],
     multi:   [38, 48],
-    mcp:     [48, 62],
-    trace:   [62, 74],
-    outro:   [74, 85],
+    trace:   [48, 60],
+    mcp:     [60, 78],     // the climax: the agent uses everything just shown
+    outro:   [78, 89],
   },
 };
 

@@ -1,6 +1,6 @@
 # The Tapsmith film
 
-`tapsmith-promo.mp4`: 85 s, 1080p30, a Gemini TTS voiceover, an original score
+`tapsmith-promo.mp4`: 89 s, 1080p30, a Gemini TTS voiceover, an original score
 and sound design generated in code, real UI-mode / trace footage at 2× source
 resolution, and true motion blur.
 
@@ -10,6 +10,12 @@ problem montage and names no competitor; the YAML→TS morph and the eight-card
 feature montage are gone; chapter cards are plain titles with no numbered
 eyebrows or callout pills; the narration was rewritten in plain, concrete
 sentences and re-voiced.
+
+Order: mark → TypeScript test → UI mode → locator playground → multi-device →
+trace viewer → MCP server → end card. The MCP scene comes last as the climax
+("so your coding agent can use all of this too"), and its line ends on the
+point that sets Tapsmith apart from AI test runners: CI runs the test the agent
+wrote without a model. The score's open-hat lift runs under that scene.
 
 ## Voiceover
 
