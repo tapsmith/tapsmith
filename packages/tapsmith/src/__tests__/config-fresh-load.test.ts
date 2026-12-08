@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 // A long-lived process (UI mode) reloads the config when it changes. Node
 // caches every module it imports, so `loadConfig(…, { fresh: true })`
@@ -169,5 +169,30 @@ describe('loadConfig({ fresh: true })', () => {
       + 'const c = await loadConfig(root);\nemit({ retries: c.retries, deps: configDependenciesOf(c) ?? null });\n',
     );
     expect(out).toEqual({ retries: 1, deps: null });
+  });
+  // PILOT-1613: the fresh URL (`?tapsmith-reload=N`) sends a `.ts` file in a
+  // commonjs package through Node's CommonJS translator, whose compile failure
+  // has a different top frame than the plain import's. It must still reach
+  // the tsx retry, and without Node's "add \"type\": \"module\"" advice.
+  describe('a TypeScript config with ESM syntax', () => {
+    const PACKAGES = {
+      'without "type"': '{ "name": "app" }\n',
+      '"type": "commonjs"': '{ "name": "app", "type": "commonjs" }\n',
+      '"type": "module"': '{ "name": "app", "type": "module" }\n',
+    };
+
+    it.each(Object.entries(PACKAGES))('loads fresh in a package %s, without a module-type warning', (_type, pkg) => {
+      write('package.json', pkg);
+      write('retries.ts', 'export const retries: number = 2;\n');
+      write('tapsmith.config.ts', 'import { retries } from "./retries.ts";\nconst platform: string = "ios";\nexport default { platform, retries };\n');
+      const script = `const { loadConfig } = await import(${JSON.stringify(configModule)});\n`
+        + `const c = await loadConfig(${JSON.stringify(root)}, undefined, { fresh: true });\n`
+        + 'process.stdout.write(JSON.stringify({ platform: c.platform, retries: c.retries }));\n';
+      const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { cwd: root, encoding: 'utf-8', timeout: 30_000 });
+      expect(child.status, child.stderr).toBe(0);
+      expect(JSON.parse(child.stdout)).toEqual({ platform: 'ios', retries: 2 });
+      // Not `toBe('')`: Node 26 prints its own DEP0205 for `module.register()`.
+      expect(child.stderr).not.toMatch(/MODULE_TYPELESS_PACKAGE_JSON|Failed to load the ES module|"type": "module"/);
+    });
   });
 });

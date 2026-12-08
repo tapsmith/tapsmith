@@ -1716,7 +1716,7 @@ function isLoaderError(err: unknown): boolean {
 
 // The ESM and CommonJS compile steps, and ESM linking (a named import the
 // target does not export — a type-only import, which tsx elides).
-const COMPILE_STEP_FRAME = /^(?:compileSourceTextModule|wrapSafe|compileFunctionForCJSLoader|#?(?:async)?[Ii]nstantiate|ModuleJob\.#?_?(?:async)?[Ii]nstantiate|ModuleJob\.(?:sync)?[Ll]ink|ModuleJobSync\.\w+) \(node:/;
+const COMPILE_STEP_FRAME = /^(?:compileSourceTextModule|wrapSafe|compileFunctionForCJSLoader|loadCJSModule(?:WithSpecialRequire)?|#?(?:async)?[Ii]nstantiate|ModuleJob\.#?_?(?:async)?[Ii]nstantiate|ModuleJob\.(?:sync)?[Ll]ink|ModuleJobSync\.\w+) \(node:/;
 
 function firstStackFrameIsCompileStep(err: Error): boolean {
   for (const line of (err.stack ?? '').split('\n')) {
@@ -2129,6 +2129,16 @@ let port;
 const KEY = ${JSON.stringify(FRESH_LOAD_KEY)};
 export function initialize(data) {
   port = data.port;
+  // The hooks thread runs the loads that go through it, and prints its own
+  // warnings: Node's module-type advice (add "type": "module"), which the main
+  // thread's filter cannot reach and which can break an Expo/RN app.
+  const emit = process.emit;
+  process.emit = function (event, ...args) {
+    const w = args[0];
+    if (event === 'warning' && w instanceof Error
+      && (w.code === 'MODULE_TYPELESS_PACKAGE_JSON' || w.message.startsWith('Failed to load the ES module'))) return false;
+    return emit.call(this, event, ...args);
+  };
   port.on('message', (msg) => { if (msg && msg.flush) port.postMessage({ flushed: msg.flush }); });
   port.unref();
 }
