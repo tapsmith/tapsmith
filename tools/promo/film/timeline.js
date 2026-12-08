@@ -5,22 +5,20 @@
 // each voiceover segment starts a beat or two into its scene.
 window.TL = {
   FPS: 30,
-  DUR: 124.0,
+  DUR: 85.0,
   BPM: 120,
-  BEAT: 18.0,            // the turn: "Tapsmith is the next step." resolves here
-  VO: { '1': 1.0, '2a': 16.0, '2b': 18.75, '3': 34.5, '4': 46.5, '5': 58.5,
-        '6': 70.5, '7': 84.5, '8': 98.5, '9': 117.0 },
+  BEAT: 2.0,             // the mark locks on this downbeat, then the VO names it
+  VO: { '2a': 2.2, '2b': 6.55, '3': 18.55, '4': 28.6, '5': 38.5,
+        '6': 48.5, '7': 62.5, '9': 74.3 },
   S: {
-    problem: [0, 16],
-    turn:    [16, 19.6],
-    code:    [18.6, 34],
-    ui:      [34, 46],
-    pick:    [46, 58],
-    multi:   [58, 70],
-    mcp:     [70, 84],
-    trace:   [84, 98],
-    feat:    [98, 116],
-    outro:   [116, 124],
+    turn:    [0, 7.0],
+    code:    [6.2, 18.45],
+    ui:      [18, 28],
+    pick:    [28, 38],
+    multi:   [38, 48],
+    mcp:     [48, 62],
+    trace:   [62, 74],
+    outro:   [74, 85],
   },
 };
 

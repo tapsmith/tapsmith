@@ -1,11 +1,13 @@
-// ─── Scene 4 · UI mode (34–46 s) ───
+// ─── Scene 4 · UI mode (28–38 s) ───
 // Real footage of UI mode running the network-mocking test. The camera
 // directs attention beat by beat; the footage is speed-ramped to the VO.
 (function () {
   const { h, kf, P, EP, op, tf, css } = E;
   const w3 = (w, n) => W('3', w, 's', n);
-  const T = { this_: w3('this'), mode: w3('mode'), pick: w3('pick'), watch: w3('watch'), live: w3('live'), every: w3('every'),
-    assertion: w3('assertion'), network: w3('network'), full: w3('full'), tree: w3('tree'), click: w3('click') };
+  // "Run them in UI mode and watch every step live: each tap, assertion and
+  // network request, with the accessibility tree a click away."
+  const T = { this_: w3('run'), mode: w3('mode'), pick: w3('watch'), watch: w3('live'), live: w3('live'), every: w3('each'),
+    assertion: w3('assertion'), network: w3('network'), full: w3('accessibility'), tree: w3('tree'), click: w3('click') };
   const [A, Bn] = TL.S.ui;
   // footage body coords (1600x1000) -> world
   const F = (x, y) => [x - 800, y - 480];
@@ -20,12 +22,12 @@
     foot = new E.Footage(world, '../film/clips/ui.mp4', { patches: window.PATCH_RUNS });
     css(foot.el, { left: '-800px', top: '-520px' });
     ring = h('div', 'ring', world);
-    callout = h('div', 'callout', world, '<span class="dot"></span>Full accessibility tree');
+    callout = h('div', 'callout', world, '<span class="dot"></span>Hierarchy: the full accessibility tree');
     sweep = h('div', '', world);
     css(sweep, { left: '-800px', top: '-520px', width: '1600px', height: '1040px', borderRadius: '14px', overflow: 'hidden', pointerEvents: 'none' });
     sweep.innerHTML = '<div style="position:absolute;top:-20%;bottom:-20%;width:380px;background:linear-gradient(90deg,transparent,rgba(255,220,200,0.35),transparent);transform:skewX(-18deg)"></div>';
     sweep.bar = sweep.firstChild;
-    chap = new E.Chapter(root, '01 — RUN', 'UI Mode');
+    chap = new E.Chapter(root, '01 — RUN', 'UI mode');
     S.ready = [foot.ready];
     cue(A - 0.3, 'whoosh', { dur: 0.9, gain: 0.9 });
     cue(A + 0.55, 'land', { gain: 0.7 });
@@ -63,10 +65,10 @@
     const rk = EP(t, T.full + 0.1, T.full + 0.5, 'back.out(2)');
     css(ring, { left: `${hx}px`, top: `${hy}px`, width: '88px', height: '36px' });
     tf(ring, `scale(${1.6 - 0.6 * rk})`); op(ring, rk);
-    const ck = EP(t, T.tree - 0.1, T.tree + 0.4, 'expo.out');
+    const ck = 0;   // the ring alone points at the tab; the VO names it
     css(callout, { left: `${hx - 40}px`, top: `${hy - 92}px` });
     tf(callout, `translateY(${(1 - ck) * 20}px) scale(${0.9 + 0.1 * ck})`); op(callout, ck);
-    chap.update(t, T.this_ + 0.2, T.pick - 0.4);
+    chap.update(t, A - 0.1, T.pick - 0.3);
     return job;
   };
   SCENES.push(S);

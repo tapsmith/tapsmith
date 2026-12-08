@@ -18,18 +18,21 @@
 
   // Global look: the backdrop's warmth/energy arc across the film.
   const B = TL.BEAT;
+  const S = TL.S, OUT = S.outro[0];
+  // the film opens in the dark on the mark assembling; warmth and the grid
+  // arrive with the lock on BEAT
   function look(t) {
     return {
       t,
-      warm: kf(t, [[0, 0.15], [1.5, 0.0], [B - 0.02, 0.0], [B + 0.4, 1, 'expo.out']]),
-      energy: kf(t, [[0, 0.2], [14, 0.6], [15.9, 0.0, 'power2.in'], [B - 0.01, 0], [B + 0.2, 1, 'expo.out'], [B + 3, 0.55], [98, 0.6], [100, 0.95], [114, 0.95], [116.2, 1.0], [122, 0.5]]),
-      glow: kf(t, [[0, 0.0], [1, 0.25], [14.5, 0.35], [15.9, 0.0, 'power2.in'], [16.8, 0.0], [B, 1.0, 'power3.in'], [B + 1.2, 0.55, 'power2.out'], [34, 0.45], [116, 0.5], [116.3, 1, 'expo.out'], [119, 0.7]]),
-      grid: kf(t, [[0, 0], [B - 0.02, 0], [B + 0.5, 0.8, 'expo.out'], [33.5, 0.8], [34.5, 0.35], [97.5, 0.35], [98.5, 0.8], [115, 0.8], [116.5, 0.5]]),
-      gx: 0.5, gy: kf(t, [[0, 0.5], [B, 0.45], [116, 0.42]]),
+      warm: kf(t, [[0, 0.0], [B - 0.02, 0.0], [B + 0.4, 1, 'expo.out']]),
+      energy: kf(t, [[0, 0.0], [B - 0.01, 0], [B + 0.2, 1, 'expo.out'], [B + 3, 0.55], [S.trace[0] + 2, 0.6], [S.trace[1] - 2, 0.85], [OUT + 0.2, 1.0], [TL.DUR - 2, 0.5]]),
+      glow: kf(t, [[0, 0.0], [0.4, 0.1], [B, 1.0, 'power3.in'], [B + 1.2, 0.55, 'power2.out'], [S.ui[0], 0.45], [OUT, 0.5], [OUT + 0.3, 1, 'expo.out'], [OUT + 3, 0.7]]),
+      grid: kf(t, [[0, 0], [B - 0.02, 0], [B + 0.5, 0.8, 'expo.out'], [S.ui[0] - 0.5, 0.8], [S.ui[0] + 0.5, 0.35], [S.trace[1] - 0.5, 0.35], [OUT, 0.8], [OUT + 0.5, 0.5]]),
+      gx: 0.5, gy: kf(t, [[0, 0.45], [OUT, 0.42]]),
     };
   }
   // global flashes: [time, strength, color]
-  const FLASHES = [[B, 1.0, '253,133,103'], [116.0, 0.9, '253,133,103']];
+  const FLASHES = [[B, 0.5, '253,133,103'], [OUT, 0.4, '253,133,103']];
 
   window.seekFrame = async function (t) {
     const jobs = [];
@@ -55,7 +58,7 @@
     }
     flash.style.background = `radial-gradient(ellipse at 50% 48%, rgba(${col},0.95) 0%, rgba(${col},0.35) 35%, rgba(${col},0) 75%)`;
     E.op(flash, fl);
-    grain.draw(t, kf(t, [[0, 0.11], [15, 0.13], [B, 0.07], [124, 0.07]]));
+    grain.draw(t, kf(t, [[0, 0.1], [B, 0.07], [TL.DUR, 0.07]]));
     E.op(fade, clamp(P(t, 0, 0.6) < 1 ? 1 - P(t, 0, 0.6) : 0) + P(t, TL.DUR - 1.2, TL.DUR - 0.1));
     await Promise.all(jobs);
     return true;

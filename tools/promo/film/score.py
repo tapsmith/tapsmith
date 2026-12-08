@@ -7,10 +7,10 @@ and writes two stereo 48 kHz stems:
   film/sfx.wav    sound design: one synthesized sound per picture cue
 assemble.sh mixes them under the voiceover (music ducks under the VO).
 
-Arc: a cold, ticking D-minor intro under the problem montage; near-silence
-for "Tapsmith is the next step."; the drop lands on BEAT (18.0) with the mark;
-a warm sidechained groove runs the product tour with per-scene chord plans;
-the feature montage is the climax; the outro resolves on Dmaj9.
+Arc: a soft swell while the mark assembles; the drop lands on BEAT with the lock; a warm
+sidechained groove runs the product tour with per-scene chord plans, lifting
+through the trace scene; the outro resolves on Dmaj9. Section times come from
+TL.S (film/timeline.js, exported into cues.json), so a re-timed cut re-scores.
 """
 import json
 import numpy as np
@@ -20,6 +20,8 @@ import soundfile as sf
 SR = 48000
 CUES = json.load(open('film/cues.json'))
 TL = CUES['TL']
+S = TL['S']
+OUT = S['outro'][0]          # the end card's downbeat
 DUR = TL['DUR']
 BEAT = TL['BEAT']
 N = int(SR * (DUR + 0.5))
@@ -129,15 +131,17 @@ CH = {   # chord voicings (MIDI) and bass roots
     'Em': ([40, 47, 50, 55, 59], 28),     # Em7
 }
 # per-section chord plans: (chord, bars)
-PLAN = [
-    (18, [('D', 2), ('Bm', 2), ('G', 2), ('A', 2)]),
-    (34, [('D', 2), ('Bm', 2), ('G', 1), ('A', 1)]),
-    (46, [('Bm', 2), ('G', 2), ('D', 1), ('A', 1)]),
-    (58, [('G', 2), ('D', 2), ('Bm', 1), ('A', 1)]),
-    (70, [('D', 2), ('Bm', 2), ('G', 2), ('A', 1)]),
-    (84, [('Bm', 2), ('G', 2), ('Em', 1), ('A', 1), ('D', 1)]),
-    (98, [('D', 2), ('Bm', 2), ('G', 2), ('A', 2), ('A', 1)]),
+PLAN = [   # each plan must fill its section exactly (asserted below)
+    (BEAT, [('D', 2), ('Bm', 2), ('G', 2), ('A', 2)]),              # turn + code
+    (S['ui'][0], [('D', 2), ('Bm', 2), ('A', 1)]),
+    (S['pick'][0], [('Bm', 2), ('G', 2), ('A', 1)]),
+    (S['multi'][0], [('G', 2), ('D', 2), ('A', 1)]),
+    (S['mcp'][0], [('D', 2), ('Bm', 2), ('G', 2), ('A', 1)]),
+    (S['trace'][0], [('Bm', 2), ('G', 2), ('Em', 1), ('A', 1)]),
 ]
+_ends = [S['ui'][0], S['pick'][0], S['multi'][0], S['mcp'][0], S['trace'][0], OUT]
+for (start, seq), end in zip(PLAN, _ends):
+    assert abs(start + sum(b for _, b in seq) * 2.0 - end) < 1e-6, (start, end)
 CHORDS = []   # (t0, t1, name)
 for start, seq in PLAN:
     t = start
@@ -155,7 +159,6 @@ music = np.zeros((N, 2))
 drums = np.zeros((N, 2))
 pads = np.zeros((N, 2))
 synths = np.zeros((N, 2))
-SECT = [0, 16, 18, 34, 46, 58, 70, 84, 98, 116, DUR]
 
 # ─── drums ───
 def kick(gain=1.0, tone=1.0):
@@ -237,30 +240,17 @@ def tick_click(gain, pitch=3000):
     t = t_axis(n)
     return (np.sin(2 * np.pi * pitch * t) * np.exp(-t / 0.006) + bp(noise(n), 2000, 9000) * np.exp(-t / 0.003) * 0.4) * gain
 
-hard = [c['t'] for c in CUES['cues'] if c['kind'] == 'slam'][0] if any(c['kind'] == 'slam' for c in CUES['cues']) else 5.2
-sleep_a = next((c['t'] for c in CUES['cues'] if c['kind'] == 'whoosh' and 8.5 < c['t'] < 9.2), 8.84)
-t = 1.0
-k = 0
-while t < 15.85:
-    in_sleep = sleep_a + 0.3 < t < 10.8
-    acc = 1.0 if k % 2 == 0 else 0.55
-    add(drums, stereo(tick_click(0.16 * acc, 2600 if k % 2 == 0 else 3400), 0.35 if k % 2 else -0.35), t)
-    t += SPB * (2.0 if in_sleep else 0.5)
-    k += 1
-# intro low pulse: half-note heartbeat kicks from the setup station on
-for tt in np.arange(4.0, 15.5, 1.0):
-    add(drums, stereo(kick(0.3, tone=0.6)), tt)
-
 # groove sections
-section_drums(18.0, 34.0, kick_beats=(0, 2), clap_on=False, shake=True, kgain=0.85)
-section_drums(34.0, 84.0, kick_beats=(0, 1, 2, 3))
-section_drums(84.0, 86.0, kick_beats=(), clap_on=False, hats=True, shake=False)        # the failure: drums drop out
-section_drums(86.0, 98.0, kick_beats=(0, 1, 2, 3))
-section_drums(98.0, 115.5, kick_beats=(0, 1, 2, 3), opens=True, kgain=1.1)
-for tt in (34, 46, 58, 70, 84, 98):
-    add(drums, stereo(crash(0.55 if tt != 98 else 0.8), 0.15), tt)
-fill(34.0, 0.5)
-fill(98.0, 1.0)
+TR = S['trace'][0]
+DROP = (TR, TR + 2.0)    # the CI failure: drums, bass and arp drop out for a bar
+section_drums(BEAT, S['ui'][0], kick_beats=(0, 2), clap_on=False, shake=True, kgain=0.85)
+section_drums(S['ui'][0], TR, kick_beats=(0, 1, 2, 3))
+section_drums(TR, TR + 2.0, kick_beats=(), clap_on=False, hats=True, shake=False)
+section_drums(TR + 2.0, OUT - 0.5, kick_beats=(0, 1, 2, 3), opens=True, kgain=1.05)   # the lift into the end card
+for tt in (S['ui'][0], S['pick'][0], S['multi'][0], S['mcp'][0], TR):
+    add(drums, stereo(crash(0.55), 0.15), tt)
+fill(S['ui'][0], 0.5)
+fill(OUT, 1.0)
 
 # ─── harmony ───
 def pad_note(m, dur, gain, cutoff=2600, soft=True):
@@ -302,78 +292,65 @@ def bell(m, gain, decay=1.6):
     x = np.sin(2 * np.pi * f * t + mod) * np.exp(-t / decay) + 0.3 * np.sin(2 * np.pi * f * 2.01 * t) * np.exp(-t / (decay * 0.5))
     return x * np.clip(t / 0.003, 0, 1) * gain
 
-# intro: cold D-minor drone + a high, uneasy cluster
-n_int = int(16.0 * SR)
+# intro: the film opens on the mark assembling; a soft open fifth and a
+# riser swell out of silence into the drop on BEAT
+n_int = int(BEAT * SR)
 ti = t_axis(n_int)
 drone = (osc(mtof(38), n_int, SOFT[10]) * 0.5 + osc(mtof(45), n_int, SOFT[10]) * 0.35 + np.sin(2 * np.pi * mtof(26) * ti) * 0.5)
-drone = lp(drone, 700) * np.clip(ti / 3.0, 0, 1) * np.clip((15.9 - ti) / 0.08, 0, 1) * 0.22
-air = (np.sin(2 * np.pi * mtof(76) * ti) + np.sin(2 * np.pi * mtof(77) * ti * 1.0007)) * 0.025 * np.clip((ti - 4) / 6, 0, 1) * np.clip((15.9 - ti) / 0.1, 0, 1)
+drone = lp(drone, 900) * np.clip(ti / (BEAT * 0.8), 0, 1) ** 2 * np.clip((BEAT - ti) / 0.05, 0, 1) * 0.16
 add(pads, stereo(drone, 0, 0.012), 0)
-add(pads, stereo(air, 0.2, 0.017), 0)
-# tension riser into the cut
-n_r = int(2.9 * SR)
-tr = t_axis(n_r)
-rise = hp(noise(n_r), 600) * (tr / 2.9) ** 3 * 0.35
-for i, m in enumerate((62, 63, 68)):
-    rise += osc(mtof(m) * (1 + 0.5 * (tr / 2.9) ** 2), n_r, TABLES[6]) * (tr / 2.9) ** 2.5 * 0.05
+rise = hp(noise(n_int), 600) * (ti / BEAT) ** 3 * 0.18
+for i, m in enumerate((62, 66, 69)):
+    rise += osc(mtof(m) * (1 + 0.25 * (ti / BEAT) ** 2), n_int, TABLES[6]) * (ti / BEAT) ** 2.5 * 0.04
 rise = bp(rise, 300, 9000)
-add(synths, stereo(rise, 0, 0.01), 13.0)
+add(synths, stereo(rise, 0, 0.01), 0)
 
 # groove: pads, bass, arps
 ARP = [0, 2, 1, 3, 2, 4, 3, 1]
 for a, b, name in CHORDS:
     notes, root = CH[name]
     dur = b - a
-    lvl = 0.34 if a < 98 else 0.4
+    lvl = 0.34 if a < TR else 0.38
     for m in notes:
-        add(pads, stereo(hp(pad_note(m, dur, lvl, cutoff=3600 if a < 98 else 5000), 160), rng.uniform(-0.5, 0.5), 0.011), a)
+        add(pads, stereo(hp(pad_note(m, dur, lvl, cutoff=3600 if a < TR else 4600), 160), rng.uniform(-0.5, 0.5), 0.011), a)
     # high octave shimmer on the climax
-    if a >= 98:
+    if a >= TR + 2.0:
         for m in notes[2:]:
             add(pads, stereo(pad_note(m + 12, dur, 0.05, cutoff=5000), rng.uniform(-0.7, 0.7), 0.013), a)
     # bass: driving 8ths (rests on the downbeat, the kick owns it)
     tt = a
     i = 0
     while tt < b - 1e-6:
-        if a >= 34 or i % 2 == 1:
+        if a >= S['ui'][0] or i % 2 == 1:
             g = 0.2 if i % 2 else 0.12
-            if not (84 <= tt < 86):
+            if not (DROP[0] <= tt < DROP[1]):
                 add(synths, stereo(bass_note(root + (12 if i % 8 == 7 else 0), SPB / 2 * 0.92, g)), tt)
         tt += SPB / 2
         i += 1
     # arp: 16ths from the UI scene on, sparse during the code scene
-    if a >= 34 or a >= 26:
+    if a >= BEAT + 8:
         tt = a
         j = 0
         while tt < b - 1e-6:
-            if not (84 <= tt < 86):
+            if not (DROP[0] <= tt < DROP[1]):
                 m = notes[ARP[j % 8] % len(notes)] + 12
-                g = (0.16 if a < 98 else 0.2) * (1.0 if j % 4 == 0 else 0.7)
+                g = (0.16 if a < TR else 0.18) * (1.0 if j % 4 == 0 else 0.7)
                 p = pluck(m, g, decay=0.18, bright=0.9 + 0.3 * np.sin(tt * 0.7))
                 add(synths, stereo(p, 0.45 * np.sin(j * 1.3), 0.0), tt)
-            tt += SPB / 2 if a < 46 else SPB / 4
+            tt += SPB / 2 if a < S['pick'][0] else SPB / 4
             j += 1
 
-# features: a bell hook on each title hit, and chord stabs
-feat_hits = [c['t'] for c in CUES['cues'] if c['kind'] in ('tick', 'hit') and 98 <= c['t'] < 115.5]
-HOOK = [78, 76, 73, 74, 78, 81, 76, 73]
-for i, th in enumerate(sorted(set(round(x, 2) for x in feat_hits))[:8]):
-    add(synths, stereo(bell(HOOK[i % len(HOOK)], 0.16, 1.1), 0.25 * (-1) ** i, 0.008), th + 0.16)
-    name = chord_at(th + 0.2) or 'D'
-    for m in CH[name][0][1:]:
-        add(synths, stereo(pluck(m + 12, 0.05, decay=0.35, bright=1.6), 0, 0.01), th + 0.16)
-
-# the drop at BEAT and the final chord at 116
+# the drop at BEAT and the final chord on the end card
 for m in CH['D'][0] + [74, 78]:
     add(pads, stereo(pad_note(m, 3.5, 0.12, cutoff=4200), rng.uniform(-0.6, 0.6), 0.012), BEAT)
 for m in CH['D'][0] + [69, 74, 78, 81]:
-    add(pads, stereo(pad_note(m, 6.5, 0.15, cutoff=3800), rng.uniform(-0.6, 0.6), 0.012), 116.0)
+    add(pads, stereo(pad_note(m, 6.5, 0.15, cutoff=3800), rng.uniform(-0.6, 0.6), 0.012), OUT)
 for i, m in enumerate((74, 78, 81, 86)):
-    add(synths, stereo(bell(m, 0.08, 2.4), 0.3 * (-1) ** i, 0.01), 116.0 + i * 0.12)
+    add(synths, stereo(bell(m, 0.08, 2.4), 0.3 * (-1) ** i, 0.01), OUT + i * 0.12)
 for m in (26, 38):
     n2 = int(6 * SR)
     t2 = t_axis(n2)
-    add(pads, stereo(np.sin(2 * np.pi * mtof(m) * t2) * np.exp(-t2 / 2.5) * 0.35), 116.0)
+    add(pads, stereo(np.sin(2 * np.pi * mtof(m) * t2) * np.exp(-t2 / 2.5) * 0.35), OUT)
 
 # ─── sidechain + mix ───
 sc = np.ones(N)

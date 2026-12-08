@@ -94,7 +94,7 @@ if (MODE === 'probe') {
   const SHUTTER = Number(opt('shutter', 0.5));     // fraction of the frame interval the shutter is open
   const OUT = path.resolve(ROOT, opt('out', 'film/frames'));
   fs.mkdirSync(OUT, { recursive: true });
-  const DUR = Number(opt('dur', 124));
+  const DUR = Number(opt('dur', JSON.parse(fs.readFileSync(path.join(ROOT, 'film/cues.json'), 'utf8')).TL.DUR));
   const from = Number(opt('from', 0)), to = Math.min(Number(opt('to', Math.round(DUR * FPS))), Math.round(DUR * FPS));
   const skip = argv.includes('--resume');
   const frames = [];

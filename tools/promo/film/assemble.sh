@@ -8,20 +8,20 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 DUR=$(node -e "console.log(require('./film/cues.json').TL.DUR)")
-SEGS=(1 2a 2b 3 4 5 6 7 8 9)
+SEGS=($(node -e "console.log(Object.keys(require('./film/cues.json').TL.VO).join(' '))"))
 IN=(); FC=""; i=0
 for s in "${SEGS[@]}"; do
   ms=$(node -e "console.log(Math.round(require('./film/cues.json').TL.VO['$s']*1000))")
-  IN+=(-i "vo/seg$s.mp3")
-  FC+="[$i:a]aresample=48000,aformat=channel_layouts=stereo,adelay=${ms}|${ms}[v$i];"
+  IN+=(-i "vo/seg$s.wav")
+  FC+="[$i:a]loudnorm=I=-20:TP=-3:LRA=7,aresample=48000,aformat=channel_layouts=stereo,adelay=${ms}|${ms}[v$i];"
   i=$((i+1))
 done
 VOL=""; for j in $(seq 0 $((i-1))); do VOL+="[v$j]"; done
-FC+="${VOL}amix=inputs=$i:normalize=0,volume=1.0,apad=whole_dur=${DUR},asplit=2[vo][key];"
+FC+="${VOL}amix=inputs=$i:normalize=0,volume=1.0,apad=whole_dur=${DUR},asplit=3[vo][key][key2];"
 FC+="[$i:a]volume=0.34[mus];[mus][key]sidechaincompress=threshold=0.02:ratio=8:attack=30:release=520:makeup=1[musd];"
-FC+="[$((i+1)):a]volume=0.5[sfx];"
-FC+="[vo]highpass=f=70,equalizer=f=3200:t=q:w=1.2:g=2.5[vof];"
-FC+="[vof][musd][sfx]amix=inputs=3:normalize=0,alimiter=limit=0.95:level=disabled,loudnorm=I=-14:TP=-1.5:LRA=11[aout]"
+FC+="[$((i+1)):a]volume=0.3,highshelf=f=5000:g=-5[sfxr];[sfxr][key2]sidechaincompress=threshold=0.03:ratio=3:attack=20:release=300:makeup=1[sfx];"
+FC+="[vo]highpass=f=70,equalizer=f=350:t=q:w=1.0:g=-2.5,equalizer=f=3200:t=q:w=1.2:g=2.0,highshelf=f=9000:g=2,aecho=0.9:0.9:18|31:0.07|0.045[vof];"
+FC+="[vof][musd][sfx]amix=inputs=3:normalize=0,alimiter=limit=0.95:level=disabled,loudnorm=I=-14:TP=-1.5:LRA=11,apad=whole_dur=${DUR}[aout]"
 ffmpeg -y -v error "${IN[@]}" -i film/music.wav -i film/sfx.wav -filter_complex "$FC" -map "[aout]" -ar 48000 -t "$DUR" film/mix.wav
 echo "mix: $(ffprobe -v error -show_entries format=duration -of csv=p=0 film/mix.wav)s"
 [ "${1:-}" = "audio" ] && exit 0

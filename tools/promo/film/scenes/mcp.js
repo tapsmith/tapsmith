@@ -1,12 +1,15 @@
-// ─── Scene 7 · MCP server (70–84 s) ───
+// ─── Scene 7 · MCP server (60–74 s) ───
 // UI mode's MCP panel detaches from the window and is wired to a Claude Code
 // session; every tool call in the footage is a real one, mirrored by packets
 // travelling the beam between agent and Tapsmith.
 (function () {
   const { h, kf, P, EP, op, tf, css, hl, esc } = E;
   const w6 = (w, n) => W('6', w, 's', n);
-  const T = { humans: w6('humans'), its: w6('its'), mcp: w6('mcp'), connect: w6('connect'), agent: w6('agent'), discovers: w6('discovers'),
-    inspects: w6('inspects'), writes: w6('writes'), network: w6('network'), verifies: w6('verifies'), passes: w6('passes') };
+  // "UI mode also runs an MCP server, so your coding agent can use it too.
+  // Here, Claude Code looks at the screen, writes a test with a mocked API
+  // error, and runs it to check it passes."
+  const T = { humans: w6('also'), its: w6('mcp'), mcp: w6('server'), connect: w6('coding'), agent: w6('agent'), discovers: w6('here'),
+    inspects: w6('looks'), writes: w6('writes'), network: w6('mocked'), verifies: w6('runs', 1), passes: w6('passes') };
   const [A, Bn] = TL.S.mcp;
   const F = (x, y) => [x - 800, y - 480];
   const MAP = [[A - 0.3, 0], [T.its, 1.0], [T.connect, 2.9], [T.connect + 0.5, 3.2], [T.discovers, 4.0], [T.inspects, 5.0], [T.writes - 0.2, 6.1],
@@ -55,7 +58,7 @@
     els.beam = h('div', 'beam', world);
     css(els.beam, { left: '0px', top: '0px' });
     els.beam.innerHTML = `<svg width="10" height="10" style="overflow:visible"><defs><filter id="mc-g"><feGaussianBlur stdDeviation="6"/></filter></defs>
-      <path class="g" fill="none" stroke="#fd8567" stroke-width="12" opacity="0.4" filter="url(#mc-g)"/>
+      <path class="g" fill="none" stroke="#fd8567" stroke-width="10" opacity="0.18" filter="url(#mc-g)"/>
       <path class="p" fill="none" stroke="#fd8567" stroke-width="3"/>
       ${[0, 1, 2, 3, 4, 5].map((i) => `<circle class="pk${i}" r="7" fill="#ffd2c4"/>`).join('')}</svg>`;
     els.bp = [els.beam.querySelector('.g'), els.beam.querySelector('.p')];
@@ -83,9 +86,9 @@
     cue(T.humans - 0.6, 'whoosh', { dur: 0.6, gain: 0.5 });
     cue(T.its - 0.1, 'whoosh', { dur: 0.9, gain: 0.8 });
     cue(T.mcp + 0.3, 'land', { gain: 0.5 });
-    cue(T.connect + 0.1, 'zap', { gain: 0.7 });
-    for (let i = 0; i < 24; i++) cue(T.connect + 0.55 + i * 0.045, 'key', { gain: 0.2 });
-    [T.discovers, T.inspects, T.writes, T.verifies].forEach((t) => cue(t, 'blip', { gain: 0.55 }));
+    cue(T.connect + 0.1, 'zap', { gain: 0.35 });
+    for (let i = 0; i < 24; i++) cue(T.connect + 0.55 + i * 0.045, 'key', { gain: 0.12 });
+    [T.discovers, T.inspects, T.writes, T.verifies].forEach((t) => cue(t, 'blip', { gain: 0.35 }));
     cue(T.passes + 0.15, 'success', { gain: 0.8 });
   };
   // packets: [time, direction (+1 agent→tapsmith, -1 back)]

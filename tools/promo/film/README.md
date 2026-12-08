@@ -1,8 +1,37 @@
-# The Tapsmith film (Oct 2026 revamp)
+# The Tapsmith film
 
-`tapsmith-promo.mp4`: 124 s, 1080p30, the existing ElevenLabs voiceover, an
-original score and sound design generated in code, real UI-mode / trace
-footage at 2× source resolution, and true motion blur.
+`tapsmith-promo.mp4`: 93 s, 1080p30, a Gemini TTS voiceover, an original score
+and sound design generated in code, real UI-mode / trace footage at 2× source
+resolution, and true motion blur.
+
+The Dec 2026 cut (this one) reworked the Oct 2026 revamp after feedback that it
+opened too negatively and read as AI-made: the problem montage is 10 s instead
+of 16 and names no competitor (the YAML "hit a wall" station and the YAML→TS
+morph are gone), the eight-card feature montage is cut, and the narration was
+rewritten in plain, concrete sentences and re-voiced.
+
+## Voiceover
+
+`vo/lines.txt` is the script (`id|text`). `generate-vo-gemini.mjs` voices it with
+`gemini-3.8-flash-tts` through the interactions API (key: `GEMINI_API_KEY` in the
+git-ignored `tools/promo/.env`). The narrator is the library voice
+`en-gb-podcaster-4` (22, Winchester English), chosen over six other en-GB male
+library voices and three designed voices. The 3.8 model reads the text
+verbatim; delivery is one short `style` string, because long persona or
+"director's notes" blocks make it drift (on 3.1-era prompts it read the notes
+aloud). The accent comes from the voice, not the prompt.
+
+```bash
+node generate-vo-gemini.mjs --takes 3 --out vo-takes      # 3 takes of every line
+node judge-vo.mjs --ref vo/seg5.wav vo-takes/seg6.take*.wav   # advisory: Gemini listens and ranks
+cp vo-takes/seg6.take2.wav vo/seg6.wav                     # keep the pick
+```
+
+`judge-vo.mjs` asks Gemini 3.1 Pro to listen. Its rankings vary from run to run,
+so run it more than once (in different take orders) before trusting a pick.
+Also check the words: `film/vo-words.py` prints what Whisper heard in each
+segment, which shows up dropped or changed words. The Sep 2026 ElevenLabs clips and `generate-vo.mjs` are in git
+history. Sam's plan can't use library voices through the ElevenLabs API.
 
 Everything is a pure function of time. `index.html` loads the scenes, and
 `window.seekFrame(t)` renders the exact frame for any `t`. Any frame can be
@@ -15,11 +44,10 @@ cd tools/promo
 npm install                                  # puppeteer-core, gsap (easing only), sharp
 python3 -m venv venv && ./venv/bin/pip install numpy scipy soundfile faster-whisper pillow
 
-./venv/bin/python film/vo-words.py           # only if vo/*.mp3 changed: word timings -> vo-words.json
-#   then regenerate vo-words.js (see the one-liner at the top of that file)
+./venv/bin/python film/vo-words.py           # only if vo/*.wav changed: word timings -> vo-words.json + vo-words.js
 node film/render.mjs cues                    # sound cue sheet the scenes register -> film/cues.json
 ./venv/bin/python film/score.py              # -> film/music.wav + film/sfx.wav (~10 s)
-node film/render.mjs full                    # 5 sub-frames x 2x supersampling, 6 workers -> film/frames/ (~15 min on an M1 Max)
+node film/render.mjs full                    # adaptive 2–24 sub-frames x 2x supersampling, 5 workers -> film/frames/ (~12 min on an M1 Max)
 film/assemble.sh                             # VO + ducked score + sfx, loudnorm -14 LUFS -> tapsmith-promo.mp4
 
 # iteration
@@ -33,12 +61,12 @@ film/assemble.sh audio                       # re-mix only
 
 | File | Role |
 |---|---|
-| `timeline.js` | Scene ranges, VO placement (`TL.VO`), `BEAT`, `W(seg, word)` = absolute time a VO word starts |
+| `timeline.js` | Scene ranges, VO placement (`TL.VO`), `BEAT`, `W(seg, word, 's', nth)` = absolute time a VO word starts. Words match by prefix, so pass `nth` when an earlier word shares it (`W('6', 'runs', 's', 1)`: "also runs" comes first) |
 | `vo-words.js` | Whisper word timings per VO segment: picture cuts land on spoken words |
 | `engine.js` | Keyframe tracks, camera rig (`E.cam`), `Footage` (frame-exact video and path patches), particles, WebGL backdrop and grain, chapter cards |
 | `brand.js` | Logo mark (three pieces), the vector Checkout phone screen (iOS and Android) |
 | `scenes/*.js` | One file per scene. Each registers its sound cues with `cue(t, kind)` |
-| `score.py` | 120 BPM score (scene cuts sit on bar lines) plus one synthesized sound per cue |
+| `score.py` | 120 BPM score plus one synthesized sound per cue. Sections and chord plans follow `TL.S`, and each plan is asserted to fill its section, so keep scene boundaries on bar lines (even seconds) |
 | `render.mjs` | Puppeteer renderer: probes, strips, cue export, sub-frame accumulation (sharp) |
 | `assemble.sh` | Mix (sidechain-ducks the music under the VO) and encode |
 | `clips/*.mp4` | 3200×2000 rebuilds of the recordings, from the same concat lists as `../clip-*.mp4`, so `../patch-table.js` still lines up frame for frame |

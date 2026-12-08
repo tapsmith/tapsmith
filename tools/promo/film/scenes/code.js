@@ -1,16 +1,17 @@
-// ─── Scene 3 · Real TypeScript (18.6–34 s) ───
-// A YAML flow morphs into a Tapsmith test: the strings both share fly to their
-// new homes while the syntax around them dissolves and re-forms. Then the
-// editor shows what YAML can't: autocomplete, types, helpers — and the same
-// test drives iOS and Android, installed with one npm command.
+// ─── Scene 3 · Real TypeScript (16.2–28.4 s) ───
+// A Tapsmith test writes on in an editor, then shows what plain TypeScript
+// brings: autocomplete, types, helpers. The same test drives iOS and Android,
+// installed with one npm command. (The Oct 2026 cut opened on a YAML flow
+// morphing into this test; NO_YAML skips that, the machinery is kept.)
 (function () {
   const { h, kf, P, EP, op, tf, css, hl, esc, win } = E;
   const w2 = (w, n) => W('2b', w, 's', n);
+  const NO_YAML = true;
+  const ENTER = TL.S.code[0] + 0.2, EXIT = TL.S.code[1] - 0.85;
   const T = {
-    yaml: w2('yaml'), but: w2('but'), ts: w2('typescript'), auto: w2('autocomplete'), type: w2('type', 1), reuse: w2('reusable'),
-    one: w2('one'), ios: w2('ios'), android: w2('android'), npm: w2('npm'), install: w2('install'), server: w2('server'), drivers: w2('drivers'),
+    but: ENTER, auto: w2('autocomplete'), type: w2('types'), reuse: w2('helpers'),
+    one: w2('one'), ios: w2('both'), android: w2('both') + 0.4, npm: w2('npm'), install: w2('install'),
   };
-  const ENTER = 18.75, EXIT = 33.2;
   const EW = 1560, EH = 560, BAR = 64, PADT = 34, GUT = 104, LH = 52, FS = 28;
 
   const YAML = ['appId: com.acme.shop', '---', '- launchApp', '- tapOn: "Promo code"', '- inputText: "LAUNCH20"', '- tapOn: "Apply"', '- assertVisible: "20% off"'];
@@ -55,7 +56,7 @@
   #sc-code .tip .doc { font:400 20px 'Inter'; color:#a89f93; margin-top:10px; padding-top:10px; border-top:1px solid #3a322b; }
   #sc-code .cursor { position:absolute; width:30px; height:30px; }
   #sc-code .helper { position:absolute; width:760px; padding:26px 30px; font:400 21px 'JetBrains Mono',monospace; line-height:1.65; white-space:pre; color:#e9e2da; }
-  #sc-code .helper .fn-title { font:600 16px 'Inter'; letter-spacing:0.14em; color:var(--coral); text-transform:uppercase; margin-bottom:10px; display:block; }
+  #sc-code .helper .fn-title { font:400 19px 'JetBrains Mono',monospace; color:#9a8f83; margin-bottom:10px; display:block; }
   #sc-code .plat { position:absolute; font:700 34px 'Inter'; letter-spacing:-0.02em; color:var(--cream); transform:translateX(-50%); white-space:nowrap; }
   #sc-code .plat small { display:block; text-align:center; font:500 18px 'JetBrains Mono',monospace; color:var(--muted); letter-spacing:0.08em; margin-top:6px; }
   #sc-code .term { position:absolute; width:880px; padding:24px 30px; font:400 30px 'JetBrains Mono',monospace; white-space:pre; color:#e9e2da; }
@@ -66,7 +67,7 @@
   `;
   h('style', '', document.head, CSS);
 
-  const S = { id: 'code', range: [18.6, 34.05] };
+  const S = { id: 'code', range: TL.S.code };
   let world, ed, els = {}, CW = 16.8;
   const pos = (row, col) => ({ x: GUT + col * CW, y: PADT + row * LH });
 
@@ -124,7 +125,7 @@
 
     // sound
     cue(ENTER, 'whoosh', { dur: 0.7, gain: 0.7 });
-    cue(T.but, 'morph', { gain: 0.9 });
+    if (!NO_YAML) cue(T.but, 'morph', { gain: 0.9 });
     for (let i = 0; i < TYPED.length; i++) cue(T.auto - 0.4 + i * 0.09, 'key', { gain: 0.35 });
     cue(T.auto + 0.02, 'pop', { gain: 0.5 }); cue(T.auto + 0.55, 'click', { gain: 0.5 });
     cue(T.type, 'pop', { gain: 0.4 });
@@ -134,11 +135,8 @@
     cue(T.ios + 1.25, 'click', { gain: 0.45 });
     for (let i = 0; i < 16; i++) cue(T.npm - 0.55 + i * 0.035, 'key', { gain: 0.25 });
     cue(T.install + 0.15, 'tick', { gain: 0.6 });
-    cue(T.server + 0.1, 'swipe', { gain: 0.6 }); cue(T.drivers + 0.1, 'swipe', { gain: 0.6 });
     cue(EXIT - 0.1, 'whoosh', { dur: 0.8, gain: 0.9 });
     // nope disintegration particles (screen-space positions set in update's layout)
-    E.burst({ t: T.server + 0.32, x: 140, y: 880, n: 50, speed: 260, life: 1.0, size: 2, color: '#fd8567', drag: 1.5, seed: 31, ox: 220, oy: 50, gravity: -120 });
-    E.burst({ t: T.drivers + 0.32, x: 480, y: 880, n: 50, speed: 260, life: 1.0, size: 2, color: '#fd8567', drag: 1.5, seed: 32, ox: 240, oy: 50, gravity: -120 });
   };
 
   S.update = (t) => {
@@ -173,7 +171,7 @@
       op(f.d, P(t, ENTER + 0.3, ENTER + 0.6) * (t < MS + 1.2 ? 1 : 0));
     });
     // ── TS lines ──
-    const settled = t >= MS + 1.2;
+    const settled = NO_YAML || t >= MS + 1.2;
     const helperK = EP(t, T.reuse + 0.3, T.reuse + 0.85, 'expo.inOut');     // 3+4 fold into the helper call
     TS.forEach((l, i) => {
       const d = els.tl[i];
@@ -249,8 +247,9 @@
       (done ? `\n<span class="ok">✓</span> <span style="color:#a89f93">added tapsmith in 2s</span>` : '\n ');
     tf(els.term, `translate3d(${-940}px, ${110 + 60 * (1 - tk2)}px, 0)`);
     op(els.term, tk2);
-    // ── no server, no drivers ──
-    els.nopes.forEach((n, i) => {
+    // ── no server, no drivers (Oct 2026 cut only) ──
+    if (NO_YAML) els.nopes.forEach((n) => op(n, 0));
+    else els.nopes.forEach((n, i) => {
       const at = i ? T.drivers : T.server;
       const ink = EP(t, (i ? T.server : T.server - 0.35) + i * 0.1, (i ? T.server : T.server - 0.35) + 0.4 + i * 0.1, 'back.out(1.6)');
       const sk = EP(t, at - 0.05, at + 0.22, 'power3.out');
@@ -261,6 +260,13 @@
       n.style.filter = gone > 0 ? `blur(${10 * gone}px)` : 'none';
     });
 
+    if (NO_YAML) {
+      els.yl.forEach((d) => op(d, 0));
+      els.fly.forEach((f) => op(f.d, 0));
+      tf(els.tabA, 'translateY(-32px)'); tf(els.tabB, 'none');
+      op(els.badgeY, 0); op(els.badgeT, P(t, ENTER + 0.3, ENTER + 0.6));
+      ed.style.filter = 'none';
+    }
     // ── camera ──
     const cam = { x: 0, y: 0, s: 1, rx: 0, ry: 0 };
     const keysX = [[ENTER, 0], [T.auto - 0.7, 0], [T.auto - 0.2, 60, 'power3.inOut'], [T.type - 0.3, 60], [T.type + 0.2, -170, 'power3.inOut'], [T.reuse - 0.1, -170], [T.reuse + 0.5, 60, 'power3.inOut'], [T.one - 0.2, 60], [T.one + 0.6, 0, 'expo.inOut']];

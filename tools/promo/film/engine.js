@@ -349,17 +349,16 @@ void main(){
   E.Chapter = class {
     constructor(root, num, title) {
       this.el = E.h('div', 'chap', root);
-      this.el.innerHTML = `<div class="chap-num">${num}</div><div class="chap-ttl"><span class="mask"><span class="mask-in">${title}</span></span></div><div class="chap-rule"></div>`;
+      // A plain title. (The Oct 2026 cut had a numbered eyebrow, a glass box and a
+      // gradient rule; Sam read those as AI tells. `num` is kept for call sites.)
+      this.el.innerHTML = `<div class="chap-ttl"><span class="mask"><span class="mask-in">${title}</span></span></div>`;
       this.ttl = this.el.querySelector('.mask-in');
-      this.num = this.el.querySelector('.chap-num');
-      this.rule = this.el.querySelector('.chap-rule');
+
     }
     update(t, a, b) {
       const k = E.EP(t, a, a + 0.7, 'expo.out'), o = E.EP(t, b - 0.4, b, 'power2.in');
       E.op(this.el, (t >= a ? 1 : 0) * (1 - o));
       E.tf(this.ttl, `translateY(${(1 - k) * 110 + o * -110}%)`);
-      E.tf(this.rule, `scaleX(${E.EP(t, a + 0.1, a + 0.9, 'expo.out')})`);
-      E.op(this.num, E.P(t, a, a + 0.3));
     }
   };
 })();

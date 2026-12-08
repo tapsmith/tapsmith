@@ -1,9 +1,12 @@
-// ─── Scene 5 · Locator playground (46–58 s) ───
+// ─── Scene 5 · Locator playground (38–50 s) ───
 (function () {
   const { h, kf, P, EP, op, tf, css } = E;
   const w4 = (w, n) => W('4', w, 's', n);
-  const T = { no: w4('no'), point: w4('point'), mirror: w4('mirror'), play: w4('playground'), robust: w4('robust'), access: w4('accessibility'),
-    every: w4('every'), match: w4('match'), live: w4('live', 1) };
+  // "To target an element, just click it on the device mirror. Tapsmith
+  // suggests a locator from its role and name, the way a screen reader would
+  // describe it." The click lands on "mirror"; the connector draws on "screen".
+  const T = { no: w4('to') - 0.3, point: w4('just'), mirror: w4('mirror'), play: w4('mirror'), access: w4('role'),
+    every: w4('way'), match: w4('screen') };
   const [A, Bn] = TL.S.pick;
   const F = (x, y) => [x - 800, y - 480];
   const MAP = [[A - 0.3, 0], [T.point - 0.5, 1.2], [T.play + 0.1, 5.95], [T.every - 0.6, 8.2], [Bn + 0.1, 11.2]];
@@ -52,7 +55,7 @@
     css(callout, { left: `${cx}px`, top: `${cy}px` });
     tf(callout, `translateY(${(1 - ck) * 16}px) scale(${(0.92 + 0.08 * ck) / 1.6})`);
     callout.style.transformOrigin = '0 100%';
-    op(callout, ck);
+    op(callout, 0);   // the footage's own highlight shows the suggestion
     // every match highlighted live: a connector from the hovered locator to its element
     const a = [1010, 862], b = [1528, 268];
     const d = `M ${a[0]} ${a[1]} C ${a[0] + 300} ${a[1]}, ${b[0]} ${b[1] + 360}, ${b[0]} ${b[1] + 18}`;
@@ -62,7 +65,7 @@
     if (L) { const q = path[1].getPointAtLength(L * pk); dot.setAttribute('cx', q.x); dot.setAttribute('cy', q.y); }
     op(svg, pk > 0 ? 1 - P(t, Bn - 0.5, Bn - 0.1) : 0);
     op(dot, pk > 0 && pk < 1 ? 1 : 0);
-    chap.update(t, T.no + 0.1, T.point - 0.2);
+    chap.update(t, A - 0.1, T.point - 0.1);
     op(world, P(t, A - 0.3, A));
     return job;
   };

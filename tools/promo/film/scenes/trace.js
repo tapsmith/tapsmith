@@ -1,12 +1,14 @@
-// ─── Scene 8 · Trace viewer (84–98 s) ───
+// ─── Scene 8 · Trace viewer (74–86 s) ───
 // A CI job fails; its trace artifact is downloaded, flies into a terminal,
 // and the trace viewer bursts out of `show-trace` — then real footage of
 // time-travelling the failed gestures test down to the exact assertion.
 (function () {
   const { h, kf, P, EP, op, tf, css, esc } = E;
   const w7 = (w, n) => W('7', w, 's', n);
-  const T = { fails: w7('fails'), ci: w7('ci'), dont: w7('dont'), download: w7('download'), open: w7('open'), viewer: w7('viewer'),
-    time: w7('time'), screenshots: w7('screenshots'), actions: w7('actions'), network: w7('network'), exactly: w7('exactly'), broke: w7('broke') };
+  // "And when a test fails on CI, download the trace and step back through it:
+  // screenshots, actions and network calls, right up to the moment it broke."
+  const T = { fails: w7('fails'), ci: w7('ci'), download: w7('download'), open: w7('step'), viewer: w7('through') + 0.15,
+    time: w7('screenshots'), screenshots: w7('screenshots'), actions: w7('actions'), network: w7('network'), exactly: w7('moment'), broke: w7('broke') };
   const [A, Bn] = TL.S.trace;
   const F = (x, y) => [x - 800, y - 480];
   const VIN = T.viewer - 0.15;                              // viewer bursts out of the terminal
@@ -43,15 +45,15 @@
     ({ world } = E.viewport(root));
     world.style.transformStyle = 'preserve-3d';
     ci = h('div', 'panel ci', world);
-    ci.innerHTML = `<div class="hd"><span class="st">●</span>e2e-ios <small>run #4127 · main</small></div>` +
+    ci.innerHTML = `<div class="hd"><span class="st">●</span>e2e-ios <small>run #4127 on main</small></div>` +
       STEPS.map(([n, tm], i) => `<div class="row r${i}"><span class="ic"></span><span>${n}</span><span class="tm">${tm}</span></div>`).join('') +
       `<div class="err">✕ gestures.test.ts › double tap registers double tap gesture\n  Expected "Double tap", received "Single tap"</div>` +
-      `<div class="art">Artifact <span class="zip">trace.zip</span><span>· 4.2 MB</span><span class="dl">↓ Download</span></div>`;
+      `<div class="art">Artifact <span class="zip">trace.zip</span><span>4.2 MB</span><span class="dl">↓ Download</span></div>`;
     els.st = ci.querySelector('.st'); els.rows = [...ci.querySelectorAll('.row')]; els.err = ci.querySelector('.err'); els.dl = ci.querySelector('.dl');
     els.ics = els.rows.map((r) => r.querySelector('.ic'));
     file = h('div', 'file', world, '<span class="zz"></span>.zip');
     term = h('div', 'panel tm2', world);
-    foot = new E.Footage(world, 'clips/trace.mp4', { chrome: 'localhost:4831 · Tapsmith Trace Viewer' });
+    foot = new E.Footage(world, 'clips/trace.mp4', { chrome: 'localhost:4831' });
     css(foot.el, { left: '-800px', top: '-520px' });
     els.ring = h('div', 'ring', world);
     els.call = h('div', 'callout', world, '<span class="dot" style="background:#ff5a52;box-shadow:0 0 14px #ff5a52"></span>Expected “Double tap” · got “Single tap”');
@@ -63,7 +65,6 @@
     cue(T.download + 0.1, 'whoosh', { dur: 0.6, gain: 0.55 });
     for (let i = 0; i < 18; i++) cue(T.open - 0.5 + i * 0.045, 'key', { gain: 0.22 });
     cue(VIN, 'burst', { gain: 0.9 });
-    cue(T.time - 0.2, 'rewind', { gain: 0.7 });
     cue(T.actions - 0.3, 'whoosh', { dur: 0.4, gain: 0.45 });
     cue(T.network + 0.35, 'whoosh', { dur: 0.4, gain: 0.45 });
     cue(T.broke - 0.05, 'hit', { gain: 0.7 });
@@ -121,7 +122,7 @@
     const [lx, ly] = F(1040, 358);
     css(els.call, { left: `${lx}px`, top: `${ly}px` });
     const lk = EP(t, T.broke - 0.05, T.broke + 0.35, 'expo.out') * (1 - P(t, Bn - 0.6, Bn - 0.3));
-    tf(els.call, `translateY(${(1 - lk) * 16}px) scale(${0.55})`); els.call.style.transformOrigin = '0 0'; op(els.call, lk);
+    tf(els.call, `translateY(${(1 - lk) * 16}px) scale(${0.55})`); els.call.style.transformOrigin = '0 0'; op(els.call, 0);   // the footage's error panel says it
     // ── camera ──
     let cam;
     if (t < VIN + 0.6) {

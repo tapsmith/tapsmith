@@ -1,15 +1,17 @@
-// ─── Scene 6 · Multi-device (58–70 s) ───
+// ─── Scene 6 · Multi-device (50–60 s) ───
 // Two simulators, one test. A code card declares the pair; then the camera
 // sits on the two live panes as a message arcs from Alice's device to Bob's.
 (function () {
   const { h, kf, P, EP, op, tf, css, hl } = E;
   const w5 = (w, n) => W('5', w, 's', n);
-  const T = { need: w5('need'), declare: w5('declare'), devices: w5('devices'), drives: w5('drives'), alice: w5('alice'), bob: w5('bob'),
-    every: w5('every'), side: w5('side') };
+  // "Testing a chat? Give the test two devices. Alice sends, Bob receives,
+  // and both phones are recorded side by side."
+  const T = { need: w5('testing') - 0.9, declare: w5('give'), devices: w5('devices'), drives: w5('alice') - 0.6, alice: w5('alice'), bob: w5('bob'),
+    every: w5('both'), side: w5('side') };
   const [A, Bn] = TL.S.multi;
   const F = (x, y) => [x - 800, y - 480];
   // scene -> clip; hard jumps skip the trace panes' "No screenshot" flicker frames
-  const MAP = [[A - 0.3, 0.0], [T.declare - 0.5, 1.0], [T.drives - 0.2, 3.6], [T.drives + 0.75, 4.85], [T.drives + 0.75, 5.18],
+  const MAP = [[A - 0.3, 0.0], [T.declare - 0.5, 1.0], [T.drives - 0.2, 3.6], [Math.min(T.drives + 0.75, T.alice - 0.1), 4.85], [Math.min(T.drives + 0.75, T.alice - 0.1), 5.18],
     [T.alice, 5.8], [T.bob, 6.05], [T.bob + 0.45, 6.13], [T.bob + 0.45, 6.32], [T.every - 0.1, 7.35], [Bn + 0.1, 13.0]];
   // message positions in footage body coords (alice pane → bob pane)
   const MSG_A = [740, 539], MSG_B = [1082, 421];
@@ -32,23 +34,23 @@
     css(bubble, { padding: '10px 18px', borderRadius: '18px 18px 18px 4px', background: '#fd8567', color: '#1a120d', font: "700 22px 'Inter'", whiteSpace: 'nowrap',
       boxShadow: '0 10px 40px rgba(253,133,103,0.6)' });
     glowA = h('div', 'ring', world); glowB = h('div', 'ring', world);
-    tags = ['alice', 'bob'].map((n, i) => h('div', 'callout', world, `<span class="dot" style="${i ? 'background:#8fb4ff;box-shadow:0 0 14px #8fb4ff' : ''}"></span>${n}`));
+    tags = ['alice', 'bob'].map((n, i) => h('div', 'callout', world, n));
     // the declaration card (screen space, over the defocused footage)
     card = h('div', 'panel', root);
     css(card, { position: 'absolute', left: '50%', top: '50%', width: '1400px', padding: '40px 48px', font: "400 30px 'JetBrains Mono',monospace", lineHeight: '1.75', whiteSpace: 'pre', color: '#e9e2da' });
-    card.innerHTML = `<div style="font:600 17px Inter;letter-spacing:.16em;color:#fd8567;margin-bottom:14px">TAPSMITH.CONFIG.TS · CHAT.TEST.TS</div>` +
+    card.innerHTML = `<div style="font:400 22px 'JetBrains Mono',monospace;color:#9a8f83;margin-bottom:14px">chat.test.ts</div>` +
       `<div class="l1">${hl("use: { devices: [{ name: 'alice' }, { name: 'bob' }] }")}</div><div class="l2" style="margin-top:12px">${hl("test('alice messages bob', async ({ devices: [alice, bob] }) => {")}</div>` +
       `<div class="u1" style="position:absolute;height:4px;border-radius:2px;background:#fd8567;box-shadow:0 0 14px #fd8567;transform-origin:0 50%"></div>` +
       `<div class="u2" style="position:absolute;height:4px;border-radius:2px;background:#fd8567;box-shadow:0 0 14px #fd8567;transform-origin:0 50%"></div>`;
     card.u = [card.querySelector('.u1'), card.querySelector('.u2')];
-    chap = new E.Chapter(root, '03 — PAIR', 'Multi-device');
+    chap = new E.Chapter(root, '03 — PAIR', 'Multi-device tests');
     S.ready = [foot.ready];
     cue(A - 0.15, 'swipe', { gain: 0.6 });
     cue(T.declare - 0.4, 'whoosh', { dur: 0.5, gain: 0.5 });
     cue(T.devices, 'pop', { gain: 0.5 });
     cue(T.drives - 0.35, 'whoosh', { dur: 0.6, gain: 0.6 });
-    cue(T.alice + 0.05, 'send', { gain: 0.7 });
-    cue(T.bob + 0.05, 'pop', { gain: 0.6 });
+    cue(T.alice + 0.05, 'click', { gain: 0.35 });
+    cue(T.bob + 0.05, 'click', { gain: 0.3 });
     cue(T.every - 0.3, 'whoosh', { dur: 0.6, gain: 0.45 });
   };
   S.update = (t) => {
@@ -62,7 +64,7 @@
     const CWm = 18.0;   // 30px JetBrains Mono advance
     [[1, 'use: { '.length, 7], [2, "test('alice messages bob', async ({ ".length, 7]].forEach(([line, col, len], i) => {
       const u = card.u[i];
-      css(u, { left: `${48 + col * CWm}px`, top: `${(line === 1 ? 108 : 173)}px`, width: `${len * CWm}px` });
+      css(u, { left: `${48 + col * CWm}px`, top: `${(line === 1 ? 114 : 179)}px`, width: `${len * CWm}px` });
       tf(u, `scaleX(${EP(t, T.devices - 0.05 + i * 0.12, T.devices + 0.35 + i * 0.12, 'expo.out')})`);
     });
     // footage defocus while the card is up
@@ -105,7 +107,7 @@
       css(g, { left: `${X}px`, top: `${Y}px`, width: '120px', height: '28px', borderRadius: '8px', borderWidth: '2px' });
       tf(g, `scale(${1.4 - 0.4 * gk})`); op(g, gk);
     });
-    chap.update(t, T.need + 0.05, T.drives - 0.6);
+    chap.update(t, A - 0.1, T.declare - 0.1);
     op(world, P(t, A - 0.3, A));
     return job;
   };
