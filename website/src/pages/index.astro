@@ -192,6 +192,31 @@ const comparisonRows = [
   ['Natural-language test steps (LLM-driven)', 'N', 'N', 'P', 'Y', 'Y'],
 ]
 
+// What an agent session looks like through the MCP server: each action tool
+// answers with the test line that repeats it (docs/mcp-server.md, "Test lines").
+const agentTranscript = `> tapsmith_snapshot
+  getByRole("button", { name: "Log in" })  ✓ unique
+> tapsmith_tap getByRole("button", { name: "Log in" })
+  OK
+  Test line: await device.getByRole("button", { name: "Log in" }).tap();
+> tapsmith_run_tests login.test.ts
+  1 passed`
+
+const agentPoints = [
+  {
+    title: 'It works on the real screen.',
+    body: 'The agent reads the accessibility tree, checks each locator against the device until it matches exactly one element, taps and types, and every action comes back as the line of test code that repeats it.',
+  },
+  {
+    title: 'You get ordinary tests.',
+    body: 'What it writes is plain TypeScript in your repo, reviewed like any other code. No prompts in the suite, no model called when it runs, no per-run token bill, and the same result every time.',
+  },
+  {
+    title: 'It fixes what breaks.',
+    body: 'When a test fails, the agent reads the trace, finds a locator that matches on the failing screen, and reruns the test. In UI mode you watch it all happen on the same device.',
+  },
+]
+
 const threeThings = [
   {
     n: '1',
@@ -367,7 +392,7 @@ const threeThings = [
           <p class="tp-hero-lead">
             Tapsmith is a test framework for native iOS and Android. We took the parts of Playwright
             that engineers love: the locators, the auto&#8209;waiting, the trace viewer, and rebuilt
-            them for real devices.
+            them for real devices. Your coding agent gets the same tools, so it can write tests too.
           </p>
 
           <div class="tp-hero-ctas">
@@ -414,9 +439,47 @@ const threeThings = [
             preload="metadata"
             playsinline></video>
           <p class="tp-demo-caption">
-            Tapsmith in 2 minutes: UI mode, the locator playground, multi-device tests, the MCP
+            Tapsmith in 90 seconds: UI mode, the locator playground, multi-device tests, the MCP
             server, and the trace viewer.
           </p>
+        </div>
+      </section>
+
+      <!-- 3. Coding agents -->
+      <section class="tp-agent" id="agents">
+        <div class="tp-container">
+          <div class="tp-agent-grid">
+            <div>
+              <h2 class="tp-h2-large">Your agent writes the test.<br />CI runs it without one.</h2>
+              <p class="tp-agent-lead">
+                Install the Tapsmith plugin in Claude Code, Codex or Cursor and your agent can drive
+                the device through Tapsmith's MCP server.
+              </p>
+              <div class="tp-agent-points">
+                {
+                  agentPoints.map((item) => (
+                    <div class="tp-agent-point">
+                      <h3 class="tp-three-title">{item.title}</h3>
+                      <p class="tp-three-body">{item.body}</p>
+                    </div>
+                  ))
+                }
+              </div>
+              <a href="/guides/mcp-server/" class="tp-btn-ghost tp-btn-guide">Set up your agent →</a
+              >
+            </div>
+            <div class="tp-code-window tp-agent-window">
+              <div class="tp-code-chrome">
+                <div class="tp-chrome-dots">
+                  <span class="tp-chrome-dot"></span>
+                  <span class="tp-chrome-dot"></span>
+                  <span class="tp-chrome-dot"></span>
+                </div>
+                <span class="tp-code-filename">your agent, through Tapsmith's MCP server</span>
+              </div>
+              <pre class="tp-code-body tp-agent-transcript">{agentTranscript}</pre>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -1257,6 +1320,41 @@ const threeThings = [
         color: var(--tp-ink-3);
       }
 
+      /* ─── 3. Coding agents ─── */
+      .tp-agent {
+        padding: 96px 0 100px;
+        border-top: 1px solid var(--tp-border);
+      }
+      .tp-agent-grid {
+        display: grid;
+        grid-template-columns: 1fr 1.2fr;
+        gap: 56px;
+        align-items: center;
+      }
+      .tp-agent-lead {
+        margin: 20px 0 8px;
+        font-size: 17px;
+        color: var(--tp-ink-2);
+        line-height: 1.6;
+        max-width: 520px;
+      }
+      .tp-agent-points {
+        margin: 24px 0 32px;
+        border-top: 1px solid var(--tp-border);
+      }
+      .tp-agent-point {
+        padding: 20px 0;
+        border-bottom: 1px solid var(--tp-border);
+      }
+      .tp-agent-point .tp-three-title {
+        margin-bottom: 6px;
+      }
+      .tp-agent-transcript {
+        font-size: 11.5px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+
       /* ─── 4. Three things ─── */
       .tp-three {
         padding: 96px 0 100px;
@@ -1680,6 +1778,10 @@ const threeThings = [
 
       /* ─── Responsive ─── */
       @media (max-width: 900px) {
+        .tp-agent-grid {
+          grid-template-columns: 1fr;
+          gap: 40px;
+        }
         .tp-container {
           padding: 0 24px;
         }
@@ -1748,6 +1850,12 @@ const threeThings = [
       }
 
       @media (max-width: 640px) {
+        .tp-agent {
+          padding: 64px 0 72px;
+        }
+        .tp-agent-transcript {
+          white-space: pre;
+        }
         /* Collapse the nav into a hamburger dropdown under the sticky header */
         .tp-nav-toggle {
           display: flex;
