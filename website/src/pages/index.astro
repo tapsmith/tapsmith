@@ -192,28 +192,102 @@ const comparisonRows = [
   ['Natural-language test steps (LLM-driven)', 'N', 'N', 'P', 'Y', 'Y'],
 ]
 
-// What an agent session looks like through the MCP server: each action tool
-// answers with the test line that repeats it (docs/mcp-server.md, "Test lines").
-const agentTranscript = `> tapsmith_snapshot
-  getByRole("button", { name: "Log in" })  ✓ unique
-> tapsmith_tap getByRole("button", { name: "Log in" })
-  OK
-  Test line: await device.getByRole("button", { name: "Log in" }).tap();
-> tapsmith_run_tests login.test.ts
-  1 passed`
+// What an agent session looks like through the MCP server, beside the test
+// file it writes. Results are shortened but keep each tool's real wording
+// (docs/mcp-server.md): tapsmith_snapshot ends with "## Suggested Locators",
+// tapsmith_test_locator answers JSON with `matched` and `count`, and every
+// action answers `OK` then the "Test line:" that repeats it.
+type AgentResult =
+  { text: string; tone?: 'dim' | 'ok' } | { prefix: string; code: string } | { testLine: string }
+const agentSession: { tool: string; args?: string; result: AgentResult[] }[] = [
+  {
+    tool: 'tapsmith_snapshot',
+    result: [
+      { text: '…', tone: 'dim' },
+      { text: '## Suggested Locators' },
+      { prefix: '[1] ', code: 'device.getByLabel("Email")' },
+      { prefix: '[2] ', code: 'device.getByLabel("Password")' },
+      { prefix: '[3] ', code: 'device.getByRole("button", { name: "Log in" })' },
+    ],
+  },
+  {
+    tool: 'tapsmith_type',
+    args: 'device.getByLabel("Email"), "ada@example.com"',
+    result: [
+      { text: 'OK', tone: 'ok' },
+      { testLine: 'await device.getByLabel("Email").type("ada@example.com");' },
+    ],
+  },
+  {
+    tool: 'tapsmith_type',
+    args: 'device.getByLabel("Password"), "correct-horse"',
+    result: [
+      { text: 'OK', tone: 'ok' },
+      { testLine: 'await device.getByLabel("Password").type("correct-horse");' },
+    ],
+  },
+  {
+    tool: 'tapsmith_test_locator',
+    args: 'device.getByRole("button", { name: "Log in" })',
+    result: [{ prefix: '', code: '{ "matched": true, "count": 1, … }' }],
+  },
+  {
+    tool: 'tapsmith_tap',
+    args: 'device.getByRole("button", { name: "Log in" })',
+    result: [
+      { text: 'OK', tone: 'ok' },
+      { testLine: 'await device.getByRole("button", { name: "Log in" }).tap();' },
+    ],
+  },
+  {
+    tool: 'tapsmith_run_tests',
+    args: '["tests/login.tapsmith.ts"]',
+    result: [{ text: 'All tests passed: 1 passed, 0 skipped (4182ms)', tone: 'ok' }],
+  },
+]
+
+// The file the session above writes. `fromAgent` marks the lines that are
+// the session's test lines, highlighted the same way in both panes.
+const agentFile: { code: string; fromAgent?: boolean }[] = [
+  { code: 'import { test, expect } from "tapsmith"' },
+  { code: '' },
+  { code: 'test("signs in", async ({ device }) => {' },
+  { code: '  await device.getByLabel("Email").type("ada@example.com");', fromAgent: true },
+  { code: '  await device.getByLabel("Password").type("correct-horse");', fromAgent: true },
+  { code: '  await device.getByRole("button", { name: "Log in" }).tap();', fromAgent: true },
+  { code: '  await expect(device.getByText("Welcome, Ada")).toBeVisible();' },
+  { code: '})' },
+]
+
+// The same file in CI, as the list reporter prints it (reporters/list.ts,
+// formatSummaryLine): no agent involved. Each line is [tone, text] segments.
+const agentCiRun: [string, string][][] = [
+  [['dim', '$ npx tapsmith test']],
+  [
+    ['ok', '  ✓ '],
+    ['dim', '[1] › tests/login.tapsmith.ts › '],
+    ['', 'signs in '],
+    ['dim', '(3.9s)'],
+  ],
+  [
+    ['strong', 'Summary: '],
+    ['ok', '1 passed'],
+    ['dim', ' | 4.2s'],
+  ],
+]
 
 const agentPoints = [
   {
     title: 'It works on the real screen.',
-    body: 'The agent reads the accessibility tree, checks each locator against the device until it matches exactly one element, taps and types, and every action comes back as the line of test code that repeats it.',
+    body: 'It reads the accessibility tree, checks each locator until it matches exactly one element, then taps and types. Every action comes back as the line of test code that repeats it.',
   },
   {
     title: 'You get ordinary tests.',
-    body: 'What it writes is plain TypeScript in your repo, reviewed like any other code. No prompts in the suite, no model called when it runs, no per-run token bill, and the same result every time.',
+    body: 'Plain TypeScript in your repo, reviewed like any other code. No prompts in the suite, no model called when CI runs it, and no per-run token bill.',
   },
   {
     title: 'It fixes what breaks.',
-    body: 'When a test fails, the agent reads the trace, finds a locator that matches on the failing screen, and reruns the test. In UI mode you watch it all happen on the same device.',
+    body: 'When a test fails, it reads the trace, finds a locator that matches on the failing screen and reruns the test. Start UI mode and you watch it happen on the device.',
   },
 ]
 
@@ -446,39 +520,127 @@ const threeThings = [
       </section>
 
       <!-- 3. Coding agents -->
-      <section class="tp-agent" id="agents">
+      <section class="tp-agent" id="agents" aria-labelledby="agents-title">
         <div class="tp-container">
-          <div class="tp-agent-grid">
-            <div>
-              <h2 class="tp-h2-large">Your agent writes the test.<br />CI runs it without one.</h2>
+          <div class="tp-agent-header">
+            <h2 class="tp-h2-large" id="agents-title">
+              Your agent writes the test.<br />CI runs it without one.
+            </h2>
+            <div class="tp-agent-intro">
               <p class="tp-agent-lead">
-                Install the Tapsmith plugin in Claude Code, Codex or Cursor and your agent can drive
+                Install the Tapsmith plugin in Claude Code, Codex or Cursor, and your agent drives
                 the device through Tapsmith's MCP server.
               </p>
-              <div class="tp-agent-points">
-                {
-                  agentPoints.map((item) => (
-                    <div class="tp-agent-point">
-                      <h3 class="tp-three-title">{item.title}</h3>
-                      <p class="tp-three-body">{item.body}</p>
-                    </div>
-                  ))
-                }
-              </div>
               <a href="/guides/mcp-server/" class="tp-btn-ghost tp-btn-guide">Set up your agent →</a
               >
             </div>
-            <div class="tp-code-window tp-agent-window">
+          </div>
+
+          <figure class="tp-code-window tp-agent-window">
+            <figcaption class="tp-sr-only">
+              An agent session on the left, the test file it writes on the right, and that file
+              passing in CI below it. The highlighted lines are the test lines the tools answered
+              with.
+            </figcaption>
+            <div class="tp-agent-pane">
               <div class="tp-code-chrome">
-                <div class="tp-chrome-dots">
+                <div class="tp-chrome-dots" aria-hidden="true">
                   <span class="tp-chrome-dot"></span>
                   <span class="tp-chrome-dot"></span>
                   <span class="tp-chrome-dot"></span>
                 </div>
-                <span class="tp-code-filename">your agent, through Tapsmith's MCP server</span>
+                <span class="tp-code-filename">Your agent</span>
               </div>
-              <pre class="tp-code-body tp-agent-transcript">{agentTranscript}</pre>
+              <div class="tp-agent-scroll">
+                <div class="tp-agent-lines">
+                  {
+                    agentSession.map((step) => (
+                      <div class="tp-agent-step">
+                        <div class="tp-agent-call">
+                          <span class="tp-agent-tool">{step.tool}</span>
+                          {step.args && (
+                            <>
+                              {' '}
+                              <Code code={step.args} lang="ts" theme={codeTheme} inline />
+                            </>
+                          )}
+                        </div>
+                        <div class="tp-agent-result">
+                          {step.result.map((line) =>
+                            'testLine' in line ? (
+                              <div class="tp-agent-line tp-agent-hl">
+                                <span class="tp-agent-dim">Test line: </span>
+                                <Code code={line.testLine} lang="ts" theme={codeTheme} inline />
+                              </div>
+                            ) : 'code' in line ? (
+                              <div class="tp-agent-line">
+                                {line.prefix && <span class="tp-agent-dim">{line.prefix}</span>}
+                                <Code code={line.code} lang="ts" theme={codeTheme} inline />
+                              </div>
+                            ) : (
+                              <div
+                                class:list={['tp-agent-line', line.tone && `tp-agent-${line.tone}`]}
+                              >
+                                {line.text}
+                              </div>
+                            ),
+                          )}
+                        </div>
+                      </div>
+                    ))
+                  }
+                </div>
+              </div>
             </div>
+            <div class="tp-agent-pane tp-agent-file">
+              <div class="tp-code-chrome">
+                <span class="tp-code-filename">tests/login.tapsmith.ts</span>
+              </div>
+              <div class="tp-agent-scroll">
+                <ol class="tp-agent-lines tp-agent-code">
+                  {
+                    agentFile.map((line) => (
+                      <li class:list={['tp-agent-line', { 'tp-agent-hl': line.fromAgent }]}>
+                        {line.code ? (
+                          <Code code={line.code} lang="ts" theme={codeTheme} inline />
+                        ) : (
+                          ' '
+                        )}
+                      </li>
+                    ))
+                  }
+                </ol>
+              </div>
+              <div class="tp-agent-ci">
+                <div class="tp-code-chrome">
+                  <span class="tp-code-filename">CI</span>
+                </div>
+                <div class="tp-agent-scroll">
+                  <div class="tp-agent-lines">
+                    {
+                      agentCiRun.map((line) => (
+                        <div class="tp-agent-line">
+                          {line.map(([tone, text]) =>
+                            tone ? <span class={`tp-agent-${tone}`}>{text}</span> : text,
+                          )}
+                        </div>
+                      ))
+                    }
+                  </div>
+                </div>
+              </div>
+            </div>
+          </figure>
+
+          <div class="tp-agent-points">
+            {
+              agentPoints.map((item) => (
+                <div class="tp-agent-point">
+                  <h3 class="tp-agent-point-title">{item.title}</h3>
+                  <p class="tp-agent-point-body">{item.body}</p>
+                </div>
+              ))
+            }
           </div>
         </div>
       </section>
@@ -1321,38 +1483,171 @@ const threeThings = [
       }
 
       /* ─── 3. Coding agents ─── */
+      .tp-sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
       .tp-agent {
         padding: 96px 0 100px;
         border-top: 1px solid var(--tp-border);
       }
-      .tp-agent-grid {
-        display: grid;
-        grid-template-columns: 1fr 1.2fr;
+      .tp-agent-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-end;
         gap: 56px;
-        align-items: center;
+        margin-bottom: 56px;
+      }
+      .tp-agent-header .tp-h2-large {
+        max-width: none;
+        flex: none;
+      }
+      .tp-agent-intro {
+        max-width: 420px;
       }
       .tp-agent-lead {
-        margin: 20px 0 8px;
-        font-size: 17px;
+        margin-bottom: 20px;
+        font-size: 16px;
         color: var(--tp-ink-2);
-        line-height: 1.6;
-        max-width: 520px;
+        line-height: 1.65;
       }
+
+      /* One window, two panes: the agent's session and the file it writes */
+      .tp-agent-window {
+        display: grid;
+        grid-template-columns: 1.04fr 1fr;
+        margin: 0;
+      }
+      .tp-agent-pane {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+      }
+      .tp-agent-file {
+        border-left: 1px solid rgba(255, 255, 255, 0.07);
+        background: rgba(255, 255, 255, 0.015);
+      }
+      .tp-agent-file .tp-code-filename {
+        margin-left: 0;
+        color: var(--tp-agent-dim);
+      }
+      .tp-agent-window .tp-code-chrome {
+        min-height: 45px;
+      }
+      .tp-agent-scroll {
+        overflow-x: auto;
+        padding: 20px 0 24px;
+        flex: 1;
+      }
+      .tp-agent-lines {
+        display: inline-block;
+        min-width: 100%;
+        margin: 0;
+        padding: 0;
+        font-family: var(--tp-font-mono);
+        font-size: 12px;
+        line-height: 1.85;
+        color: var(--tp-code-fg);
+        white-space: pre;
+      }
+      .tp-agent-window {
+        --tp-agent-dim: #948e88;
+        --tp-agent-ok: #7cc48f;
+        --tp-agent-hl-bg: rgba(232, 145, 75, 0.11);
+        --tp-agent-hl-bar: #e8914b;
+      }
+      .tp-agent-window .astro-code {
+        background: transparent !important;
+        font-family: inherit;
+        font-size: inherit;
+      }
+      .tp-agent-step + .tp-agent-step {
+        margin-top: 12px;
+      }
+      .tp-agent-call,
+      .tp-agent-line {
+        padding: 0 24px;
+      }
+      .tp-agent-tool {
+        color: #9fc1e0;
+        font-weight: 500;
+      }
+      .tp-agent-result {
+        margin: 2px 0 0 24px;
+        border-left: 1px solid rgba(255, 255, 255, 0.1);
+      }
+      .tp-agent-result .tp-agent-line {
+        padding-left: 14px;
+      }
+      .tp-agent-dim {
+        color: var(--tp-agent-dim);
+      }
+      .tp-agent-ok {
+        color: var(--tp-agent-ok);
+      }
+      .tp-agent-hl {
+        background: var(--tp-agent-hl-bg);
+        box-shadow: inset 2px 0 0 var(--tp-agent-hl-bar);
+      }
+      .tp-agent-code {
+        list-style: none;
+        counter-reset: line;
+      }
+      .tp-agent-code .tp-agent-line {
+        counter-increment: line;
+        padding-left: 14px;
+      }
+      .tp-agent-code .tp-agent-line::before {
+        content: counter(line) / '';
+        display: inline-block;
+        width: 2ch;
+        margin-right: 18px;
+        text-align: right;
+        color: #5c5650;
+      }
+      .tp-agent-ci {
+        border-top: 1px solid rgba(255, 255, 255, 0.07);
+      }
+      .tp-agent-ci .tp-agent-scroll {
+        padding: 16px 0 20px;
+      }
+      .tp-agent-ci .tp-code-filename {
+        margin-left: 0;
+        color: var(--tp-agent-dim);
+      }
+      .tp-agent-strong {
+        color: #ece8e3;
+        font-weight: 600;
+      }
+
       .tp-agent-points {
-        margin: 24px 0 32px;
-        border-top: 1px solid var(--tp-border);
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 48px;
+        margin-top: 56px;
       }
       .tp-agent-point {
-        padding: 20px 0;
-        border-bottom: 1px solid var(--tp-border);
+        padding-top: 24px;
+        border-top: 1px solid var(--tp-border);
       }
-      .tp-agent-point .tp-three-title {
-        margin-bottom: 6px;
+      .tp-agent-point-title {
+        font-size: 18px;
+        font-weight: 500;
+        letter-spacing: -0.02em;
+        line-height: 1.3;
+        margin-bottom: 10px;
       }
-      .tp-agent-transcript {
-        font-size: 11.5px;
-        white-space: pre-wrap;
-        overflow-wrap: anywhere;
+      .tp-agent-point-body {
+        font-size: 15px;
+        color: var(--tp-ink-2);
+        line-height: 1.7;
       }
 
       /* ─── 4. Three things ─── */
@@ -1777,10 +2072,36 @@ const threeThings = [
       }
 
       /* ─── Responsive ─── */
-      @media (max-width: 900px) {
-        .tp-agent-grid {
+      @media (max-width: 1100px) {
+        .tp-agent-header {
+          flex-direction: column;
+          align-items: flex-start;
+          gap: 20px;
+          margin-bottom: 40px;
+        }
+        .tp-agent-intro {
+          max-width: 560px;
+        }
+        .tp-agent-window {
           grid-template-columns: 1fr;
-          gap: 40px;
+        }
+        .tp-agent-file {
+          border-left: none;
+          border-top: 1px solid rgba(255, 255, 255, 0.07);
+        }
+      }
+
+      @media (max-width: 900px) {
+        .tp-agent-points {
+          grid-template-columns: 1fr;
+          gap: 0;
+          margin-top: 40px;
+        }
+        .tp-agent-point {
+          padding: 24px 0;
+        }
+        .tp-agent-point:last-child {
+          padding-bottom: 0;
         }
         .tp-container {
           padding: 0 24px;
@@ -1853,8 +2174,15 @@ const threeThings = [
         .tp-agent {
           padding: 64px 0 72px;
         }
-        .tp-agent-transcript {
-          white-space: pre;
+        .tp-agent-lines {
+          font-size: 12px;
+        }
+        .tp-agent-call,
+        .tp-agent-line {
+          padding: 0 18px;
+        }
+        .tp-agent-result {
+          margin-left: 18px;
         }
         /* Collapse the nav into a hamburger dropdown under the sticky header */
         .tp-nav-toggle {
