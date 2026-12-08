@@ -1,6 +1,6 @@
 {
   "name": "@tapsmith/react-native",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "In-app reset hooks for Tapsmith — fast, acknowledged in-process app resets in React Native / Expo test builds",
   "type": "module",
   "main": "dist/index.js",
