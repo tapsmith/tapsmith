@@ -15,6 +15,7 @@
     "format:check": "prettier --check .",
     "format": "prettier --write .",
     "knip": "knip",
+    "test": "node --test 'analytics/*.test.mjs'",
     "astro": "astro",
     "sync-promo": "node scripts/sync-promo.mjs"
   },
