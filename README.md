@@ -23,7 +23,7 @@ the trace viewer) and rebuilds them for real devices, emulators and simulators.
 
 </div>
 
-https://github.com/user-attachments/assets/fa414fc1-c21e-4760-a12a-e0ddff0c5287
+https://github.com/user-attachments/assets/8ffe4c93-5ac2-4a05-b9c6-65206d113268
 
 ---
 
