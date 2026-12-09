@@ -1,5 +1,11 @@
 # Promo video pipeline
 
+> **The published video is now the 85-second film in [`film/`](film/README.md)**,
+> which `.github/workflows/promo-video.yml` renders. This page documents the
+> earlier `comp.html` cut, kept for its recording scripts (`record-*.mjs`,
+> `build-clips.py`), the path-patch tooling and the screenshot tools that the
+> film still uses.
+
 Generates `tapsmith-promo.mp4` — a ~132s promotional video (1080p30, voiceover,
 music, real screen recordings of UI mode, the locator playground, a two-device
 run and the trace viewer, plus synthetic scenes: a YAML-flow -> TypeScript

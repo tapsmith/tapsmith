@@ -1,14 +1,17 @@
 name: Promo Video
 
-# Renders tools/promo/comp.html frame-by-frame in headless Chrome, assembles
-# the mp4 with the committed voiceover + a regenerated music bed, runs the
-# SOURCE-row leak sweep, and uploads the result as a workflow artifact. With
-# `publish: true` it also replaces the mp4 on the rolling `promo-video` release
-# (what the website fetches at build time) and redeploys the site.
+# Renders the promo film (tools/promo/film/index.html) frame by frame in
+# headless Chrome, synthesizes its score, mixes in the committed voiceover and
+# uploads the result as a workflow artifact. With `publish: true` it renders at
+# full quality, replaces the mp4 on the rolling `promo-video` release (what the
+# website fetches at build time) and redeploys the site. Pull requests get a
+# quick draft render (one sub-frame, no supersampling) to check the pipeline.
 #
-# Screen recordings (clip-*.mp4) are committed; they need simulators and are
-# re-recorded locally (see tools/promo/README.md). Voiceover mp3s are committed
-# too (ElevenLabs TTS needs an API key and is not reproducible enough to regenerate blindly).
+# Screen recordings (film/clips/*.mp4) are committed; they need simulators and
+# are re-recorded locally (see tools/promo/README.md). Voiceover segments
+# (vo/seg*.wav) are committed too: TTS needs an API key and is not
+# reproducible enough to regenerate blindly. The UI-mode path patches are
+# applied by the film itself (film/engine.js, from patch-table.js).
 on:
   workflow_dispatch:
     inputs:
@@ -40,7 +43,9 @@ jobs:
   render:
     name: Render & assemble
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # The full render takes ~15 min on an M1 Max; software WebGL on a 4-core
+    # runner is several times slower.
+    timeout-minutes: ${{ inputs.publish && 330 || 60 }}
     defaults:
       run:
         working-directory: tools/promo
@@ -55,12 +60,12 @@ jobs:
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
-          python-version: '3.15'
+          python-version: '3.14'
 
       - name: Install dependencies
         run: |
           npm ci
-          python3 -m pip install --quiet numpy
+          python3 -m pip install --quiet numpy scipy soundfile
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
           ffmpeg -version | head -1
 
@@ -71,20 +76,27 @@ jobs:
           echo "$out"
           echo "path=$(echo "$out" | tail -1 | awk '{print $2}')" >> "$GITHUB_OUTPUT"
 
-      - name: Music bed
-        run: python3 synth-music.py
+      - name: Cue sheet and score
+        env:
+          CHROME_PATH: ${{ steps.chrome.outputs.path }}
+        run: |
+          node film/render.mjs cues
+          python3 film/score.py
 
       - name: Render frames
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.path }}
-        run: node render-comp.mjs full 2
-
-      - name: Leak sweep (no real filesystem paths in the UI-mode scenes)
-        run: python3 sweep-s3.py
+          QUALITY: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish) && 'full' || 'draft' }}
+        run: |
+          if [ "$QUALITY" = full ]; then
+            node film/render.mjs full --workers 4
+          else
+            node film/render.mjs full --workers 4 --sub 1 --dsf 1
+          fi
 
       - name: Assemble
         run: |
-          ./assemble.sh
+          film/assemble.sh
           ffmpeg -v error -i tapsmith-promo.mp4 -c:v libx264 -crf 24 -preset slow -pix_fmt yuv420p \
             -c:a aac -b:a 128k -movflags +faststart promo.mp4
           ls -la tapsmith-promo.mp4 promo.mp4
@@ -92,7 +104,7 @@ jobs:
       - name: QC stills
         env:
           CHROME_PATH: ${{ steps.chrome.outputs.path }}
-        run: node render-comp.mjs probe
+        run: node film/render.mjs probe 6 14 24 34 44 56 68 80
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -100,7 +112,7 @@ jobs:
           path: |
             tools/promo/tapsmith-promo.mp4
             tools/promo/promo.mp4
-            tools/promo/probe-*.jpg
+            tools/promo/film/probe/*.jpg
           retention-days: 30
 
       - name: Publish to the promo-video release
