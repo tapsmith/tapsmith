@@ -34,4 +34,41 @@ This runs automatically as part of `npm run dev` and `npm run build`. Do not edi
 
 ## Deployment
 
-Deployed to Cloudflare Pages automatically on `v*` tag push. Can also be triggered manually via the "Deploy Website" workflow in GitHub Actions.
+Deployed to Cloudflare Pages by the "Deploy Website" workflow (`deploy-website.yml`). It runs when a release is published (`release.yml` starts it) and when the promo video is published, and can be run by hand from GitHub Actions. A merge to `main` alone does not deploy.
+
+Every PR that changes `website/` or `docs/` gets a preview deployment (`preview-website.yml`), linked in a PR comment.
+
+`wrangler.toml` holds the Pages project's settings, including its bindings.
+
+## Analytics
+
+`functions/_middleware.ts` logs each HTML page view to [Workers Analytics Engine](https://developers.cloudflare.com/analytics/analytics-engine/). It runs on the server, so ad and tracker blockers don't hide visits as they do from Cloudflare Web Analytics' browser script. Requests under `/_astro/` and `/pagefind/`, and for images, video, `.xml` and `.txt` files, skip it (`public/_routes.json`), so they don't use up the daily Functions request allowance. Every other response that isn't an HTML page is ignored by the middleware.
+
+Each page view is one row in the `tapsmith_site_pageviews` dataset (PR previews write to `tapsmith_site_pageviews_preview`):
+
+| Column    | Holds                                                                                                                             |
+| :-------- | :-------------------------------------------------------------------------------------------------------------------------------- |
+| `blob1`   | Host (`tapsmith.dev`, `www.tapsmith.dev`)                                                                                         |
+| `blob2`   | Path                                                                                                                              |
+| `blob3`   | Referrer host only, empty when there is none                                                                                      |
+| `blob4`   | Country code                                                                                                                      |
+| `blob5`   | `browser` or `bot` ([isbot](https://github.com/omrilotan/isbot)'s list, or no user agent)                                         |
+| `blob6`   | HTTP status, so a 404 shows a broken inbound link                                                                                 |
+| `blob7`   | `utm_source` query parameter, if any                                                                                              |
+| `blob8`   | `Sec-Purpose` header (`prefetch`, `prefetch;prerender`) when the browser loaded the page before the visitor opened it, else empty |
+| `double1` | Always 1                                                                                                                          |
+
+No IP address, full user agent or cookie is kept. The logic is in `analytics/pageview.ts` and tested by `npm test`.
+
+Query it with the [SQL API](https://developers.cloudflare.com/analytics/analytics-engine/sql-api/), using an API token with the Account Analytics Read permission. Analytics Engine samples at high volume, so count with `SUM(_sample_interval)`, not `COUNT()`. Referrers of human page views over the last 7 days:
+
+```bash
+curl "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/analytics_engine/sql" \
+  --header "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+  --data "SELECT blob3 AS referrer, SUM(_sample_interval) AS views
+          FROM tapsmith_site_pageviews
+          WHERE blob5 = 'browser' AND timestamp > NOW() - INTERVAL '7' DAY
+          GROUP BY referrer ORDER BY views DESC"
+```
+
+Rows are kept for 3 months.

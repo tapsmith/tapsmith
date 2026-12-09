@@ -15,6 +15,7 @@
     "format:check": "prettier --check .",
     "format": "prettier --write .",
     "knip": "knip",
+    "test": "node --test 'analytics/*.test.mjs'",
     "astro": "astro",
     "sync-promo": "node scripts/sync-promo.mjs"
   },
@@ -22,6 +23,7 @@
     "@astrojs/starlight": "^0.42.6",
     "@tailwindcss/vite": "^4.3.0",
     "astro": "^7.3.8",
+    "isbot": "^5.2.5",
     "sharp": "^0.35.0",
     "starlight-image-zoom": "^0.16.1",
     "starlight-links-validator": "^0.27.0",

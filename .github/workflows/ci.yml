@@ -280,6 +280,9 @@ jobs:
       - name: Unused code check (knip)
         run: npm run knip
 
+      - name: Unit tests (page view analytics)
+        run: npm test
+
       - name: Build (includes doc sync + link validation)
         run: npm run build
 

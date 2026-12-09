@@ -24,3 +24,6 @@ pnpm-debug.log*
 public/promo.mp4
 # written by scripts/sync-promo.mjs at build time
 src/promo-version.json
+
+# local state from `wrangler pages dev`
+.wrangler/

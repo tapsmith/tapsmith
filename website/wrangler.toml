@@ -1,0 +1,17 @@
+# Cloudflare Pages config for the `tapsmith` project (tapsmith.dev). `wrangler pages deploy`
+# reads it from this folder, in deploy-website.yml and preview-website.yml. Once this file
+# exists it is the source of truth for the project's settings: bindings set in the
+# dashboard are replaced by what is here on the next deploy.
+name = "tapsmith"
+pages_build_output_dir = "./dist"
+compatibility_date = "2026-05-20"
+
+# Page views, written by functions/_middleware.ts (see README.md#analytics).
+[[analytics_engine_datasets]]
+binding = "PAGEVIEWS"
+dataset = "tapsmith_site_pageviews"
+
+# PR previews write to their own dataset, so they never count as site traffic.
+[[env.preview.analytics_engine_datasets]]
+binding = "PAGEVIEWS"
+dataset = "tapsmith_site_pageviews_preview"
