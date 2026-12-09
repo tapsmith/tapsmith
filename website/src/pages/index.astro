@@ -1,5 +1,6 @@
 ---
 import '../styles/global.css'
+import { createHash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Code } from 'astro:components'
@@ -91,6 +92,12 @@ const promoVersion: string | null = existsSync(promoVersionFile)
   ? (JSON.parse(readFileSync(promoVersionFile, 'utf8')).v ?? null)
   : null
 const promoSrc = promoVersion ? `/promo.mp4?v=${promoVersion}` : '/promo.mp4'
+// The poster is committed, so hash it here: a new cut's poster then gets a URL
+// that no browser or CDN has cached (public/ is served with a four-hour max-age).
+const posterFile = resolve(process.cwd(), 'public', 'promo-poster.jpg')
+const promoPoster = existsSync(posterFile)
+  ? `/promo-poster.jpg?v=${createHash('md5').update(readFileSync(posterFile)).digest('hex').slice(0, 10)}`
+  : '/promo-poster.jpg'
 
 // GitHub mark (octicon), used inline next to the GitHub links
 const githubMark =
@@ -508,7 +515,7 @@ const threeThings = [
           <video
             class="tp-demo-video"
             src={promoSrc}
-            poster="/promo-poster.jpg"
+            poster={promoPoster}
             controls
             preload="metadata"
             playsinline></video>
