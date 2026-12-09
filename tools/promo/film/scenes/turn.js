@@ -12,7 +12,7 @@
   const SUBW = ['playwright', 'testing', 'to', 'ios', 'and', 'android'].map((w) => W('2a', w));
   // start pose per piece: x, y, z, rotX, rotY, rotZ
   const START = [[-760, -420, -1300, 70, -160, -40], [-640, 520, -1100, -80, 120, 60], [900, 260, -1200, 40, 200, -90]];
-  const LOCK_X = -440;                            // mark's x in the final lockup
+  const GAP = 34;                                 // mark to wordmark
   ARR.forEach((a, i) => cue(a, 'shard', { i, gain: 0.5 + 0.15 * i }));
   cue(BEAT - 1.4, 'swell', { dur: 1.4, gain: 0.9 });
   cue(BEAT, 'impact', { gain: 1.0 });
@@ -62,9 +62,11 @@
     });
     // the lockup: mark slides left, wordmark wipes out from behind it
     const lk = EP(t, BEAT + 0.12, BEAT + 0.85, 'expo.inOut');
-    const mx = LOCK_X * lk;
+    // centre the finished lockup (mark + gap + wordmark) on the frame
+    const lockX = MW / 2 - (MW + GAP + word.offsetWidth) / 2;
+    const mx = lockX * lk;
     tf(mark, `translate3d(${mx}px, 0, 0) scale(${1 + 0.06 * Math.exp(-Math.max(0, t - BEAT) * 7) * (t >= BEAT ? 1 : 0)})`);
-    const wl = mx + MW / 2 + 34;
+    const wl = mx + MW / 2 + GAP;
     css(wmask, { left: `${wl}px`, width: `${1250 * lk}px` });
     tf(word, `translateX(${(1 - lk) * -260}px)`);
     op(wmask, lk > 0 ? 1 : 0);
