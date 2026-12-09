@@ -6,18 +6,7 @@ This guide walks you through installing Tapsmith, writing your first test, and r
 
 You need **Node.js 22+**, plus ADB and an emulator or device for Android, or Xcode 15+ for iOS (details in [Prerequisites](#prerequisites)).
 
-**1. Build your app.** Tapsmith tests a build of your app; it doesn't build it for you. For example, from a native project's root:
-
-```bash
-# Android
-./gradlew assembleDebug
-
-# iOS Simulator
-xcodebuild -project MyApp.xcodeproj -scheme MyApp \
-  -configuration Debug -sdk iphonesimulator -derivedDataPath build build
-```
-
-React Native, Expo and Flutter apps build differently: see [Build the app under test](#build-the-app-under-test).
+**1. Build your app.** Tapsmith installs and tests a build of your app; it doesn't build it for you. It needs an `.apk` for Android, or a `.app` built for the iOS Simulator. Build one the way you already do, and the setup wizard in step 2 finds it in the project (or enter its path if it is somewhere else). [Build the app under test](#build-the-app-under-test) has the commands for native, React Native, Expo and Flutter apps.
 
 **2. Install Tapsmith and run the setup wizard**, which finds your build and devices and writes `tapsmith.config.ts` and an example test. In a native or Flutter project that has no `package.json` yet, run `npm init -y` first, so Tapsmith installs into this project and not into a parent folder's:
 
