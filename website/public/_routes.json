@@ -1,5 +1,16 @@
 {
   "version": 1,
   "include": ["/*"],
-  "exclude": ["/_astro/*", "/pagefind/*"]
+  "exclude": [
+    "/_astro/*",
+    "/pagefind/*",
+    "/*.png",
+    "/*.jpg",
+    "/*.svg",
+    "/*.ico",
+    "/*.webp",
+    "/*.mp4",
+    "/*.xml",
+    "/*.txt"
+  ]
 }

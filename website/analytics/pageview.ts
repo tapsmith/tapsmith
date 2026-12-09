@@ -4,9 +4,12 @@
 // way they do from a browser script. Nothing that identifies a person is kept: no IP
 // address, no full user agent, no cookie, and only the referrer's host.
 
-/** One row in the dataset. Column order is fixed: queries name blob1…blob7. */
+import { isbot } from 'isbot'
+
+/** One row in the dataset. Column order is fixed: queries name blob1…blob8. */
 export interface PageviewDataPoint {
-  /** host, path, referrer host, country, agent ('browser' | 'bot'), HTTP status, utm_source */
+  /** host, path, referrer host, country, agent ('browser' | 'bot'), HTTP status, utm_source,
+   *  speculative-load marker (the `Sec-Purpose` header, empty for an ordinary visit) */
   blobs: string[]
   /** One per page view, so SUM(_sample_interval) counts page views. */
   doubles: number[]
@@ -14,13 +17,10 @@ export interface PageviewDataPoint {
   indexes: string[]
 }
 
-// Crawlers, link unfurlers, uptime checkers, HTTP libraries and headless browsers. A browser
-// user agent never contains these words; a missing user agent counts as a bot too.
-const BOT_USER_AGENT =
-  /bot\b|bot\/|crawl|spider|slurp|preview|scrape|fetch|monitor|check|scan|curl|wget|python|httpx|axios|node-fetch|undici|go-http|java\/|okhttp|headless|lighthouse|pagespeed|facebookexternalhit|embedly|whatsapp|bitly|feed|rss/i
-
+// isbot's maintained list covers crawlers, link unfurlers (Slack, Mastodon, Bluesky), AI
+// fetchers, HTTP libraries and headless browsers. A missing user agent counts as a bot too.
 export function agentKind(userAgent: string | null): 'browser' | 'bot' {
-  return !userAgent || BOT_USER_AGENT.test(userAgent) ? 'bot' : 'browser'
+  return !userAgent || isbot(userAgent) ? 'bot' : 'browser'
 }
 
 function refererHost(referer: string | null): string {
@@ -58,6 +58,9 @@ export function pageviewDataPoint(
       agentKind(request.headers.get('user-agent')),
       String(response.status),
       url.searchParams.get('utm_source') ?? '',
+      // Chrome prefetches or prerenders some pages before the visitor opens them, and sends no
+      // second request when they do. Keep those rows but mark them, so queries can choose.
+      (request.headers.get('sec-purpose') ?? '').slice(0, 100),
     ],
     doubles: [1],
     indexes: [url.host],

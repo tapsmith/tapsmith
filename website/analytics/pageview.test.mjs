@@ -35,6 +35,7 @@ describe('pageviewDataPoint', () => {
         'browser',
         '200',
         'newsletter',
+        '',
       ],
       doubles: [1],
       indexes: ['tapsmith.dev'],
@@ -68,6 +69,17 @@ describe('pageviewDataPoint', () => {
     )
   })
 
+  it('marks a page the browser prefetched or prerendered before the visitor opened it', () => {
+    for (const purpose of ['prefetch', 'prefetch;prerender']) {
+      const point = pageviewDataPoint(
+        get('https://tapsmith.dev/', { 'sec-purpose': purpose }),
+        html(),
+      )
+      assert.equal(point.blobs[7], purpose)
+      assert.equal(point.blobs[4], 'browser')
+    }
+  })
+
   it('skips responses that are not HTML pages', () => {
     for (const type of ['text/css', 'application/javascript', 'image/png', 'video/mp4']) {
       const response = new Response('', { headers: { 'content-type': type } })
@@ -95,6 +107,13 @@ describe('agentKind', () => {
       agentKind('Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0'),
       'browser',
     )
+    // A phone whose model name ends in "bot".
+    assert.equal(
+      agentKind(
+        'Mozilla/5.0 (Linux; Android 11; CUBOT X50) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
+      ),
+      'browser',
+    )
   })
 
   it('calls crawlers, unfurlers, scripts and a missing user agent bots', () => {
@@ -109,6 +128,12 @@ describe('agentKind', () => {
       'python-requests/2.32.3',
       'GPTBot/1.2',
       'ClaudeBot/1.0',
+      // Link previews and fetchers that carry none of the usual bot words.
+      'http.rb/5.1.1 (Mastodon/4.2.0; +https://mastodon.social/)',
+      'Mozilla/5.0 (compatible; Bluesky Cardyb/1.1; +mailto:support@bsky.app)',
+      'Iframely/1.3.1 (+https://iframely.com/docs/about)',
+      'Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Claude-User/1.0; +Claude-User@anthropic.com)',
+      'PostmanRuntime/7.39.0',
     ]) {
       assert.equal(agentKind(ua), 'bot', ua)
     }

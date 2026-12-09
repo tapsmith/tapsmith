@@ -42,20 +42,21 @@ Every PR that changes `website/` or `docs/` gets a preview deployment (`preview-
 
 ## Analytics
 
-`functions/_middleware.ts` logs each HTML page view to [Workers Analytics Engine](https://developers.cloudflare.com/analytics/analytics-engine/). It runs on the server, so ad and tracker blockers don't hide visits as they do from Cloudflare Web Analytics' browser script. Requests under `/_astro/` and `/pagefind/` skip it (`public/_routes.json`), and so does every response that isn't an HTML page.
+`functions/_middleware.ts` logs each HTML page view to [Workers Analytics Engine](https://developers.cloudflare.com/analytics/analytics-engine/). It runs on the server, so ad and tracker blockers don't hide visits as they do from Cloudflare Web Analytics' browser script. Requests under `/_astro/` and `/pagefind/`, and for images, video, `.xml` and `.txt` files, skip it (`public/_routes.json`), so they don't use up the daily Functions request allowance. Every other response that isn't an HTML page is ignored by the middleware.
 
 Each page view is one row in the `tapsmith_site_pageviews` dataset (PR previews write to `tapsmith_site_pageviews_preview`):
 
-| Column    | Holds                                                                     |
-| :-------- | :------------------------------------------------------------------------ |
-| `blob1`   | Host (`tapsmith.dev`, `www.tapsmith.dev`)                                 |
-| `blob2`   | Path                                                                      |
-| `blob3`   | Referrer host only, empty when there is none                              |
-| `blob4`   | Country code                                                              |
-| `blob5`   | `browser` or `bot` (crawlers, link unfurlers, scripts, headless browsers) |
-| `blob6`   | HTTP status, so a 404 shows a broken inbound link                         |
-| `blob7`   | `utm_source` query parameter, if any                                      |
-| `double1` | Always 1                                                                  |
+| Column    | Holds                                                                                                                             |
+| :-------- | :-------------------------------------------------------------------------------------------------------------------------------- |
+| `blob1`   | Host (`tapsmith.dev`, `www.tapsmith.dev`)                                                                                         |
+| `blob2`   | Path                                                                                                                              |
+| `blob3`   | Referrer host only, empty when there is none                                                                                      |
+| `blob4`   | Country code                                                                                                                      |
+| `blob5`   | `browser` or `bot` ([isbot](https://github.com/omrilotan/isbot)'s list, or no user agent)                                         |
+| `blob6`   | HTTP status, so a 404 shows a broken inbound link                                                                                 |
+| `blob7`   | `utm_source` query parameter, if any                                                                                              |
+| `blob8`   | `Sec-Purpose` header (`prefetch`, `prefetch;prerender`) when the browser loaded the page before the visitor opened it, else empty |
+| `double1` | Always 1                                                                                                                          |
 
 No IP address, full user agent or cookie is kept. The logic is in `analytics/pageview.ts` and tested by `npm test`.
 
