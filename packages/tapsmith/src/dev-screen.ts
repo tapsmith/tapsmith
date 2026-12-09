@@ -84,7 +84,7 @@ export function devClientScreen(hierarchyXml: string): DevClientScreen | undefin
 }
 
 /** The getting-started section on Debug and development builds that load from Metro. */
-export const GETTING_STARTED_DEV_CLIENT = 'https://tapsmith.dev/getting-started/#debug-and-dev-client-builds-with-metro';
+export const METRO_DEV_CLIENT_DOCS = 'https://tapsmith.dev/guides/react-native/#debug-and-dev-client-builds-with-metro';
 
 /**
  * What a locator's not-found error says when the app is on an error screen
@@ -97,11 +97,11 @@ export function devScreenMissHint(screen: DevClientScreen | undefined): string {
     return 'The app is on React Native\'s red "Unable to load script" screen: it is a Debug build that could not load its '
       + 'JavaScript from Metro, so none of its own screens is drawn. Start Metro in the app\'s folder (`npx expo start`, or '
       + '`npx react-native start`) and keep it running while the tests run, or test a Release build, which carries its '
-      + `JavaScript. See ${GETTING_STARTED_DEV_CLIENT}`;
+      + `JavaScript. See ${METRO_DEV_CLIENT_DOCS}`;
   }
   if (screen === 'load-error') {
     return 'The app is showing a load error instead of its own screens: its JavaScript did not load from Metro. '
-      + `Check the Metro terminal for a bundling error. See ${GETTING_STARTED_DEV_CLIENT}`;
+      + `Check the Metro terminal for a bundling error. See ${METRO_DEV_CLIENT_DOCS}`;
   }
   return '';
 }

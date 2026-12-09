@@ -10,7 +10,7 @@ import { isTestEndedError } from './attempt-fence.js';
 import { withActionProgress, type ActionProgressHandle } from './action-progress.js';
 import { appDependsOn, appDependsOnTapsmithHooks } from './init-detect.js';
 import { devClientLaunchUrl, devClientScheme, devServerPorts, devServerRouteHint, devServerUrlForDevice, findDevServer, inspectDevBuild, reverseDevServerPort, type DevServerFetch, type HostAdb } from './dev-client.js';
-import { devClientScreen, GETTING_STARTED_DEV_CLIENT, type DevClientScreen } from './dev-screen.js';
+import { devClientScreen, METRO_DEV_CLIENT_DOCS, type DevClientScreen } from './dev-screen.js';
 
 type SessionDevice = Pick<Device, '_sessionLaunches' | 'startAgent' | 'terminateApp' | 'launchApp' | 'restartApp' | 'waitForIdle' | 'currentPackage' | 'getByText' | 'locator' | 'pressBack' | 'clearAppData' | 'restoreAppState' | 'openDeepLink' | 'getAppState' | '_resetApp'>
 type SessionClient = Pick<TapsmithGrpcClient, 'ping' | 'getUiHierarchy' | 'takeSystemDialogEvents' | 'waitForAppReady'>
@@ -2020,13 +2020,13 @@ function devServerError(pkg: string, screen: DevClientScreen, why: string, metro
       : screen === 'load-error'
         ? 'could not load its JavaScript'
         : 'is a React Native Debug build and could not load its JavaScript from Metro (React Native\'s red "Unable to load script" / "No bundle URL present" screen)';
-  if (metro === 'unreachable') return new Error(`${pkg} ${where}: ${why} See ${GETTING_STARTED_DEV_CLIENT}`);
+  if (metro === 'unreachable') return new Error(`${pkg} ${where}: ${why} See ${METRO_DEV_CLIENT_DOCS}`);
   return new Error(
     metro === 'answers'
-      ? `${pkg} ${where}: ${why}, although Metro answers this machine. Check the Metro terminal for a bundling error. See ${GETTING_STARTED_DEV_CLIENT}`
+      ? `${pkg} ${where}: ${why}, although Metro answers this machine. Check the Metro terminal for a bundling error. See ${METRO_DEV_CLIENT_DOCS}`
       : `${pkg} ${where}: ${why}. A Debug build loads the app from the Metro dev server: start it in the app's folder `
     + '(`npx expo start`, or `npx react-native start`) and keep it running while the tests run, or test a Release build, '
-    + `which carries its JavaScript. See ${GETTING_STARTED_DEV_CLIENT}`,
+    + `which carries its JavaScript. See ${METRO_DEV_CLIENT_DOCS}`,
   );
 }
 
@@ -2229,7 +2229,7 @@ async function leaveDevScreens(
           // Unless it is not there: Expo's error screen can crash on a bundle
           // that does not compile.
           if (links > 0 && ctx.config.platform !== 'ios' && await ctx.device.currentPackage() !== pkg) {
-            throw new Error(`${pkg} is an Expo development build and closed while loading from Metro (${target!.serverUrl}). Check the Metro terminal for a bundling error. See ${GETTING_STARTED_DEV_CLIENT}`);
+            throw new Error(`${pkg} is an Expo development build and closed while loading from Metro (${target!.serverUrl}). Check the Metro terminal for a bundling error. See ${METRO_DEV_CLIENT_DOCS}`);
           }
           return;
         }
@@ -2297,7 +2297,7 @@ function devBundleTimeout(pkg: string, kind: 'dev-client' | 'metro', screen: Dev
     `${pkg} is ${kind === 'metro' ? 'a React Native Debug build' : 'an Expo development build'}`
     + `${serverUrl ? `: Tapsmith pointed it at Metro (${serverUrl}), but` : ', and'} after `
     + `${Math.round(DEV_BUNDLE_LOAD_TIMEOUT_MS / 1000)} s it still showed ${screen ? shows[screen] : 'no app content'}. `
-    + `Check the Metro terminal for a bundling error. See ${GETTING_STARTED_DEV_CLIENT}`,
+    + `Check the Metro terminal for a bundling error. See ${METRO_DEV_CLIENT_DOCS}`,
   );
 }
 

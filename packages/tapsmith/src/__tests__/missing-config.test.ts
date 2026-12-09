@@ -112,7 +112,7 @@ describe('missingConfigFix()', () => {
     expect(fix('npx tapsmith', false)).toMatch(/^Run: .*\n/);
   });
 
-  const METRO = 'https://tapsmith.dev/getting-started/#debug-and-dev-client-builds-with-metro';
+  const METRO = 'https://tapsmith.dev/guides/react-native/#debug-and-dev-client-builds-with-metro';
 
   it('offers a dev-client project its Debug build and a Release one, and runs init once a Debug one is found', () => {
     expo();
