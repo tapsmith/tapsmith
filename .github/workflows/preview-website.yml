@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - 'website/**'
+      # The docs pages are copied from docs/ at build time (website/scripts/sync-docs.mjs).
+      - 'docs/**'
       - '.github/workflows/preview-website.yml'
 
 concurrency:

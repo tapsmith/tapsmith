@@ -33,7 +33,7 @@ describe('checkExpoGo', () => {
     expect(notice.message).toBe('host.exp.exponent is Expo Go, which opens its own home screen, not your project: it runs your JavaScript '
       + 'inside Expo\'s app, so locators for your screens find nothing until the test opens the project with '
       + 'device.openDeepLink(\'exp://<your computer\'s LAN IP>:8081\'). Recommended: test a build of your app instead, with '
-      + '`apk` set to it and `package` to its applicationId. https://tapsmith.dev/getting-started/#react-native-and-expo');
+      + '`apk` set to it and `package` to its applicationId. https://tapsmith.dev/guides/react-native/#expo-go');
     // MCP clips each warning line at 500 characters.
     expect(notice.message.length).toBeLessThan(500);
   });

@@ -513,6 +513,16 @@ Error: Tapsmith was loaded without `import.meta.dirname`, so it cannot locate it
 2. If you register tsx yourself (for example `node --import tsx`), upgrade it (4.21.1 and later handle this)
 3. Or add `"type": "module"` to your `package.json`
 
+### Tests don't see your app changes
+
+Tapsmith tests the build your config names (`apk` or `app`), not your source code, so a change reaches the tests only after a rebuild ([After you change the app](getting-started.md#after-you-change-the-app)). When files in the app's project are newer than the build, Tapsmith says so: `tapsmith test` prints a warning before the run, UI mode shows a notice before each run, watch and MCP runs add a warning to a test result, and a test that fails in that state says so in its error:
+
+```text
+⚠ src/app/todos.tsx changed after app-release.apk was built. Tapsmith tests the installed build, not your source: rebuild the app to test the change.
+```
+
+The check compares modification times: it looks at the app's project folder (the one above the build's `android/` or `ios/` folder, the Kotlin Multiplatform project around an `iosApp/`, or the native project the build is in), skipping `node_modules`, build output and folders whose names start with a dot, and leaves out Tapsmith's test files and the helper modules they import (screen objects, fixtures), and native and Flutter test folders. A module a test imports counts as a helper when it sits in a top-level folder that holds test files (`tests/`, `e2e/`), or when none of your app's own JavaScript or TypeScript imports it, as with a `screens/` folder only the tests use. Tapsmith reads the app's imports for this and gives up after a few seconds, or when a file in the app does not parse (a Flow-typed `.js` file) or imports something that does not resolve; a helper that a stray file in your test folder imports without any test importing that file counts as app code too. Such a helper then counts as app code and an edit to it warns. In the other direction, a module that only a route file or an alias unknown to the TypeScript config reaches counts as a helper, so an edit to it does not warn. A module the app imports too, such as shared test ids, is app code: editing it still needs a rebuild. A file saved since the build is not counted when Tapsmith knows its content is what the build was made from: it remembers each file's content from a run made before you changed it (in `~/.tapsmith/stale-build/`), and after you switch git branches and back it compares the file with the commit you built from. If a warning remains after a rebuild that found nothing to rebuild, the files were saved without a change Tapsmith could see: a clean build, or touching the build file, clears it. It counts JavaScript, TypeScript and the JSON, images and fonts the bundle embeds only when the build has its JavaScript bundled in (a Release build). Native sources, Android resources, assets and Gradle files, iOS storyboards, property lists, strings, build settings, asset catalogs and the `Podfile`, a Flutter app's `pubspec.yaml` and `assets/`, and `app.json` or `app.config.*` always count. A build in Xcode's DerivedData is checked against the project Xcode built it from. A build kept in a separate test project (a downloaded APK beside your tests) is not checked. It is skipped in CI, where the pipeline builds the app from the same checkout.
+
 ## Debugging Locators
 
 When a test fails because an element was not found, the next step is usually figuring out _what elements are actually on screen_ and _what locators would match them_.
@@ -740,7 +750,9 @@ The checks cover:
 - **iOS:** Xcode, simulators, xctestrun file (macOS only)
 - **Network Capture:** MITM CA certificate, AVD system image compatibility (Google Play images can't capture HTTPS — see [Android emulator image requirements](network.md#android-emulator-image-requirements)), mitmproxy installation, Network Extension status, and a macOS system proxy left behind by an exited daemon (with the command to clear it)
 
-Exit code is 0 when all checks pass (warnings are acceptable), 1 when any hard error is found.
+The `No Android devices connected` warning only appears when a run needs a device someone else starts. When every Android project names an `avd` (and pins no `device`, with `launchEmulators` left on), Tapsmith launches that emulator itself, so the check passes with nothing running, once the Android emulator is installed and the AVD exists on the machine (if the AVD is missing, the warning names the `npx tapsmith create-avd` command that makes it).
+
+Exit code is 0 when all checks pass (warnings are acceptable), 1 when any hard error is found. `tapsmith doctor --json` prints the same checks for scripts and AI agents, with a `fix` field wherever there is one.
 
 ## Stepping Through Tests
 

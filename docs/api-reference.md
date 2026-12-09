@@ -396,7 +396,7 @@ await device.launchApp("com.example.myapp", { waitForIdle: false }); // return i
 - `clearData?` — clear all app data before launching (default: `false`). On an iOS simulator this clears the data container and `UserDefaults` but, unlike [`clearAppData`](#deviceclearappdatapackagename-string-promisevoid), keeps the keychain and privacy permissions
 - `waitForIdle?` — wait for the app to draw its first screen after launch (default: `true`), up to 10 seconds. The first screen is the first text or accessibility label the app shows (on iOS, also an image or a control). A screen without any (an image-only splash on Android, a canvas, a game) also counts once it has stayed unchanged for half a second, from a second after the launch. On iOS that includes an empty screen, which XCTest cannot tell from a custom-drawn one; on Android, an Activity that has drawn nothing yet keeps waiting. In a React Native app a still screen never ends the wait, only content does: while its JavaScript loads it can show a native splash image, or a bare screen, that is just as still. A system permission prompt over the app counts as drawn, and an app that draws nothing in that time is handed back as it is, without an error. On Android, if the Tapsmith agent on the device stops answering during the wait, the launch fails with the agent's error. Like `page.goto()` waiting for `load` rather than for the network to go quiet: a screen that keeps animating (a spinner, a looping splash) doesn't hold the launch. Assert on what the test needs next; actions and assertions wait for their own targets
 
-For [an Expo development build](getting-started.md#debug-and-dev-client-builds-with-metro), the launch also connects the app to Metro when it opens on the dev launcher or the dev menu, and throws if it cannot. `waitForIdle: false` skips this.
+For [an Expo development build](react-native.md#debug-and-dev-client-builds-with-metro), the launch also connects the app to Metro when it opens on the dev launcher or the dev menu, and throws if it cannot. `waitForIdle: false` skips this.
 
 ### `device.openDeepLink(uri: string, options?: OpenDeepLinkOptions): Promise<void>`
 
@@ -419,7 +419,7 @@ delivery) whenever possible. On iOS simulators, if warm delivery does not
 reach its destination within a bounded window, Tapsmith automatically falls
 back to a cold relaunch with the URL.
 
-[An Expo development build](getting-started.md#debug-and-dev-client-builds-with-metro) that the
+[An Expo development build](react-native.md#debug-and-dev-client-builds-with-metro) that the
 link starts opens on its dev launcher. Tapsmith then connects it to Metro and
 delivers the link again, and throws if it cannot reach Metro.
 
@@ -520,7 +520,7 @@ await device.resetApp({ target: "/settings" })                 // warm reset lan
 | `targetReached` | `boolean` | The app ended on `target`: an in-app reset was acknowledged on that route. `false` after a `restart`/`clear` rung (the app is at its launch route), and when the target screen hid the hooks marker, so the reset was confirmed on `/` instead |
 | `steps` | `{ name, durationMs, ok, detail? }[]` | Per-rung timings |
 
-When the reset relaunches [an Expo development build](getting-started.md#debug-and-dev-client-builds-with-metro), the app is connected to Metro before the call returns.
+When the reset relaunches [an Expo development build](react-native.md#debug-and-dev-client-builds-with-metro), the app is connected to Metro before the call returns.
 
 The call is recorded in the trace as a `resetApp` action whose detail line names the rung and reason. Throws when the ladder is exhausted (or `fallback: false` and the requested rung failed).
 
@@ -3134,11 +3134,16 @@ Before writing anything it checks it can write every file (and, before its setup
 
 **The wizard's questions**
 
-- **Builds.** It offers the app builds it finds in the project: any Gradle module's `build/outputs/apk/`, and any `*-iphonesimulator/` or `*-iphoneos/` products folder, searched in `android/` and `ios/` in a React Native project and from the root in a native one. With no build of the kind asked for (simulator or device) in the project, it offers this project's builds in Xcode's default DerivedData, marked as this Mac's only. A typed path must exist.
+- **Builds.** It offers the app builds it finds in the project: any Gradle module's `build/outputs/apk/`, and any `*-iphonesimulator/` or `*-iphoneos/` products folder, searched in `android/` and `ios/` in a React Native project and from the root in a native one. In a Flutter app (a `pubspec.yaml` with a `flutter:` section) it looks first where `flutter build` writes, `build/app/outputs/flutter-apk/` and `build/ios/iphonesimulator/` (or `build/ios/iphoneos/`). With no build of the kind asked for (simulator or device) in the project, it offers this project's builds in Xcode's default DerivedData, marked as this Mac's only. A typed path must exist.
 - **Platform.** The question defaults to one that can run here (Android needs ADB; iOS needs Xcode and a simulator), narrowed by the project's layout as `--platform` infers it below, and hints the ones that can't (`ADB not found` when neither PATH nor an Android SDK has adb; an SDK's adb counts, since Tapsmith uses it). The one platform that has a build is the default even when its toolchain hint shows (an APK built, adb off PATH).
 - **Skipping.** Every build, package and bundle ID question can be skipped: Enter at an empty one, or **Skip for now** where it offers a build or ID it found (a known ID is offered first, not typed in for you). With two platforms, one skipped entirely is left out of the config. Otherwise the config gets commented-out placeholders for what was skipped, and a next step names them. The same rule leaves out an iOS simulator or physical-device target set up with nothing beside one that is.
 - **Android devices.** It offers each running emulator first, selected (one another Tapsmith session is using is left out), then another emulator, whose AVD list marks the running ones, physical devices, or both.
 - **iOS simulators.** It offers every iOS simulator, with a booted one selected unless it has a custom name. Stock names such as `iPhone 16` come first, since a renamed simulator exists only on your Mac.
+- **iOS physical devices.** It runs a code-signing preflight, offers to build the device agent, and asks for your device-signed (`iphoneos`) `.app`. Choosing simulators and physical devices writes two projects, `ios` and `ios-device`, so `--project ios-device` runs on the device alone ([Running simulator and device together](ios-physical-devices.md#running-simulator-and-device-together)).
+- **Network capture.** Saying yes writes `trace: { mode: 'retain-on-failure' }` and lists the per-platform setup still to do. Mocking with [`device.route()`](network.md#prerequisites) needs no trace and no config either way, though it runs on the same proxy, so the platform setup still applies.
+- **iOS simulator agent.** With no simulator agent build found, it offers to build one now (about 30 seconds).
+- **Example test and `AGENTS.md`.** Each is optional. The example test checks only that the app from your config is in the foreground, so it passes whatever the app shows; add assertions on your app's first screen as your first real test.
+- **Workers.** It does not ask about them; see [Parallel Execution](parallel-and-sharding.md) to add them.
 
 The AVD and simulator defaults in the flag table below apply to the wizard's pre-selection too.
 

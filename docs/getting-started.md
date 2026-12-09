@@ -2,9 +2,41 @@
 
 This guide walks you through installing Tapsmith, writing your first test, and running it against an Android or iOS device/simulator.
 
-> **Setting up with a coding agent?** Once the app is built, run `npx tapsmith init --yes --json` rather than writing `tapsmith.config.ts` by hand: it also adds the Tapsmith section to `AGENTS.md` (alongside what is already there), and its `nextSteps` include the Tapsmith plugin install for the agent (the MCP server and a test-writing skill), which the agent should pass on to the user. [Using Tapsmith with AI coding agents](agents.md) has the whole loop: `doctor --json`, build the app, `init --yes --json`, `verify --json`.
+## Quick start
 
-> **Tapsmith requires Node.js 22 or newer.** Check with `node --version` before you install. On older Node, npm can install an old Tapsmith release whose commands don't match this guide (or fail with `No matching version found`).
+You need **Node.js 22+**, plus ADB and an emulator or device for Android, or Xcode 15+ for iOS (details in [Prerequisites](#prerequisites)).
+
+**1. Build your app.** Tapsmith installs and tests a build of your app; it doesn't build it for you. It needs an `.apk` for Android, or a `.app` built for the iOS Simulator. Build one the way you already do, and the setup wizard in step 2 finds it in the project (or enter its path if it is somewhere else). [Build the app under test](#build-the-app-under-test) has the commands for native, React Native, Expo and Flutter apps.
+
+**2. Install Tapsmith and run the setup wizard**, which finds your build and devices and writes `tapsmith.config.ts` and an example test. In a native or Flutter project that has no `package.json` yet, run `npm init -y` first, so Tapsmith installs into this project and not into a parent folder's:
+
+<!-- package-manager-tabs -->
+```bash
+npm install -D tapsmith
+# yarn add -D tapsmith
+# pnpm add -D tapsmith
+# bun add -D tapsmith
+```
+
+```bash
+npx tapsmith init      # interactive setup
+npx tapsmith doctor    # check the environment
+npx tapsmith verify    # run one real test end to end
+```
+
+Testing a React Native Debug build or an Expo development build? It loads your JavaScript from Metro, so start Metro (`npx expo start` or `npx react-native start`) and keep it running before `verify` and `test`.
+
+**3. Run your tests:**
+
+```bash
+npx tapsmith test
+```
+
+Or `npx tapsmith test --ui` to watch the device, step through each test and pick locators.
+
+The rest of this page covers each step in detail: [writing your first test](#write-your-first-test), [configuring by hand](#manual-configuration), and [package manager notes](#package-manager-notes), for an install that ends with a warning or error (pnpm 11 exits 1 even though Tapsmith installed).
+
+> **Setting up with a coding agent?** Once the app is built, run `npx tapsmith init --yes --json` rather than writing `tapsmith.config.ts` by hand: it also adds the Tapsmith section to `AGENTS.md` (alongside what is already there), and its `nextSteps` include the Tapsmith plugin install for the agent (the MCP server and a test-writing skill), which the agent should pass on to the user. [Using Tapsmith with AI coding agents](agents.md) has the whole loop: `doctor --json`, build the app, `init --yes --json`, `verify --json`.
 
 > **Moving an existing suite?** The migration guides map your current tool onto Tapsmith and port a test side by side: [from Maestro](migrating-from-maestro.md), [from Detox](migrating-from-detox.md) and [from Appium](migrating-from-appium.md).
 
@@ -12,7 +44,7 @@ This guide walks you through installing Tapsmith, writing your first test, and r
 
 Tapsmith runs on macOS and Linux. Android testing works on either; iOS testing needs a Mac. There is no Windows build.
 
-Before you begin, make sure you have the following installed:
+Before you begin, make sure you have the following installed. Check Node.js first: on a version older than 22, npm can install an old Tapsmith release whose commands don't match this guide (or fail with `No matching version found`).
 
 ### Android
 
@@ -86,7 +118,7 @@ Tapsmith installs and launches a build of your app; it does not build it for you
 - **iOS Simulator**: a `.app` built for the simulator (`-sdk iphonesimulator`, under a `…-iphonesimulator/` products folder).
 - **iOS physical device**: a `.app` built for `iphoneos` and code-signed for the device. Simulator and device builds are not interchangeable; see [iOS physical devices](./ios-physical-devices.md).
 
-`tapsmith init` recognises a React Native layout (`android/` and `ios/`) and a native one (a `settings.gradle` or `settings.gradle.kts` at the root, an `.xcodeproj` or `.xcworkspace` at the root or one folder down). It offers the builds it finds in any Gradle module's `build/outputs/apk/` and in any `*-iphonesimulator/` (or `*-iphoneos/`) products folder of the project (in `android/` and `ios/` in a React Native project, anywhere in a native one), such as `app/build/outputs/apk/debug/` or `build/Build/Products/Debug-iphonesimulator/`. In a Flutter app (a `pubspec.yaml` with a `flutter:` section) it first looks where `flutter build` writes: `build/app/outputs/flutter-apk/` and `build/ios/iphonesimulator/` (or `build/ios/iphoneos/`), and its hints give the `flutter build` command. When the project holds no simulator build (or, for a physical device, no device build), it also looks in Xcode's default DerivedData folder for this project's builds. A build anywhere else can still be used: enter its path.
+Build it to the paths the commands below write to, and `tapsmith init` finds it. A build anywhere else works too: enter its path in the wizard.
 
 ### Native projects
 
@@ -121,16 +153,12 @@ A React Native project keeps its native projects in `android/` and `ios/`, and n
 
 ### React Native and Expo
 
-Tapsmith tests either kind of React Native build ([React Native and Expo](react-native.md) covers
-supported versions, build variants, Hermes, over-the-air updates and Expo Go):
+A React Native project keeps its native projects in `android/` and `ios/`. Tapsmith tests either kind of build:
 
-- A **Debug** build (including an Expo development build with `expo-dev-client`) does not
-  contain your JavaScript: it loads it from the Metro dev server, so Metro must be running
-  while the tests run. It is the build you already develop with, which makes it the quick
-  way to write and iterate on tests locally. See
-  [Debug and dev-client builds with Metro](#debug-and-dev-client-builds-with-metro).
-- A **Release** build bundles the JavaScript into the app and runs on its own. Use one in
-  CI, where no Metro runs, and wherever you want runs that do not depend on a dev server:
+- A **Release** build bundles your JavaScript into the app and runs on its own. Use one in CI, and wherever you want runs that do not depend on a dev server.
+- A **Debug** build (including an Expo development build with `expo-dev-client`) loads your JavaScript from the Metro dev server, so Metro must be running while the tests run. It is the build you already develop with, which makes it the quick way to write tests locally: see [Debug and dev-client builds with Metro](#debug-and-dev-client-builds-with-metro) below.
+
+To make a Release build:
 
 ```bash
 # Android (the React Native template signs release builds with the debug keystore)
@@ -143,25 +171,11 @@ supported versions, build variants, Hermes, over-the-air updates and Expo Go):
 
 When a debug APK is also lying around, the wizard lists it first and `tapsmith init --yes` picks it over the release one: choose the release APK in the wizard, or pass `--apk android/app/build/outputs/apk/release/app-release.apk`.
 
-**Expo** projects have no `android/` or `ios/` folder until you generate them (`tapsmith init` recognises an Expo project and suggests these commands when it finds no build):
-
-- `npx expo prebuild` generates the native projects; then build them with the commands above.
-- `npx expo run:android --variant release` generates, builds and installs in one step, leaving the APK in `android/app/build/outputs/apk/release/`. `npx expo run:ios --configuration Release` does the same for iOS, but builds into Xcode's default DerivedData folder (the path above), where `tapsmith init` looks only when the project holds no simulator build: enter that path, or build with the `xcodebuild … -derivedDataPath build` command above after `expo prebuild`.
-- With EAS, use a build profile that produces simulator and installable builds, for example `"e2e": { "ios": { "simulator": true }, "android": { "buildType": "apk" } }` in `eas.json`, then `eas build --profile e2e --platform ios --local` (or download the build). An iOS simulator build arrives as a `.tar.gz`; extract it and point `app` at the `.app` inside.
-
-If the app mounts [`@tapsmith/react-native`](warm-reset.md), its reset hooks are on in Debug builds but switched off in Release builds unless you turn them on for your test build. In an Expo project, mount it with `enabled={__DEV__ || process.env.EXPO_PUBLIC_TAPSMITH_HOOKS === "1"}` and set `EXPO_PUBLIC_TAPSMITH_HOOKS=1` at build time. The check has to be in your app's code, because Expo inlines `EXPO_PUBLIC_*` variables only there, never inside `node_modules`. A bare React Native app does not inline that variable, so pass the hooks' `enabled` prop from a build-time flag of your own instead.
+**Expo** projects have no `android/` or `ios/` folder until you run `npx expo prebuild`; then build with the commands above. [Building an Expo app](react-native.md#building-an-expo-app) covers `npx expo run:android` and `run:ios`, EAS builds, and turning the [warm reset hooks](warm-reset.md) on in a Release build. The [React Native and Expo](react-native.md) guide also covers supported versions, build variants, Hermes, over-the-air updates and Expo Go.
 
 #### Debug and dev-client builds with Metro
 
-Start Metro in the app's folder and keep it running, then run Tapsmith from another
-terminal:
-
-```bash
-npx expo start          # or: npx react-native start
-npx tapsmith test       # or: npx tapsmith test --watch / --ui
-```
-
-Build the Debug app to a path inside the project:
+Build the Debug app to a path inside the project (an Expo project needs `npx expo prebuild` first):
 
 ```bash
 # Android: writes android/app/build/outputs/apk/debug/app-debug.apk
@@ -172,201 +186,15 @@ Build the Debug app to a path inside the project:
   -configuration Debug -sdk iphonesimulator -derivedDataPath build build)
 ```
 
-An Expo project without `android/` and `ios/` folders needs `npx expo prebuild` first. `npx expo run:android`
-does all of that on a running emulator or device and writes the same APK. `npx expo run:ios` alone does not write that `.app`: it builds into
-Xcode's DerivedData. On Expo SDK 56 and later, give it the output folder:
+Then start Metro in the app's folder and keep it running, before `tapsmith verify` or `tapsmith test`. Run Tapsmith from another terminal:
 
 ```bash
-npx expo run:ios --output ios/build/Build/Products/Debug-iphonesimulator
+npx expo start          # or: npx react-native start
+npx tapsmith verify     # once, after `tapsmith init`
+npx tapsmith test       # or: npx tapsmith test --watch / --ui
 ```
 
-Either way, the config names those builds:
-
-```ts
-// tapsmith.config.ts
-import { defineConfig } from "tapsmith";
-
-export default defineConfig({
-  projects: [
-    {
-      name: "android",
-      use: {
-        platform: "android",
-        apk: "android/app/build/outputs/apk/debug/app-debug.apk",
-        package: "com.example.myapp",
-      },
-    },
-    {
-      name: "ios",
-      use: {
-        platform: "ios",
-        app: "ios/build/Build/Products/Debug-iphonesimulator/MyApp.app",
-        package: "com.example.myapp",
-      },
-    },
-  ],
-});
-```
-
-For other ways to build, such as Xcode or EAS, see [Which build to name in the config](#which-build-to-name-in-the-config).
-
-Tests need nothing special. They start on your app, not on Expo's dev launcher:
-
-```ts
-// tests/home.test.ts
-import { test, expect } from "tapsmith";
-
-test("opens on the home screen", async ({ device }) => {
-  await expect(device.getByText("Welcome to Expo")).toBeVisible();
-});
-```
-
-An Expo development build opens on the dev launcher after every launch that follows a
-reset, because clearing the app also clears its list of recent servers. After each
-launch Tapsmith makes (at the start of a run, for a reset, and for a test's own
-`device.launchApp()` or `device.restartApp()`), it checks the screen. When the app is on
-the dev launcher or has the dev menu open, Tapsmith connects it to Metro the way
-`npx expo start` does: it opens the dev-client link
-(`exp+<slug>://expo-development-client/?url=…`) for the Metro server running this app,
-then waits for the app to draw. It looks for that server on ports 8081–8090 (or on
-`RCT_METRO_PORT` when you set it), and skips any Metro whose Expo config names a different
-app or project. The link also turns off the dev menu that opens at launch and, on Expo SDK 58
-and later, hides the floating tools button until the app is next restarted. Expo SDK 56 and the first releases
-of SDK 57 (`expo-dev-launcher` before 57.0.20) ignore that switch, so after a clear the menu still opens over
-the app. Tapsmith closes it by starting the app again with the link, which costs one more bundle load per
-cleared launch: set `showMenuAtLaunch` as below to avoid it. Tapsmith points a dev client on an Android emulator at
-Metro on `10.0.2.2`, the emulator's address for your machine. For a physical Android device, it runs `adb reverse`
-for the port. A physical iPhone connects to your Mac's network address, so it must be on the same network.
-
-A Debug build without `expo-dev-client` finds Metro by itself: React Native asks for it at `10.0.2.2:8081` on a stock
-emulator image, and at `localhost:8081` on a physical device and on other images. So when a test session starts such a
-build on Android, emulator or device, Tapsmith first runs `adb reverse tcp:8081 tcp:8081` (on `RCT_METRO_PORT` when you
-set it), as `npx react-native run-android` does. The forward stays in place after the run, as run-android's does. An MCP
-tool's own launch forwards the port only if the app shows the red screen below.
-
-Checked with Debug builds on Expo SDK 54 to 58 on an Android 16 emulator and iOS 26.1 and 26.4 simulators, and on bare
-React Native 0.88 on Android 11 (Google APIs) and Android 16 emulators, where the build finds Metro at `10.0.2.2`. The
-physical-device connections (`adb reverse`, the Mac's network address) have not been checked on hardware yet.
-
-If the app shows React Native's "Unable to load script" red screen, Tapsmith asks Metro on your machine. If no Metro
-answers, the run stops with an error that says so and how to start Metro. If Metro answers, Tapsmith launches the app
-once more; if the red screen comes back, the error says that Metro is running but the device cannot reach it, and what
-to check. On Android, one cause is an HTTP proxy left set on the device (`adb shell settings get global http_proxy`;
-`adb shell settings put global http_proxy :0` clears it). When the dev launcher has no Metro to connect to, the run
-stops with an error that names the screen and how to start Metro. When the device's request for the bundle hangs instead of failing (a
-proxy or firewall that never answers), the app stays on its splash screen until the request
-gives up, and only then shows the red screen. So after each launch of the app in a test run
-(at startup, by a reset, by the check before each test, or by a test's own `launchApp()`)
-Tapsmith keeps looking at a Debug build that has drawn nothing for up to 30 seconds from that
-launch. After a deep link, and after a launch by an MCP tool, it looks for at most 10 seconds.
-If the red screen comes up later, a locator that then finds nothing names the red screen
-instead of suggesting a scroll.
-
-What to expect while you iterate:
-
-- **Every relaunch loads the bundle from Metro.** That takes a few seconds once Metro has
-  built it, and the first build after starting Metro can take a minute. An app without
-  in-app hooks is cleared and relaunched for every test file, so it pays this once per file.
-  Mount [`<TapsmithTestHooks>`](warm-reset.md) and resets happen inside the running app
-  instead, about a second each, with no relaunch and no bundle reload. A few things still
-  relaunch: every `appResetColdEvery`-th reset, a saved `appState` restore, and
-  `device.restartApp()`. A retry relaunches too, but only on an iOS simulator, and not
-  for an Expo development build (`expo-dev-client`), whose retries stay warm.
-- **Fast Refresh applies your edits while tests run.** Saving a file re-renders the app,
-  so a test running at that moment can see its screen change under it. Save between runs.
-  Watch mode re-runs when a test file changes, not when app code does.
-- **Warnings show on screen.** In a Debug build, React Native shows `console.warn` and
-  `console.error` as LogBox notices at the bottom of the screen, where they can cover
-  what a test taps. Fix the warnings, or hide them in test runs with
-  `LogBox.ignoreAllLogs()`.
-
-##### Which build to name in the config
-
-| How you build | What to set |
-|---|---|
-| Android: `npx expo run:android`, or Gradle's `assembleDebug` | `apk: "android/app/build/outputs/apk/debug/app-debug.apk"` |
-| iOS: `xcodebuild … -configuration Debug -derivedDataPath build`, in `ios/` | `app: "ios/build/Build/Products/Debug-iphonesimulator/MyApp.app"` |
-| iOS: `npx expo run:ios --output …` as above (SDK 56 and later) | The same `app` path |
-| iOS: `npx expo run:ios` without `--output`, or Xcode | The build is in DerivedData. Build one of the two ways above instead, or, on your own machine only, [leave `app` out](#testing-the-build-already-on-the-device) |
-| EAS development build | The APK, or the `.app` extracted from the `.tar.gz`, in a folder of the project. The build profile needs `"developmentClient": true`, with `"ios": { "simulator": true }` for a simulator (not checked with Tapsmith yet) |
-| CI | A [Release build](#react-native-and-expo), not a Debug one |
-
-- **When to rebuild.** JavaScript edits need no rebuild and no config change: the app loads them from
-  Metro. A change to native code, a config plugin or a native dependency needs a new build, at the same path.
-  The Gradle, `xcodebuild` and `npx expo run` commands do not apply a changed config plugin to an `android/` or `ios/` folder that already exists:
-  run `npx expo prebuild` first (with `--clean` it regenerates the folders, and edits made in them by hand are lost). After
-  adding a native dependency, run `pod install` in `ios/` before `xcodebuild`.
-- **The configured build wins.** On an emulator or simulator, Tapsmith replaces an installed app that differs
-  from the configured build, whichever of the two is newer. After `npx expo run:ios` without `--output`, an older build at
-  the `app` path is put back over the app you just installed. A path with no build stops the
-  run. A physical iPhone only gets a check that the app is present, so after a rebuild run
-  [`tapsmith test --force-install`](api-reference.md#tapsmith-test---force-install).
-- **A DerivedData path from `tapsmith init`.** When the project holds no simulator build, `init` can pick up the one
-  `npx expo run:ios` or Xcode made, and warns about it. The path exists on your Mac alone and
-  goes when DerivedData is cleared, so replace it with the project path above before you commit the config.
-  (The `xcodebuild` command in that warning makes a Release build: use it with `-configuration Debug` for this section's path.)
-
-##### Testing the build already on the device
-
-On your own machine you can leave `apk` or `app` out and set only `platform` and `package`. Tapsmith then
-installs nothing and tests the app that `npx expo run:ios` or `npx expo run:android` put on the device, clearing
-it between test files as usual. It is a shortcut, not a setup to commit:
-
-- **Nothing checks which build is installed.** An older build, or a Release one, is tested without a word.
-- **The app must be on every device already.** A new emulator or simulator, or a CI machine, does not have it, so the
-  app cannot be launched and the run stops (an Android run reports only that the launch failed). With `--workers`, the
-  devices that lack the app drop out and the run carries on with fewer workers: on iOS the worker fails and says the app is
-  not installed, and on Android the device is skipped.
-- **Keep the config in the app's folder.** With no build to read, Tapsmith recognises an Expo development build from
-  `expo-dev-client` in the `package.json` beside the config or above it. From a separate folder of a monorepo it does not, and a
-  cleared app stays on the dev launcher. Naming the build fixes that.
-
-##### Skipping the dev launcher in the build
-
-You need none of this for Tapsmith to reach your app. Newer Expo SDKs can also build the
-dev launcher out of the way, which saves the launcher's appearance and the deep link on
-each relaunch:
-
-| Expo SDK | What you can do |
-|---|---|
-| 55 and earlier | Nothing to set. Tapsmith's dev-client link is the way in |
-| 56 and later | Set the `defaultLaunchURL`, `showMenuAtLaunch` and `skipOnboarding` options of the `expo-dev-client` plugin, and rebuild the app. `toolsButton: false` also hides the floating button (SDK 55 and later) |
-
-```json
-{
-  "expo": {
-    "plugins": [
-      [
-        "expo-dev-client",
-        {
-          "showMenuAtLaunch": false,
-          "skipOnboarding": true,
-          "toolsButton": false,
-          "android": { "defaultLaunchURL": "http://10.0.2.2:8081" },
-          "ios": { "defaultLaunchURL": "http://localhost:8081" }
-        }
-      ]
-    ]
-  }
-}
-```
-
-`defaultLaunchURL` is fixed in the build: these addresses suit an emulator and a simulator with
-Metro on port 8081, and not a physical device. A cleared app then loads straight from Metro.
-Whenever the launcher, the dev menu or a load error still appears (Metro on another port, say),
-Tapsmith handles it as above. Set `showMenuAtLaunch` to `false` along with it: otherwise the
-dev menu opens over a cleared app, because the saved setting that keeps it closed is cleared too. Tapsmith
-closes a menu it sees, which loads the app a second time, but one that opens just after the app
-has drawn stays up and the test fails.
-On Expo SDK 56 for iOS, set all three: with `defaultLaunchURL` alone, the dev menu or its first-run
-sheet opens over a cleared app, and the second load Tapsmith starts to close it ended in a native
-crash of the app (in React Native's JavaScript runtime) in most runs on a simulator. With
-`showMenuAtLaunch: false` and `skipOnboarding: true` as above, a cleared app loads once and Tapsmith
-opens no link. SDK 57 did not crash either way.
-The default `launchMode` (`"most-recent"`) reopens the last server on a relaunch, but a clear
-removes that record, so on its own it does not avoid the launcher.
-
-In CI, test a Release build: the steps are in [CI setup](ci-setup.md).
+Tests need nothing special: they start on your app, and when an Expo development build opens on its dev launcher, Tapsmith connects it to Metro itself. [Debug and dev-client builds with Metro](react-native.md#debug-and-dev-client-builds-with-metro) in the React Native guide covers which build path to name in the config, what to expect while you iterate, and how to skip the dev launcher.
 
 ### Flutter
 
@@ -399,85 +227,33 @@ What to know before writing tests:
 
 ### After you change the app
 
-Tapsmith tests the build your config names (`apk` or `app`), installed on the device, not your source code. A change to the app reaches the tests only after you rebuild it: run the build command for your project again ([native](#native-projects), [React Native and Expo](#react-native-and-expo), [Flutter](#flutter)). The next run installs the new build, and a UI mode, watch or MCP session reinstalls it before its next run.
+Tapsmith tests the build your config names (`apk` or `app`), installed on the device, not your source code. A change to the app reaches the tests only after you rebuild it: run the build command for your project again ([native](#native-projects), [React Native and Expo](#react-native-and-expo), [Flutter](#flutter)). The next run installs the new build, and a UI mode, watch or MCP session reinstalls it before its next run. A [Debug build with Metro](#debug-and-dev-client-builds-with-metro) is the exception for JavaScript edits, which it loads from Metro without a rebuild.
 
-**Coming from Expo Go?** Tapsmith tests a build of your app, not Expo Go: Expo Go (`host.exp.exponent` on Android, `host.exp.Exponent` on iOS) is Expo's own app, which runs your JavaScript inside it and opens on its own home screen, so with `package` set to it a test sees Expo Go, not your project, and Tapsmith warns that it is Expo Go. Build your app as above and point `apk` or `app` at that build. Expo Go and live reload load your JavaScript from the dev server as you save, so an edit shows up at once. A Release build has your JavaScript bundled inside it: Tapsmith installs that build and launches it, and saving a file changes nothing on the device until you rebuild (for example `npx expo run:android --variant release`). To have JavaScript edits reach the app without a rebuild while you write tests, test a [development build with Metro](#debug-and-dev-client-builds-with-metro) instead. Changes to native code, `app.json` or native modules still need a rebuild then.
-
-When files in the app's project are newer than the build, Tapsmith says so: `tapsmith test` prints a warning before the run, UI mode shows a notice before each run, watch and MCP runs add a warning to a test result, and a test that fails in that state says so in its error. For example:
+When files in the app's project are newer than the build, Tapsmith warns before the run:
 
 ```text
 ⚠ src/app/todos.tsx changed after app-release.apk was built. Tapsmith tests the installed build, not your source: rebuild the app to test the change.
 ```
 
-The check compares modification times: it looks at the app's project folder (the one above the build's `android/` or `ios/` folder, the Kotlin Multiplatform project around an `iosApp/`, or the native project the build is in), skipping `node_modules`, build output and folders whose names start with a dot, and leaves out Tapsmith's test files and the helper modules they import (screen objects, fixtures), and native and Flutter test folders. A module a test imports counts as a helper when it sits in a top-level folder that holds test files (`tests/`, `e2e/`), or when none of your app's own JavaScript or TypeScript imports it, as with a `screens/` folder only the tests use. Tapsmith reads the app's imports for this and gives up after a few seconds, or when a file in the app does not parse (a Flow-typed `.js` file) or imports something that does not resolve; a helper that a stray file in your test folder imports without any test importing that file counts as app code too. Such a helper then counts as app code and an edit to it warns. In the other direction, a module that only a route file or an alias unknown to the TypeScript config reaches counts as a helper, so an edit to it does not warn. A module the app imports too, such as shared test ids, is app code: editing it still needs a rebuild. A file saved since the build is not counted when Tapsmith knows its content is what the build was made from: it remembers each file's content from a run made before you changed it (in `~/.tapsmith/stale-build/`), and after you switch git branches and back it compares the file with the commit you built from. If a warning remains after a rebuild that found nothing to rebuild, the files were saved without a change Tapsmith could see: a clean build, or touching the build file, clears it. It counts JavaScript, TypeScript and the JSON, images and fonts the bundle embeds only when the build has its JavaScript bundled in (a Release build). Native sources, Android resources, assets and Gradle files, iOS storyboards, property lists, strings, build settings, asset catalogs and the `Podfile`, a Flutter app's `pubspec.yaml` and `assets/`, and `app.json` or `app.config.*` always count. A build in Xcode's DerivedData is checked against the project Xcode built it from. A build kept in a separate test project (a downloaded APK beside your tests) is not checked. It is skipped in CI, where the pipeline builds the app from the same checkout.
+[Tests don't see your app changes](debugging.md#tests-dont-see-your-app-changes) explains which files the check counts.
 
 ## Quick Setup (Recommended)
 
-The interactive setup wizard detects your environment, walks you through platform configuration, and generates your config file:
+Once the app is built, run the setup wizard at the root of the project:
 
 ```bash
 npx tapsmith init
 ```
 
-The wizard walks through these steps:
+It checks your environment (ADB, Xcode, emulators and simulators), asks which platforms to test, offers the builds it finds in the project and reads each one's package name or bundle ID, and lets you pick the emulator or simulator to run on. It then writes `tapsmith.config.ts`, an example test (`tests/example.tapsmith.ts`), a Tapsmith section in `AGENTS.md` for coding agents if you want one, and `.gitignore` entries for its output, and ends with your next steps. No build yet? Skip the build question: the config gets a commented-out placeholder, and a next step says what to fill in once you have built the app. [`tapsmith init`](api-reference.md#tapsmith-init-options) in the CLI reference describes every question, and the flags that run it without questions.
 
-1. **Environment detection** — checks for ADB, Xcode, simulators, emulators, and reports what's available. In a Yarn Plug'n'Play project it warns here that Tapsmith can't run tests until you switch to the `node-modules` linker (see [Yarn](#yarn-use-the-node-modules-linker)), and that switch is the first of the next steps
-2. **Platform selection** — choose Android, iOS, or both; the default is one that can run here (Android needs ADB, iOS needs Xcode and a simulator), following your project's layout (`android/` and `ios/`, or a root `settings.gradle` and an Xcode project). When the project has both but only one has a build yet, that one is the default
-3. **Android** — pick your APK from the builds the wizard finds in the project (the same ones `init --yes` looks for) or enter a path, which must exist; the wizard reads the package name from the APK and asks only when it can't (pre-filled from `expo.android.package` in an Expo project's app config, else from `applicationId` in `app/build.gradle` or `app/build.gradle.kts`). Then choose how to run: an emulator that is already running (offered first and selected, so the first run boots nothing extra), another emulator, physical devices, or both. For another emulator, pick the AVD Tapsmith should use (a running one is marked and selected, else the newest that supports HTTPS capture: Google Play images don't). The config keeps the AVD as `avd`, which also works in the [CI workflows](ci-setup.md#the-avd-in-a-config-from-tapsmith-init), where the workflow boots its own emulator
-4. **iOS** — choose simulators, physical devices or both. For simulators, pick your simulator `.app` the same way (a build from Xcode's DerivedData is marked `this Mac only`) and the simulator to use, from every iOS simulator Xcode has (stock-named simulators come first, an already-booted one among them first and selected, as it saves a boot; simulators you renamed come last, marked `this Mac only`, since teammates and CI won't have them; a booted simulator your build is already installed on is selected instead when the default doesn't have it, marked `app installed`). For physical devices, the wizard runs a code-signing preflight, offers to build the device agent, and asks for your device-signed (`iphoneos`) `.app`. It reads each build's bundle ID and asks only when it can't (in an Expo project, with `expo.ios.bundleIdentifier` pre-filled). Choosing both writes two projects, `ios` (simulator) and `ios-device` (physical device), so `npx tapsmith test --project ios-device` runs on the device alone (the layout of [Running simulator and device together](./ios-physical-devices.md#running-simulator-and-device-together), with these project names)
-
-   No build yet? Press Enter at an empty build or ID question, or choose **Skip for now** where the wizard offers a build or ID it found, to leave it for later. With both platforms chosen, one you skip entirely (no build and no package or bundle ID) is left out of the config, and the wizard says how to add it; the same goes for an iOS simulator or physical-device target beside one that is set up. Otherwise the config gets the missing keys as commented-out placeholders (`// apk: '<path to your .apk>'`, `// package: '<applicationId>'`, `// app: '<path to your simulator build>.app'`), and a next step says which to fill in once you've built the app. A package name with no APK is a complete setup: Tapsmith launches and resets the installed app, but can't install it
-
-5. **Network capture** — optionally record HTTP/HTTPS traffic in traces; saying yes writes `trace: { mode: 'retain-on-failure' }` and lists the per-platform setup still to do. Mocking with [`device.route()`](network.md#prerequisites) needs no trace and no config either way
-6. **iOS simulator agent** — if no simulator agent build is found, offers to build it now (~30 s)
-7. **Example test** — optionally creates `tests/example.tapsmith.ts`, a smoke test that checks the app from your config is running in the foreground. It asserts nothing about the screen, so it passes whatever the app is built with (it also notes that the tests in a file share the app, and how to reset before every test); add assertions on your app's first screen as your first real test
-8. **AGENTS.md** — optionally adds a Tapsmith section to `AGENTS.md` for AI coding agents
-9. **Files** — writes `tapsmith.config.ts` with the app, its `package` and, for iOS, `platform: 'ios'` and the simulator, plus `testMatch: ['**/*.tapsmith.ts']` (see [Tapsmith tests and your unit tests](#tapsmith-tests-and-your-unit-tests)), the example test and the `AGENTS.md` section you asked for, a `tsconfig.json` that includes the config and the tests if the project has no `tsconfig.json` or `jsconfig.json` (editors and the [ESLint plugin](locators.md#eslint-plugin) need one for type information; one it cannot write is a warning), and adds `tapsmith-results/` (traces and screenshots), `tapsmith-report/` (the HTML report) and, if nothing ignores it yet, `node_modules/` to `.gitignore`. It checks it can write every file before writing any (and, before the platform questions, that it can write to the project directory at all), and writes the config last: if a file can't be written (a read-only directory, say), the wizard stops there with exit code 1, saying which file, how to fix it and which files, if any, it had already written
-10. **Install** — if the project doesn't have Tapsmith yet (you ran `npx tapsmith init` before installing it), offers to install it with your package manager (`npm i -D tapsmith`, `yarn add -D tapsmith`, …), since the config and example test import it. Decline and the command is the first of the next steps. In a folder with no `package.json` it doesn't offer: the command then starts with `npm init -y` (or your package manager's equivalent), because a bare `npm i -D tapsmith` would install into the nearest parent folder that has a `package.json`. Install Tapsmith first, as in [Installation](#installation): with no local install, `npx tapsmith init` runs whichever version npx downloads, not the one your project will use
-
-The wizard ends with your next steps: after the install, if it still needs doing, `npx tapsmith verify` (see below) comes first. It does not ask about workers; see [Parallel runs](#parallel-runs) to add them.
-
-After setup, check the environment:
+Then check the environment:
 
 ```bash
 npx tapsmith doctor
 ```
 
-`tapsmith doctor` runs a non-interactive health check and reports the status of each prerequisite, grouped by platform. It checks the platforms your config targets; a platform it does not target shows `– skipped: …` instead of its checks. For example, on a Mac set up for both platforms, with a config that tests both:
-
-```
-Tapsmith Doctor
-
-  Core
-  ✓ Node.js 22.21.0
-  ✓ Tapsmith daemon found (…/node_modules/@tapsmith/core-darwin-arm64/tapsmith-core)
-  ✓ Config file found (tapsmith.config.ts)
-
-  Android
-  ✓ ADB 37.0.0
-  ✓ ANDROID_HOME (/Users/you/Library/Android/sdk)
-  ⚠ No Android devices connected
-    ↳ Start an emulator or connect a device with USB debugging enabled
-  ✓ Android agent (@tapsmith/agent-android)
-
-  iOS
-  ✓ Xcode 26.0
-  ✓ iOS simulators available (3 iOS simulators)
-  ✓ Simulator xctestrun found (auto-build cache, SDK 26.0, built by Tapsmith 0.7.1)
-
-  Network Capture
-  ✓ MITM CA exists (~/.tapsmith/ca.pem)
-  ✓ AVD system images support HTTPS capture (1 AVD checked)
-  ✓ mitmproxy installed (Homebrew cask)
-  ✓ Network Extension enabled
-  ✓ macOS system proxy not set by Tapsmith
-
-14 checks passed, 1 warning
-```
-
-The `No Android devices connected` warning only appears when a run needs a device someone else starts. When every Android project names an `avd` (and pins no `device`, with `launchEmulators` left on), Tapsmith launches that emulator itself, so the check passes with nothing running, once the Android emulator is installed and the AVD exists on the machine (if the AVD is missing, the warning names the `npx tapsmith create-avd` command that makes it).
-
-A warning (`⚠`) or error (`✗`) that Tapsmith knows how to fix is followed by a `↳` line saying how, often the exact command to run. `tapsmith doctor --json` prints the same checks for scripts and AI agents, with a `fix` field wherever there is one. The command exits 1 if any check is an error, including when neither Android nor iOS can run on the machine. Run it whenever tests fail in unexpected ways to rule out setup issues.
+`tapsmith doctor` checks each prerequisite of the platforms your config targets. A warning (`⚠`) or error (`✗`) that Tapsmith knows how to fix is followed by a `↳` line saying how, often the exact command to run. Run it again whenever tests fail in unexpected ways, to rule out setup issues; [`tapsmith doctor`](debugging.md#tapsmith-doctor) shows example output.
 
 Then prove the whole loop works before writing tests:
 
@@ -492,31 +268,6 @@ npx tapsmith verify
 Jest and Vitest run every `*.test.ts` and `*.spec.ts` file in the project by default, so a Tapsmith test with one of those names would run in your unit-test suite too, and fail there. That's why `tapsmith init` names its example `tests/example.tapsmith.ts` and writes `testMatch: ['**/*.tapsmith.ts']` into the config: name your Tapsmith test files `*.tapsmith.ts` and each suite leaves the other's files alone. Keep them out of `__tests__` folders, though: Jest runs every file in one, whatever its name.
 
 If you'd rather keep `*.test.ts` names, set `testMatch` in `tapsmith.config.ts` to `['tests/**/*.test.ts']` (or remove it to use the default, which also matches `*.test.ts` files outside `tests/`), and exclude the Tapsmith test directory from the unit-test runner: `testPathIgnorePatterns: ['/node_modules/', '<rootDir>/tests/']` in your Jest config, or `exclude: [...configDefaults.exclude, 'tests/**']` under `test` in your Vitest config (`configDefaults` comes from `vitest/config`). Re-running `tapsmith init` warns about any Tapsmith tests the new config's `testMatch` won't run.
-
-## Make runs faster (optional)
-
-Tapsmith resets your app between test files by wiping its data and cold-launching — several seconds per file. React Native / Expo apps can do far better: wrap your root navigator in `@tapsmith/react-native`'s `<TapsmithTestHooks>` and Tapsmith resets the app **in-process, in about a second** — no Tapsmith config changes. Files that need a fresh app before every test opt in with one more line: `test.use({ appResetScope: "test" })` — still warm.
-
-```tsx
-import * as Linking from "expo-linking"
-import { TapsmithTestHooks } from "@tapsmith/react-native"
-// in your root layout, around the navigator it renders
-// (<Stack />, <Tabs />, or the default template's <AppTabs />;
-// a bare React Navigation app: inside <NavigationContainer>, not around it):
-<TapsmithTestHooks
-  urlPrefix={Linking.createURL("/")}
-  enabled={__DEV__ || process.env.EXPO_PUBLIC_TAPSMITH_HOOKS === "1"}
->
-  <Stack />
-</TapsmithTestHooks>
-```
-
-A warm reset keeps the app running, so two things decide how fresh the next test's app is:
-
-- **Wrap the navigator, don't mount the hooks beside it.** The hooks remount what they wrap after every reset (keep `@tapsmith/react-native` on the same version as `tapsmith`: earlier versions render nothing inside the hooks). Mounted beside the navigator, they remount nothing, and a screen that stays mounted keeps the previous test's React state — every visited tab of a tab navigator does, including in the default `create-expo-app` template. The reset still reports success, and the next test fails on data it never created.
-- **Pass your stores to `clear`**, such as `clear={[AsyncStorage]}`. Without it, stored data survives the reset.
-
-See the [Warm app reset guide](warm-reset.md) for both, and for why the hooks must only ever be compiled into test builds, never a store release.
 
 ## Manual Configuration
 
@@ -562,49 +313,7 @@ See the [Configuration](configuration.md) guide for all available options.
 
 ### Parallel runs
 
-For parallel Android emulator runs, use:
-
-```typescript
-import { defineConfig } from "tapsmith";
-
-export default defineConfig({
-  testMatch: ["**/*.tapsmith.ts"],
-  apk: "./app/build/outputs/apk/debug/app-debug.apk",
-  package: "com.example.myapp",
-  workers: 4,
-  launchEmulators: true,
-  avd: "Pixel_9_API_35",
-});
-```
-
-When `avd` is set, Tapsmith defaults to using that AVD for provisioned emulator
-capacity. Set `deviceStrategy: "prefer-connected"` if you want connected
-devices to win instead.
-
-On your own machine, each emulator Tapsmith launches opens a window and
-quick-boots from the AVD's snapshot. In CI it runs headless, and
-`emulatorLaunchOptions: { headless: true }` does the same locally, at the cost
-of a slower cold boot. Emulators Tapsmith
-launches keep running after the run so the next one can reuse them. The run
-names each one and says how to stop it. See
-[How Tapsmith launches emulators](./configuration.md#how-tapsmith-launches-emulators).
-
-For parallel iOS simulator runs:
-
-```typescript
-import { defineConfig } from "tapsmith";
-
-export default defineConfig({
-  testMatch: ["**/*.tapsmith.ts"],
-  platform: "ios",
-  app: "./build/Build/Products/Debug-iphonesimulator/MyApp.app",
-  package: "com.example.myapp",
-  workers: 4,
-  simulator: "iPhone 17",
-});
-```
-
-Tapsmith provisions additional simulator clones automatically for multi-worker iOS runs.
+Set `workers` to run test files on several devices at once. On Android, add `avd` and Tapsmith launches an emulator for each worker; on iOS, it clones the `simulator` for each worker. [Parallel Execution and Sharding](parallel-and-sharding.md) has the configs.
 
 ## Write Your First Test
 
@@ -633,6 +342,7 @@ A few things to note:
 - `getByText()`, `getByRole()`, and the other `getBy*` methods are Playwright-style locators that identify UI elements. See the [Locators Guide](locators.md) for the full list. Rather than guess one, pick the element in UI mode (`npx tapsmith test --ui`) and copy a locator the device has checked, or let your coding agent find one over MCP: see [Finding locators](locators.md#finding-locators).
 - `expect()` creates assertions that auto-wait. `toBeVisible()` polls until the element appears or the timeout expires.
 - **Tests in the same file share the app.** Tapsmith resets the app to a clean state once at the start of each test file, not before every test. So the second test above starts on whatever screen the first one left, with any state it created, such as a signed-in user (unless the first one failed: the test after a failure starts from a fresh app). This differs from Playwright, where every test gets a fresh browser context. When a test fails with "not found", "may be off-screen", "covered by the keyboard" or a `scrollIntoView` timeout, and an earlier test in the file ran before it, the result carries a warning naming this as a possible cause. If a file's tests each need a fresh app, add `test.use({ appResetScope: "test" })` to that file. Without in-app hooks, each of those resets is a full clear and relaunch, which takes a few seconds per test. React Native and Expo apps that mount the [warm reset hooks](warm-reset.md) reset in-process instead, in about a second (2–3 s for a Debug build on an Android emulator). [Test isolation](writing-tests.md#test-isolation) covers the other reset options.
+- Group related tests with `describe()`, and set options for a group with `test.use()` inside it: see [Test structure](writing-tests.md#test-structure).
 
 ## Run Your Tests
 
@@ -706,39 +416,9 @@ When a test fails, Tapsmith prints the error message, the lines of your test aro
 
 The failures are listed again under `Failures:` before the summary line.
 
-## Organizing Tests
+## Make runs faster (optional)
 
-You can use `describe` blocks to group tests, and `test.use()` to set options for a group:
-
-```typescript
-import { test, describe, expect } from "tapsmith";
-
-describe("Login flow", () => {
-  // Start every test signed out. Without this, "invalid credentials" would
-  // start where "successful login" left off: already signed in.
-  test.use({ appResetScope: "test" });
-
-  test("successful login", async ({ device }) => {
-    await device.getByRole("textfield", { name: "Email" }).type("user@example.com");
-    await device.getByRole("textfield", { name: "Password" }).type("password123");
-    // The keyboard is still up. On a React Native ScrollView, which by default
-    // spends the next tap on closing it, tap() puts it away first. On a screen
-    // without one, call device.hideKeyboard() first if the keyboard covers
-    // the button.
-    await device.getByRole("button", { name: "Sign In" }).tap();
-    await expect(device.getByText("Welcome back")).toBeVisible();
-  });
-
-  test("invalid credentials", async ({ device }) => {
-    await device.getByRole("textfield", { name: "Email" }).type("bad@example.com");
-    await device.getByRole("textfield", { name: "Password" }).type("wrong");
-    await device.getByRole("button", { name: "Sign In" }).tap();
-    await expect(device.getByText("Invalid credentials")).toBeVisible();
-  });
-});
-```
-
-`test.use()` inside a `describe` applies only to the tests in that group. Hooks (`beforeAll`, `beforeEach`, `afterEach`, `afterAll`) are also available. You don't need one to reset the app, because the reset is declared with `appReset` and `appResetScope` instead. See [Writing Tests](writing-tests.md#test-isolation).
+Tapsmith resets your app between test files by wiping its data and cold-launching it, which takes several seconds per file. A React Native or Expo app can wrap its root navigator in `@tapsmith/react-native`'s `<TapsmithTestHooks>`, and Tapsmith then resets it inside the running app, in about a second, with no config change. [Warm App Reset](warm-reset.md) shows the setup and what a warm reset does and does not clear.
 
 ## Package manager notes
 

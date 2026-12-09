@@ -65,7 +65,7 @@ there is no need for `--no-agents-md` to keep that file.
 React Native Debug or Expo dev-client build only: it loads its JavaScript from Metro, so Metro must be
 running (`npx expo start` or `npx react-native start`) before `verify` or `test`. JavaScript edits then need
 no rebuild; changes to native code, config plugins or native dependencies do. See
-[Debug and dev-client builds with Metro](getting-started.md#debug-and-dev-client-builds-with-metro).
+[Debug and dev-client builds with Metro](react-native.md#debug-and-dev-client-builds-with-metro).
 
 All `--json` surfaces (`init`, `verify`, `doctor`, `list-devices`, `telemetry`,
 `ios setup-device`) follow the same conventions: one JSON document on stdout, on success
