@@ -149,7 +149,8 @@
     } else {
       // pull back to the two-up as the column detaches
       const k = EP(t, T.its - 0.25, T.its + 0.9, 'expo.inOut');
-      const [wx, wy] = F(1430, 250);
+      // start from where the push-in ended: clamped, as the branch above draws it
+      const [wx, wy] = F(...E.clampFocus(1430, 250, 2.45));
       cam = { x: E.lerp(wx, -40, k) + kf(t, [[T.its + 0.9, 0], [T.discovers, -20], [T.passes, 30, 'none']]), y: E.lerp(wy, 0, k), s: E.lerp(2.45, 0.98, k) * kf(t, [[T.its + 0.9, 1], [Bn, 1.06, 'none']]),
         ry: kf(t, [[T.its, 0], [T.its + 1.2, -5], [Bn, -2]]), rx: kf(t, [[T.its, 0], [T.its + 1.2, 3], [Bn, 1]]) };
     }

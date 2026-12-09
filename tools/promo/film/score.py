@@ -433,11 +433,11 @@ def make(kind, c):
         return reverb(out, IR_ROOM, 0.4) * g
     if kind == 'shard':
         i = c.get('i', 0)
-        w = whoosh(0.7, g * 0.7, (-0.7, -0.4, 0.7)[i])
+        w = whoosh(0.7, 0.7, (-0.7, -0.4, 0.7)[i])
         ping = stereo(bell(86 + i * 3, 0.06, 0.7), (-0.6, -0.3, 0.6)[i])
         out = np.zeros((max(len(w), len(ping) + int(0.5 * SR)), 2))
         add(out, w, 0); add(out, ping, 0.45)
-        return reverb(out, IR_HALL, 0.4)
+        return reverb(out, IR_HALL, 0.4) * g
     if kind == 'swell':
         d = c.get('dur', 1.4)
         n = int(d * SR); t = t_axis(n)

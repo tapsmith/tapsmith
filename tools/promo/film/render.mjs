@@ -10,8 +10,9 @@ import sharp from 'sharp';
 import * as fs from 'node:fs';
 import * as http from 'node:http';
 import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
 const MODE = argv[0] || 'probe';
 const opt = (k, d) => { const i = argv.indexOf('--' + k); return i >= 0 ? argv[i + 1] : d; };
@@ -116,6 +117,16 @@ if (MODE === 'probe') {
       // adaptive sampling: render the shutter's two edges, measure how far the
       // picture moved between them, and spend more sub-frames where it did
       const tAt = (u) => (f + 0.5 + (u - 0.5) * SHUTTER) / FPS;
+      if (SUB === 1) {
+        // draft: one sample at the frame centre, no motion measurement
+        await sharp(await raw(tAt(0.5)), { raw: { width: W_, height: H_, channels: 3 } })
+          .resize(1920, 1080, { kernel: 'lanczos3' })
+          .jpeg({ quality: 96, chromaSubsampling: '4:4:4' })
+          .toFile(path.join(OUT, `f${String(f).padStart(5, '0')}.jpg`));
+        stats[1] = (stats[1] || 0) + 1;
+        if (++done % 60 === 0) console.log(`${done}/${frames.length} frames · ${((Date.now() - t0) / 1000).toFixed(0)}s`);
+        continue;
+      }
       const e0 = await raw(tAt(0)), e1 = await raw(tAt(1));
       const [s0, s1] = await Promise.all([small(e0), small(e1)]);
       let diff = 0;

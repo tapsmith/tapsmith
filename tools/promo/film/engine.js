@@ -166,7 +166,10 @@
       this.v = E.h('video', '', this.body);
       this.v.muted = true; this.v.preload = 'auto'; this.v.src = src;
       this.patches = patches;
-      this.pEls = [0, 1].map(() => E.h('div', 'src-patch', this.body));
+      // one element per run that can be live on a single frame (dilation included)
+      const live = (f) => (patches || []).filter((r) => f >= r.f0 - 1 && f <= r.f1 + 1).length;
+      const most = Math.max(0, ...(patches || []).flatMap((r) => [r.f0 - 1, r.f1 + 1].map(live)));
+      this.pEls = [...Array(most)].map(() => E.h('div', 'src-patch', this.body));
       this.ready = new Promise((r) => {
         if (this.v.readyState >= 2) r();
         else this.v.addEventListener('loadeddata', r, { once: true });
@@ -188,15 +191,18 @@
         p.textContent = r.text;
       });
       if (f === this.frame) return Promise.resolve();
-      this.frame = f;
       const v = this.v;
       const target = Math.min((f + 0.5) / 30, Math.max(0, v.duration - 0.02));
-      return new Promise((resolve) => {
-        if (Math.abs(v.currentTime - target) < 1e-4) return resolve();
-        const done = () => { v.removeEventListener('seeked', done); resolve(); };
+      return new Promise((resolve, reject) => {
+        if (Math.abs(v.currentTime - target) < 1e-4) { this.frame = f; return resolve(); }
+        // a seek that never lands fails the render rather than capturing a stale frame
+        const timer = setTimeout(() => {
+          v.removeEventListener('seeked', done);
+          reject(new Error(`${v.src}: seek to frame ${f} timed out`));
+        }, 3000);
+        const done = () => { clearTimeout(timer); v.removeEventListener('seeked', done); this.frame = f; resolve(); };
         v.addEventListener('seeked', done);
         v.currentTime = target;
-        setTimeout(done, 3000);
       });
     }
   };

@@ -271,10 +271,11 @@
     const cam = { x: 0, y: 0, s: 1, rx: 0, ry: 0 };
     const keysX = [[ENTER, 0], [T.auto - 0.7, 0], [T.auto - 0.2, 60, 'power3.inOut'], [T.type - 0.3, 60], [T.type + 0.2, -170, 'power3.inOut'], [T.reuse - 0.1, -170], [T.reuse + 0.5, 60, 'power3.inOut'], [T.one - 0.2, 60], [T.one + 0.6, 0, 'expo.inOut']];
     const keysY = [[ENTER, 0], [T.auto - 0.7, 0], [T.auto - 0.2, 70, 'power3.inOut'], [T.type - 0.3, 70], [T.type + 0.2, -20, 'power3.inOut'], [T.reuse - 0.1, -20], [T.reuse + 0.5, -40, 'power3.inOut'], [T.one - 0.2, -40], [T.one + 0.6, 0, 'expo.inOut']];
-    const keysS = [[ENTER, 0.9], [ENTER + 1.4, 1.0, 'power2.out'], [MS, 1.0], [MS + 0.5, 1.05, 'expo.out'], [T.auto - 0.7, 1.02], [T.auto - 0.2, 1.42, 'power3.inOut'], [T.type - 0.3, 1.42], [T.type + 0.2, 1.3, 'power3.inOut'], [T.reuse - 0.1, 1.3], [T.reuse + 0.5, 0.9, 'power3.inOut'], [T.one - 0.2, 0.9], [T.one + 0.6, 1.0, 'expo.inOut'], [EXIT, 1.03], [EXIT + 0.8, 2.6, 'power3.in']];
+    const keysS = [[ENTER, 0.9], [ENTER + 1.4, 1.0, 'power2.out'], [T.auto - 0.7, 1.02], [T.auto - 0.2, 1.42, 'power3.inOut'], [T.type - 0.3, 1.42], [T.type + 0.2, 1.3, 'power3.inOut'], [T.reuse - 0.1, 1.3], [T.reuse + 0.5, 0.9, 'power3.inOut'], [T.one - 0.2, 0.9], [T.one + 0.6, 1.0, 'expo.inOut'], [EXIT, 1.03], [EXIT + 0.8, 2.6, 'power3.in']];
     cam.x = kf(t, keysX); cam.y = kf(t, keysY); cam.s = kf(t, keysS);
-    cam.ry = kf(t, [[ENTER, -9], [MS, -4, 'power1.inOut'], [MS + 0.6, 0, 'expo.out'], [T.one - 0.2, 0], [T.one + 0.6, -6, 'expo.inOut'], [EXIT, -2]]);
-    cam.rx = kf(t, [[ENTER, 8], [MS, 4, 'power1.inOut'], [MS + 0.6, 0, 'expo.out'], [T.one - 0.2, 0], [T.one + 0.6, 4, 'expo.inOut'], [EXIT, 2]]);
+    // the entrance tilt settles as the scene appears (keys in time order: E.kf scans them in order)
+    cam.ry = kf(t, [[ENTER, -4], [ENTER + 0.6, 0, 'expo.out'], [T.one - 0.2, 0], [T.one + 0.6, -6, 'expo.inOut'], [EXIT, -2]]);
+    cam.rx = kf(t, [[ENTER, 4], [ENTER + 0.6, 0, 'expo.out'], [T.one - 0.2, 0], [T.one + 0.6, 4, 'expo.inOut'], [EXIT, 2]]);
     const sk = E.shake(t, [[MS + 0.75, 0.25, 0.4]], 5);
     E.cam(world, { ...cam, x: cam.x + sk.x, y: cam.y + sk.y });
     op(world, 1 - P(t, EXIT + 0.35, EXIT + 0.8));
