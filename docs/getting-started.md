@@ -18,8 +18,6 @@ npm install -D tapsmith
 # bun add -D tapsmith
 ```
 
-An install that ends with an `allow-scripts` warning (npm), `ERR_PNPM_IGNORED_BUILDS` (pnpm 11, which exits 1) or `Blocked 1 postinstall` (Bun) has still installed Tapsmith, and a Yarn Plug'n'Play project needs one setting before tests can run: [Package manager notes](#package-manager-notes) covers each.
-
 ```bash
 npx tapsmith init      # interactive setup
 npx tapsmith doctor    # check the environment
@@ -36,7 +34,7 @@ npx tapsmith test
 
 Or `npx tapsmith test --ui` to watch the device, step through each test and pick locators.
 
-The rest of this page covers each step in detail: [writing your first test](#write-your-first-test), [configuring by hand](#manual-configuration), and [package manager notes](#package-manager-notes) for pnpm, Bun and Yarn.
+The rest of this page covers each step in detail: [writing your first test](#write-your-first-test), [configuring by hand](#manual-configuration), and [package manager notes](#package-manager-notes), for an install that ends with a warning or error (pnpm 11 exits 1 even though Tapsmith installed).
 
 > **Setting up with a coding agent?** Once the app is built, run `npx tapsmith init --yes --json` rather than writing `tapsmith.config.ts` by hand: it also adds the Tapsmith section to `AGENTS.md` (alongside what is already there), and its `nextSteps` include the Tapsmith plugin install for the agent (the MCP server and a test-writing skill), which the agent should pass on to the user. [Using Tapsmith with AI coding agents](agents.md) has the whole loop: `doctor --json`, build the app, `init --yes --json`, `verify --json`.
 
