@@ -55,7 +55,7 @@ if (!models.some((m) => m.model_id === MODEL_ID)) {
 
 const lines = readFileSync(join(HERE, 'vo/lines.txt'), 'utf8')
   .split('\n')
-  .filter(Boolean)
+  .filter((l) => l && !l.startsWith('#'))
   .map((l) => {
     const i = l.indexOf('|');
     return { n: l.slice(0, i), text: l.slice(i + 1) };

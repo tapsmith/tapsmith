@@ -61,3 +61,13 @@ mix.wav
 preview.mp4
 .stash/
 promo.mp4
+# film/ build products and VO auditions (Dec 2026 cut)
+node_modules
+venv
+vo-audition/
+vo-takes/
+film/frames/
+film/draft/
+film/probe/
+film/*.wav
+film/*.mp4
