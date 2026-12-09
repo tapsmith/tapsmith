@@ -23,7 +23,7 @@ the trace viewer) and rebuilds them for real devices, emulators and simulators.
 
 </div>
 
-https://github.com/user-attachments/assets/53e3a414-a66e-4bbe-abed-ecfeba44b06e
+https://github.com/user-attachments/assets/fa414fc1-c21e-4760-a12a-e0ddff0c5287
 
 ---
 
@@ -49,18 +49,48 @@ iOS alike.
 
 ## Why Tapsmith
 
-|     |     |
-| --- | --- |
-| ⏳ **Auto-waiting, everywhere** | Every action waits for its element to be visible, enabled and stable, and every assertion retries until it passes. You never write a sleep. |
-| 🎯 **Accessible locators** | `getByRole`, `getByText`, `getByLabel` and `getByPlaceholder`, the same on both platforms. `getByText`, `getByLabel` and a role's `name` also take a `RegExp`. A bundled ESLint plugin steers you toward the robust ones. |
-| 🌐 **Network mocking in one line** | `device.route()` mocks, modifies or aborts HTTP/HTTPS calls on a proxy Tapsmith starts for you the moment a test mocks, with no config. [Prerequisites](docs/network.md#prerequisites) |
-| 🎞️ **Trace viewer** | Replay a failure instead of reconstructing it: every action with before and after screenshots, the view hierarchy, logs and network traffic. |
-| 🧪 **UI and watch modes** | Pick locators on a live device, run tests one at a time and step through them, or re-run on save. |
-| ⚡ **Fast, isolated tests** | The app is reset to a clean state for every test file. React Native apps can [reset in-process in about a second](docs/warm-reset.md), and `saveAppState` lets you log in once and reuse the session. |
-| 📱 **Many devices at once** | Parallel workers across emulators and simulators that Tapsmith boots for you, CI sharding with merged reports, and [multi-device tests](docs/multi-device.md) where Alice messages Bob. |
-| 🧩 **Hybrid apps** | Switch into a WebView and drive it with CSS selectors and web roles. |
-| 🤖 **Built for AI agents** | A built-in [MCP server](docs/mcp-server.md), a [plugin for Claude Code, Cursor and Codex](docs/mcp-server.md#install-the-plugin), the docs inside the npm package, and `--json` output for every setup command, so a coding agent can set up and run your suite on its own. |
-| 📦 **One npm install** | The daemon, the device agents and the trace viewer all ship in the package. There's no Appium server to start and no drivers to keep in step with Xcode. |
+<table>
+<tr>
+<td>⏳ <strong>Auto-waiting, everywhere</strong></td>
+<td>Every action waits for its element to be visible, enabled and stable, and every assertion retries until it passes. You never write a sleep.</td>
+</tr>
+<tr>
+<td>🎯 <strong>Accessible locators</strong></td>
+<td><code>getByRole</code>, <code>getByText</code>, <code>getByLabel</code> and <code>getByPlaceholder</code>, the same on both platforms. <code>getByText</code>, <code>getByLabel</code> and a role's <code>name</code> also take a <code>RegExp</code>. A bundled ESLint plugin steers you toward the robust ones.</td>
+</tr>
+<tr>
+<td>🌐 <strong>Network mocking in one line</strong></td>
+<td><code>device.route()</code> mocks, modifies or aborts HTTP/HTTPS calls on a proxy Tapsmith starts for you the moment a test mocks, with no config. <a href="docs/network.md#prerequisites">Prerequisites</a></td>
+</tr>
+<tr>
+<td>🎞️ <strong>Trace viewer</strong></td>
+<td>Replay a failure instead of reconstructing it: every action with before and after screenshots, the view hierarchy, logs and network traffic.</td>
+</tr>
+<tr>
+<td>🧪 <strong>UI and watch modes</strong></td>
+<td>Pick locators on a live device, run tests one at a time and step through them, or re-run on save.</td>
+</tr>
+<tr>
+<td>⚡ <strong>Fast, isolated tests</strong></td>
+<td>The app is reset to a clean state for every test file. React Native apps can <a href="docs/warm-reset.md">reset in-process in about a second</a>, and <code>saveAppState</code> lets you log in once and reuse the session.</td>
+</tr>
+<tr>
+<td>📱 <strong>Many devices at once</strong></td>
+<td>Parallel workers across emulators and simulators that Tapsmith boots for you, CI sharding with merged reports, and <a href="docs/multi-device.md">multi-device tests</a> where Alice messages Bob.</td>
+</tr>
+<tr>
+<td>🧩 <strong>Hybrid apps</strong></td>
+<td>Switch into a WebView and drive it with CSS selectors and web roles.</td>
+</tr>
+<tr>
+<td>🤖 <strong>Built for AI agents</strong></td>
+<td>A built-in <a href="docs/mcp-server.md">MCP server</a>, a <a href="docs/mcp-server.md#install-the-plugin">plugin for Claude Code, Cursor and Codex</a>, the docs inside the npm package, and <code>--json</code> output for every setup command, so a coding agent can set up and run your suite on its own.</td>
+</tr>
+<tr>
+<td>📦 <strong>One npm install</strong></td>
+<td>The daemon, the device agents and the trace viewer all ship in the package. There's no Appium server to start and no drivers to keep in step with Xcode.</td>
+</tr>
+</table>
 
 <p align="center">
   <img src="docs/images/trace-viewer.png" alt="The Tapsmith trace viewer replaying a test step by step" width="860">
