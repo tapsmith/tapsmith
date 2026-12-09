@@ -352,7 +352,7 @@ describe('configureAndroid() on an Expo project (PILOT-557)', () => {
     const out = logged.join('\n');
     expect(out).toContain("No APK found in the project's build outputs (**/build/outputs/apk/). Build a release APK with "
       + '`npx expo prebuild --platform android` (this Expo project has no android/ yet), then `cd android && ./gradlew assembleRelease`, '
-      + 'which writes android/app/build/outputs/apk/release/app-release.apk. Or enter its path. See https://tapsmith.dev/getting-started/#react-native-and-expo');
+      + 'which writes android/app/build/outputs/apk/release/app-release.apk. Or enter its path. See https://tapsmith.dev/guides/react-native/#building-an-expo-app');
     expect(out).not.toContain('expo run:android');
     expect(out).not.toContain('TapsmithTestHooks');
     expect(out).not.toContain('EXPO_PUBLIC_TAPSMITH_HOOKS');

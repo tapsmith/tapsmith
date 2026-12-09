@@ -492,7 +492,7 @@ export function checkExpoGo(ctx: Pick<SessionPreflightContext, 'config' | 'notic
     message: `${pkg} is Expo Go, which opens its own home screen, not your project: it runs your JavaScript inside Expo's app, `
       + 'so locators for your screens find nothing until the test opens the project with '
       + 'device.openDeepLink(\'exp://<your computer\'s LAN IP>:8081\'). '
-      + `Recommended: test a build of your app instead, with ${build}. https://tapsmith.dev/getting-started/#react-native-and-expo`,
+      + `Recommended: test a build of your app instead, with ${build}. https://tapsmith.dev/guides/react-native/#expo-go`,
     timestamp: Date.now(),
   });
 }

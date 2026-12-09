@@ -19,7 +19,7 @@ xcodebuild -project MyApp.xcodeproj -scheme MyApp \
 
 React Native, Expo and Flutter apps build differently: see [Build the app under test](#build-the-app-under-test).
 
-**2. Install Tapsmith and run the setup wizard**, which finds your build and devices and writes `tapsmith.config.ts` and an example test:
+**2. Install Tapsmith and run the setup wizard**, which finds your build and devices and writes `tapsmith.config.ts` and an example test. In a native or Flutter project that has no `package.json` yet, run `npm init -y` first, so Tapsmith installs into this project and not into a parent folder's:
 
 <!-- package-manager-tabs -->
 ```bash
@@ -29,11 +29,15 @@ npm install -D tapsmith
 # bun add -D tapsmith
 ```
 
+An install that ends with an `allow-scripts` warning (npm), `ERR_PNPM_IGNORED_BUILDS` (pnpm 11, which exits 1) or `Blocked 1 postinstall` (Bun) has still installed Tapsmith, and a Yarn Plug'n'Play project needs one setting before tests can run: [Package manager notes](#package-manager-notes) covers each.
+
 ```bash
 npx tapsmith init      # interactive setup
 npx tapsmith doctor    # check the environment
 npx tapsmith verify    # run one real test end to end
 ```
+
+Testing a React Native Debug build or an Expo development build? It loads your JavaScript from Metro, so start Metro (`npx expo start` or `npx react-native start`) and keep it running before `verify` and `test`.
 
 **3. Run your tests:**
 
@@ -195,10 +199,11 @@ Build the Debug app to a path inside the project (an Expo project needs `npx exp
   -configuration Debug -sdk iphonesimulator -derivedDataPath build build)
 ```
 
-Then start Metro in the app's folder, keep it running, and run Tapsmith from another terminal:
+Then start Metro in the app's folder and keep it running, before `tapsmith verify` or `tapsmith test`. Run Tapsmith from another terminal:
 
 ```bash
 npx expo start          # or: npx react-native start
+npx tapsmith verify     # once, after `tapsmith init`
 npx tapsmith test       # or: npx tapsmith test --watch / --ui
 ```
 

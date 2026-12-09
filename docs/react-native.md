@@ -46,14 +46,6 @@ If the app mounts [`@tapsmith/react-native`](warm-reset.md), its reset hooks are
 
 ## Debug and dev-client builds with Metro
 
-Start Metro in the app's folder and keep it running, then run Tapsmith from another
-terminal:
-
-```bash
-npx expo start          # or: npx react-native start
-npx tapsmith test       # or: npx tapsmith test --watch / --ui
-```
-
 Build the Debug app to a path inside the project:
 
 ```bash
@@ -80,6 +72,7 @@ Either way, the config names those builds:
 import { defineConfig } from "tapsmith";
 
 export default defineConfig({
+  testMatch: ["**/*.tapsmith.ts"],
   projects: [
     {
       name: "android",
@@ -95,6 +88,7 @@ export default defineConfig({
         platform: "ios",
         app: "ios/build/Build/Products/Debug-iphonesimulator/MyApp.app",
         package: "com.example.myapp",
+        simulator: "iPhone 17",
       },
     },
   ],
@@ -103,10 +97,18 @@ export default defineConfig({
 
 For other ways to build, such as Xcode or EAS, see [Which build to name in the config](#which-build-to-name-in-the-config).
 
+Then start Metro in the app's folder and keep it running, before `tapsmith verify` or `tapsmith test`. Run Tapsmith from another terminal:
+
+```bash
+npx expo start          # or: npx react-native start
+npx tapsmith verify     # once, after `tapsmith init`
+npx tapsmith test       # or: npx tapsmith test --watch / --ui
+```
+
 Tests need nothing special. They start on your app, not on Expo's dev launcher:
 
 ```ts
-// tests/home.test.ts
+// tests/home.tapsmith.ts
 import { test, expect } from "tapsmith";
 
 test("opens on the home screen", async ({ device }) => {

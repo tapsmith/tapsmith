@@ -148,7 +148,7 @@ describe('expoBuildHint() (PILOT-557)', () => {
     // run:android resolves a device before building, so it is only the alternative.
     expect(hint).toContain('`npx expo run:android --variant release` builds and installs in one step, but needs a running emulator or device');
     expect(hint).not.toContain('assembleDebug');
-    expect(hint).toContain('https://tapsmith.dev/getting-started/#react-native-and-expo');
+    expect(hint).toContain('https://tapsmith.dev/guides/react-native/#building-an-expo-app');
   });
 
   it('Android, prebuilt: no prebuild step', () => {
@@ -214,9 +214,9 @@ describe('expoBuildHint() (PILOT-557)', () => {
     expect(hint).toMatch(/^Android: Build a release APK/);
     expect(hint).toContain(' iOS: Build a simulator app');
     expect(hint.split('EXPO_PUBLIC_TAPSMITH_HOOKS=1')).toHaveLength(2);
-    expect(hint.split('https://tapsmith.dev/getting-started/#react-native-and-expo')).toHaveLength(2);
+    expect(hint.split('https://tapsmith.dev/guides/react-native/#building-an-expo-app')).toHaveLength(2);
     expect(hint.indexOf('Or pass --apk.')).toBeLessThan(hint.indexOf('@tapsmith/react-native'));
-    expect(hint).toMatch(/See https:\/\/tapsmith\.dev\/getting-started\/#react-native-and-expo$/);
+    expect(hint).toMatch(/See https:\/\/tapsmith\.dev\/guides\/react-native\/#building-an-expo-app$/);
   });
 
   it('without the hooks dependency, mentions the flag as the way to warm resets, not in the command', () => {

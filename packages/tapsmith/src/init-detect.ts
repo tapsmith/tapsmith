@@ -716,7 +716,7 @@ export function detectExpoProject(
   };
 }
 
-const EXPO_BUILD_DOCS = 'https://tapsmith.dev/getting-started/#react-native-and-expo';
+const EXPO_BUILD_DOCS = 'https://tapsmith.dev/guides/react-native/#building-an-expo-app';
 const METRO_DOCS = 'https://tapsmith.dev/guides/react-native/#debug-and-dev-client-builds-with-metro';
 const HOOKS_FLAG = 'EXPO_PUBLIC_TAPSMITH_HOOKS=1';
 
