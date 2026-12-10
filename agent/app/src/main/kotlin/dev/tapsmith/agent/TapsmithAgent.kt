@@ -68,7 +68,7 @@ class TapsmithAgent : Instrumentation() {
 
         val port = arguments?.getString(ARG_PORT)?.toIntOrNull() ?: DEFAULT_PORT
 
-        val elementFinder = ElementFinder(device, this)
+        val elementFinder = ElementFinder(device, this, arguments?.getString(ARG_TARGET_PACKAGE))
         val input = AgentInput(device, this)
         // PILOT-977: system ANR / crash dialogs that come up mid-test.
         val systemDialogs =

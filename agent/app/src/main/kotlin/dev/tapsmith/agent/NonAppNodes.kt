@@ -79,6 +79,29 @@ internal object NonAppNodes {
             else -> false
         }
 
+    /** The selector scope of `device.systemAlert()`'s locators (PILOT-1379). */
+    const val SYSTEM_ALERT_SCOPE = "systemAlert"
+
+    /**
+     * Whether `device.systemAlert()`'s locators search a window of [type]
+     * whose root belongs to [packageName] (read only when it decides): a
+     * window over the app that is neither the app's, System UI's, nor one no
+     * locator searches ([excluded]) — the permission controller's runtime
+     * permission dialog, a system error dialog. With no known app under test
+     * ([targetPackage] null) every other package's window is.
+     */
+    fun isSystemAlertWindow(
+        type: Int,
+        excluded: Boolean,
+        targetPackage: String?,
+        packageName: () -> CharSequence?,
+    ): Boolean {
+        if (excluded) return false
+        if (type != AccessibilityWindowInfo.TYPE_APPLICATION && type != AccessibilityWindowInfo.TYPE_SYSTEM) return false
+        val pkg = packageName()?.toString() ?: return false
+        return pkg != SYSTEM_UI_PACKAGE && pkg != targetPackage
+    }
+
     /** Whether [b] spans the display's full width and is thin (a top or bottom bar), or its full height and is narrow (a side bar). */
     fun isBar(
         b: HierarchyAttributes.Box,

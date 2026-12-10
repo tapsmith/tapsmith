@@ -47,7 +47,12 @@ data class ElementSelector(
     val focused: Boolean? = null,
     val selected: Boolean? = null,
     val expanded: Boolean? = null,
+    /** Where it searches: null for the app, [NonAppNodes.SYSTEM_ALERT_SCOPE] for `device.systemAlert()` (PILOT-1379). */
+    val scope: String? = null,
 ) {
+    /** Whether this searches the system's alert rather than the app. */
+    val searchesSystemAlert: Boolean get() = scope == NonAppNodes.SYSTEM_ALERT_SCOPE
+
     /**
      * The selector as not-found errors, wait timeouts and the find-phase log
      * name it, e.g. `role=button, name=Sign in`. Every field the finder
@@ -76,6 +81,7 @@ data class ElementSelector(
         focused?.let { parts.add("focused=$it") }
         selected?.let { parts.add("selected=$it") }
         expanded?.let { parts.add("expanded=$it") }
+        scope?.let { parts.add("scope=$it") }
         return parts.joinToString(", ")
     }
 }
@@ -148,6 +154,8 @@ data class ElementInfo(
 class ElementFinder(
     private val device: UiDevice,
     private val instrumentation: android.app.Instrumentation,
+    /** The app under test (the daemon's `targetPackage`), if known: its windows are not the system alert's. */
+    private val targetPackage: String? = null,
 ) {
     /** Cache of element IDs to UiObject2 instances. */
     private val elementCache = ConcurrentHashMap<String, UiObject2>()
@@ -216,6 +224,16 @@ class ElementFinder(
     private val warnedSites: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     companion object {
+        /** A window-id set holding every id, so a find searches nothing ([nonSystemAlertWindowIds] when the window list can't be read). */
+        private val ALL_WINDOWS: Set<Int> =
+            object : AbstractSet<Int>() {
+                override val size: Int get() = 0
+
+                override fun iterator(): Iterator<Int> = emptyList<Int>().iterator()
+
+                override fun contains(element: Int): Boolean = true
+            }
+
         /** Private UiObject2 members the snapshot reader uses (PILOT-539). */
         const val CACHED_NODE_FIELD: String = "mCachedNode"
         const val VISIBLE_BOUNDS_METHOD: String = "getVisibleBounds"
@@ -926,7 +944,7 @@ class ElementFinder(
                 null
             }
 
-        val excludedWindows = nonAppWindowIds()
+        val excludedWindows = excludedWindowIds(selector)
         val candidates = enumerate(selector, parent)
         val enumeratedAt = SystemClock.uptimeMillis()
 
@@ -1071,10 +1089,34 @@ class ElementFinder(
         if (selector.xpath != null) {
             return findByXPath(selector.xpath).map { it.copy(elementId = "") }
         }
-        return matchCandidates(enumerate(selector, null), selector, fresh, Int.MAX_VALUE, excludedWindows, refreshed) { obj, node ->
+        val excluded = if (selector.searchesSystemAlert) nonSystemAlertWindowIds() else excludedWindows
+        return matchCandidates(enumerate(selector, null), selector, fresh, Int.MAX_VALUE, excluded, refreshed) { obj, node ->
             toElementInfo(obj, node, "", fresh).first
         }.first
     }
+
+    /** The windows [selector] does not search: the non-app ones, or for `device.systemAlert()` all but the alert's. */
+    private fun excludedWindowIds(selector: ElementSelector): Set<Int> =
+        if (selector.searchesSystemAlert) nonSystemAlertWindowIds() else nonAppWindowIds()
+
+    /**
+     * The ids of every window but the system alert's
+     * ([NonAppNodes.isSystemAlertWindow]), for `device.systemAlert()`'s
+     * locators (PILOT-1379). Read once per find. If the window list can't be
+     * read nothing is searched (every window id is unknown, so an
+     * impossible id set: the find matches nothing rather than the app).
+     */
+    private fun nonSystemAlertWindowIds(): Set<Int> =
+        try {
+            val excluded = nonAppWindowIds()
+            instrumentation.uiAutomation.windows
+                .filterNot { window ->
+                    NonAppNodes.isSystemAlertWindow(window.type, window.id in excluded, targetPackage) { rootPackageOf(window) }
+                }.mapTo(HashSet()) { it.id }
+        } catch (e: Exception) {
+            warnOnce("nonSystemAlertWindowIds", e)
+            ALL_WINDOWS
+        }
 
     /**
      * The ids of the windows no locator searches ([NonAppNodes.excludesWindow]):

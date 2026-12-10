@@ -755,6 +755,7 @@ class CommandHandler(
             focused = if (params.has("focused")) params.getBoolean("focused") else null,
             selected = if (params.has("selected")) params.getBoolean("selected") else null,
             expanded = if (params.has("expanded")) params.getBoolean("expanded") else null,
+            scope = params.optString("scope", null)?.ifEmpty { null },
         )
     }
 
