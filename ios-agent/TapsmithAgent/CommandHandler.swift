@@ -3546,11 +3546,10 @@ class CommandHandler {
                     result["elementFound"] = false
                 }
                 // What the scoped locator searched, after the app's own
-                // nodes, so a trace shows the notification or alert it acted
-                // on (PILOT-1632). Marked non-app: the app's locators never
-                // match it. (With the app not in front, SpringBoard's whole
-                // tree is shown already.)
-                if wantHierarchy, appInFront, let xml = result["hierarchyXml"] as? String,
+                // nodes (none when the app is not in front), so a trace
+                // shows the notification or alert it acted on (PILOT-1632).
+                // Marked non-app: the app's locators never match it.
+                if wantHierarchy, let xml = result["hierarchyXml"] as? String,
                    let snapshot = try? finder.takeSnapshot() {
                     result["hierarchyXml"] = HierarchyDumper.appendingNonAppTree(hierarchyDumper.dump(from: snapshot), to: xml)
                 }

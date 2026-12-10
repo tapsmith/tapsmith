@@ -18,10 +18,11 @@ Notifications.setNotificationHandler({
 })
 
 /**
- * The Android channel whose notifications pop up as a heads-up banner over
- * the app: a channel of high importance. Expo's default channel and
- * Firebase's fallback channel only post into the shade. A push sent with
- * `android: { channelId: ALERTS_CHANNEL }` shows a banner.
+ * An Android channel whose notifications pop up as a heads-up banner over
+ * the app: a channel of high importance, which a push names with
+ * `android: { channelId: ALERTS_CHANNEL }`. A push the app receives in the
+ * background goes to Firebase's fallback channel, which posts into the
+ * shade only.
  */
 export const ALERTS_CHANNEL = "alerts"
 
