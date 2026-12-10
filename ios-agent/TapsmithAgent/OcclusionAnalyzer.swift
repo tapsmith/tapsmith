@@ -44,7 +44,12 @@ import XCTest
 ///   screen while it loads, often see-through, and it takes the touches
 ///   though nothing in it is a control. A spinner over the point says "wait"
 ///   either way, so this is the one plain view that is named. A control
-///   painted over it (the overlay's Cancel button) is named instead.
+///   painted over it (the overlay's Cancel button) is named instead. iOS
+///   lists views top to bottom rather than in drawing order, so an overlay
+///   that starts above the target's container is listed before the target;
+///   one listed before it, outside its ancestors and in its window, counts
+///   too (PILOT-1630), when it holds nothing but plain views, images, texts
+///   and the indicator.
 struct OcclusionAnalyzer {
     /// What the snapshot says about the target.
     enum Verdict: Equatable {
@@ -296,6 +301,18 @@ struct OcclusionAnalyzer {
                 loading = i
             }
         }
+        // iOS lists a view's children top to bottom, not in drawing order
+        // (PILOT-1630): a see-through overlay laid over a screen's body from
+        // above the body's top edge comes before the body, and so before the
+        // target. One listed before the target is a cover only when XCUITest
+        // says the target is not hittable, and only when it is shaped like an
+        // overlay (`loadingOverlayListedBefore`): what is listed before the
+        // target is usually drawn under it, and an unhittable read is weak
+        // evidence (the hooks marker on Xcode 26.6, a cached target).
+        if loading == nil, cover == nil, !isHittable,
+           let before = loadingOverlayListedBefore(t, at: point) {
+            loading = before
+        }
         // The topmost of the two is in the way: a control painted after the
         // overlay (or inside it: its Cancel button) is named, else the overlay.
         // For a hittable text input the hit test is trusted unless a loading
@@ -363,6 +380,42 @@ struct OcclusionAnalyzer {
             if !f.isNull, f.width > 0, f.height > 0, f.intersects(frame) { return true }
         }
         return false
+    }
+
+    /// What a loading overlay listed before its target may hold: plain
+    /// views, images, texts ("Loading…") and the progress indicator.
+    static let overlayContentTypes = Set<XCUIElement.ElementType>([.other, .image, .staticText]).union(progressTypes)
+
+    /// The outermost view listed before target `t` in its window, and not
+    /// one of its ancestors, that is a loading overlay over `point`: it
+    /// contains the point, is or holds a progress indicator, and holds
+    /// nothing else but plain views, images and texts. A layer drawn under
+    /// the target (a list with a "loading more" spinner under a sticky
+    /// button, the screen behind a sheet) holds a list, a cell or a control.
+    /// A window listed first is drawn under the target's. nil when there is
+    /// none.
+    private func loadingOverlayListedBefore(_ t: Int, at point: CGPoint) -> Int? {
+        let window = nodes[t].window
+        var i = 0
+        while i < t {
+            let node = nodes[i]
+            // An ancestor of the target holds it: look inside it.
+            if node.subtreeEnd > t { i += 1; continue }
+            // A layer in another window, or one holding a list, a cell or a
+            // control, is drawn under the target, and so is everything in it
+            // (a "loading more" row, the spinner on the screen behind a sheet).
+            if node.window != window
+                || !(i..<node.subtreeEnd).allSatisfy({ Self.overlayContentTypes.contains(nodes[$0].elementType) }) {
+                i = node.subtreeEnd
+                continue
+            }
+            if !isScrollIndicator(node), !isTapsmithHooksMarker(node),
+               clippedFrame(of: i).contains(point), holdsProgressIndicator(i) {
+                return i
+            }
+            i += 1
+        }
+        return nil
     }
 
     /// The interactive control painted after the target that contains any of

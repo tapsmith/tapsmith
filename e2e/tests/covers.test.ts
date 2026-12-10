@@ -60,4 +60,28 @@ describe("Covers", () => {
       await expect(coversScreen.counts).toHaveText(counts({}))
     })
   })
+
+  // PILOT-1630: the overlay starts above the keys, so iOS lists it before
+  // them (top to bottom, not drawing order). Each key tap used to land on it.
+  describe("a loading overlay listed before the keypad", () => {
+    test("tap() on each key waits for the overlay to go away", async ({ coversScreen }) => {
+      await coversScreen.loadKeypadButton.tap()
+      await expect(coversScreen.keypadOverlay).toBeVisible()
+
+      for (const k of "123") await coversScreen.key(k).tap()
+
+      await expect(coversScreen.typed).toHaveText("typed=123")
+      await expect(coversScreen.counts).toHaveText(counts({}))
+    })
+
+    test("tap() on a key under the overlay that stays fails naming it, without tapping the overlay", async ({ coversScreen }) => {
+      await coversScreen.keepKeypadLoadingButton.tap()
+      await expect(coversScreen.keypadOverlay).toBeVisible()
+
+      expect(await failureOf(coversScreen.key("1").tap({ timeout: 1_500 }))).toMatch(/covered by a loading overlay/i)
+
+      await expect(coversScreen.typed).toHaveText("typed=")
+      await expect(coversScreen.counts).toHaveText(counts({}))
+    })
+  })
 })
