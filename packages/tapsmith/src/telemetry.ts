@@ -825,7 +825,27 @@ export function tagFailureKind<T>(err: T, kind: FailureKind): T {
 export function carryFailureKind<T>(from: unknown, to: T, fallback?: FailureKind): T {
   const kind = classifyFailure(from);
   if (kind !== 'user_code') return tagFailureKind(to, kind);
+  // A bug in Tapsmith is not the failure of the step it happened in: no
+  // fallback, and the original kept as the cause, so
+  // {@link classifySetupFailure} still sees it through the rewrap.
+  if (isProgrammingError(from)) {
+    if (typeof to === 'object' && to !== null && (to as { cause?: unknown }).cause === undefined) {
+      try {
+        Object.defineProperty(to, 'cause', { value: from, configurable: true, enumerable: false, writable: true });
+      } catch { /* frozen: left as is */ }
+    }
+    return to;
+  }
   return fallback ? tagFailureKind(to, fallback) : to;
+}
+
+/**
+ * A JavaScript engine error: a bug, not a failure of the device or the
+ * environment. Not `SyntaxError`, which a `JSON.parse` of malformed tool
+ * output throws (the same rule as the dispatcher's `isProgrammingError`).
+ */
+function isProgrammingError(err: unknown): boolean {
+  return err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError;
 }
 
 function explicitKind(err: unknown): FailureKind | undefined {
@@ -893,14 +913,19 @@ export function classifyFailure(err: unknown): FailureKind {
  * device setup is a `device` failure, since the steps with their own category
  * (daemon and agent `infrastructure`, install and launch `app_launch`, config)
  * mark their errors. A JavaScript programming error (`TypeError` and the like,
- * a bug) stays `user_code`.
+ * a bug), on the error or along its cause chain, stays `user_code`.
  */
 export function classifySetupFailure(err: unknown, fallback: FailureKind | undefined): FailureKind {
   const kind = classifyFailure(err);
   if (kind !== 'user_code' || !fallback) return kind;
-  const programmingError = err instanceof TypeError || err instanceof ReferenceError
-    || err instanceof RangeError || err instanceof SyntaxError;
-  return programmingError ? kind : fallback;
+  // A programming error anywhere along the cause chain (a rewrap keeps it as
+  // the cause: {@link carryFailureKind}).
+  let current: unknown = err;
+  for (let depth = 0; depth <= MAX_CAUSE_DEPTH && typeof current === 'object' && current !== null; depth++) {
+    if (isProgrammingError(current)) return kind;
+    try { current = (current as { cause?: unknown }).cause; } catch { break; }
+  }
+  return fallback;
 }
 
 /**

@@ -1056,6 +1056,12 @@ describe('classifySetupFailure() (PILOT-1633)', () => {
     expect(classifySetupFailure(tagFailureKind(new Error('x'), 'app_launch'), 'device')).toBe('app_launch');
     expect(classifySetupFailure(new Error('14 UNAVAILABLE'), 'device')).toBe('infrastructure');
     expect(classifySetupFailure(new TypeError('cannot read x of undefined'), 'device')).toBe('user_code');
+    // Rewrapped as device setup does (openDeviceSession's label, an install or agent step with its fallback).
+    const bug = new TypeError('cannot read x of undefined');
+    expect(classifySetupFailure(carryFailureKind(bug, new Error('emulator-5554: cannot read x of undefined')), 'device')).toBe('user_code');
+    expect(classifySetupFailure(carryFailureKind(bug, new Error('Failed to start agent: x'), 'infrastructure'), 'device')).toBe('user_code');
+    // A malformed tool output's JSON.parse is the environment's fault, as the dispatcher counts it.
+    expect(classifySetupFailure(new SyntaxError('Unexpected token < in JSON'), 'device')).toBe('device');
     expect(classifySetupFailure(new Error('x'), undefined)).toBe('user_code');
   });
 });
