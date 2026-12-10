@@ -175,6 +175,52 @@ impl DeviceBackend for IosBackend<'_> {
         }
     }
 
+    async fn send_push(
+        &self,
+        request_id: String,
+        package: &str,
+        apns_payload_json: &str,
+        _fcm_extras: &std::collections::BTreeMap<String, String>,
+    ) -> ActionResult {
+        if self.svc.is_active_ios_physical().await {
+            return Ok(self
+                .svc
+                .action_error(
+                    request_id,
+                    "UNSUPPORTED_ON_PHYSICAL_DEVICE",
+                    "device.sendPush() is not supported on physical iOS devices: Xcode can \
+                     simulate a push only on a simulator (`xcrun simctl push`), and a push to \
+                     an iPhone has to come from Apple's push service. Run push tests on an \
+                     iOS simulator, or have your backend send a real push to the device's \
+                     token."
+                        .to_string(),
+                )
+                .await);
+        }
+        let serial = self.svc.active_serial().await?;
+        // `is_app_installed` reads any failed lookup as not installed; only a
+        // lookup that could not run at all goes on to the push.
+        if let Ok(false) = ios::device::is_app_installed(&serial, package).await {
+            return Ok(self
+                .svc
+                .action_error(
+                    request_id,
+                    "APP_NOT_INSTALLED",
+                    format!(
+                        "Cannot send a push to {package}: it is not installed on the simulator"
+                    ),
+                )
+                .await);
+        }
+        match ios::device::send_push(&serial, package, apns_payload_json).await {
+            Ok(()) => Ok(TapsmithServiceImpl::success_action_response(request_id)),
+            Err(e) => Ok(self
+                .svc
+                .action_error(request_id, "ACTION_FAILED", e.to_string())
+                .await),
+        }
+    }
+
     async fn set_clipboard(&self, request_id: String, text: String) -> ActionResult {
         if self.svc.is_active_ios_physical().await {
             // simctl pbcopy is simulator-only. Physical devices go

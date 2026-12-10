@@ -72,6 +72,7 @@ export default function RootLayout() {
             <Stack.Screen name="accessibility" options={{ title: "Accessibility" }} />
             <Stack.Screen name="permissions" options={{ title: "Permissions" }} />
             <Stack.Screen name="clipboard" options={{ title: "Clipboard" }} />
+            <Stack.Screen name="notifications" options={{ title: "Notifications" }} />
             <Stack.Screen name="keychain" options={{ title: "Keychain" }} />
             <Stack.Screen name="preferences" options={{ title: "Preferences" }} />
             <Stack.Screen name="slow-load" options={{ title: "Slow Load" }} />

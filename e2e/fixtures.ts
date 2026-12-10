@@ -18,6 +18,7 @@ import { NativeSettingsScreen } from "./screens/native-settings.screen.js"
 import { ListScreen } from "./screens/list.screen.js"
 import { LoginScreen } from "./screens/login.screen.js"
 import { NativeTabsScreen } from "./screens/native-tabs.screen.js"
+import { NotificationsScreen } from "./screens/notifications.screen.js"
 import { OcclusionScreen } from "./screens/occlusion.screen.js"
 import { PermissionsScreen } from "./screens/permissions.screen.js"
 import { PreferencesScreen } from "./screens/preferences.screen.js"
@@ -52,6 +53,7 @@ type ScreenFixtures = {
   loginScreen: LoginScreen
   nativeSettingsScreen: NativeSettingsScreen
   nativeTabsScreen: NativeTabsScreen
+  notificationsScreen: NotificationsScreen
   occlusionScreen: OcclusionScreen
   permissionsScreen: PermissionsScreen
   preferencesScreen: PreferencesScreen
@@ -124,6 +126,9 @@ export const test = base.extend<ScreenFixtures>({
   },
   nativeTabsScreen: async ({ device }, use) => {
     await use(new NativeTabsScreen(device))
+  },
+  notificationsScreen: async ({ device }, use) => {
+    await use(new NotificationsScreen(device))
   },
   occlusionScreen: async ({ device }, use) => {
     await use(new OcclusionScreen(device))

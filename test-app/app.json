@@ -64,7 +64,8 @@
       "./plugins/with-native-settings-screen",
       "./plugins/with-leakcanary-launcher",
       "expo-secure-store",
-      "expo-web-browser"
+      "expo-web-browser",
+      "expo-notifications"
     ],
     "experiments": {
       "typedRoutes": true

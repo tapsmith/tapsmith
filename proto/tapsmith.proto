@@ -77,6 +77,10 @@ service TapsmithService {
   // dialogs itself and always returns none.
   rpc GetSystemAlert(GetSystemAlertRequest) returns (GetSystemAlertResponse);
   rpc OpenNotifications(OpenNotificationsRequest) returns (ActionResponse);
+  // Deliver a push notification to an app the way the platform's push
+  // service would: `simctl push` on an iOS simulator, an FCM message
+  // broadcast to the app's Firebase receiver on Android (PILOT-1631).
+  rpc SendPush(SendPushRequest) returns (ActionResponse);
   rpc OpenQuickSettings(OpenQuickSettingsRequest) returns (ActionResponse);
   rpc SetColorScheme(SetColorSchemeRequest) returns (ActionResponse);
   rpc GetColorScheme(GetColorSchemeRequest) returns (GetColorSchemeResponse);
@@ -878,6 +882,18 @@ message HideKeyboardRequest {
 
 message OpenNotificationsRequest {
   string request_id = 1;
+}
+
+// The SDK builds both platforms' forms of the push; the daemon sends the one
+// its device takes.
+message SendPushRequest {
+  string request_id = 1;
+  string package_name = 2;
+  // iOS: the APNs payload, a JSON object (`aps` plus the app's own keys).
+  string apns_payload_json = 3;
+  // Android: the FCM message's intent extras (`gcm.n.*` notification keys,
+  // `google.*` metadata and the data keys), all strings.
+  map<string, string> fcm_extras = 4;
 }
 
 message OpenQuickSettingsRequest {

@@ -156,6 +156,16 @@ pub(super) trait DeviceBackend: Send + Sync {
         Ok(None)
     }
 
+    /// Deliver a push notification to `package` (PILOT-1631): the APNs
+    /// payload on iOS, the FCM message's extras on Android.
+    async fn send_push(
+        &self,
+        request_id: String,
+        package: &str,
+        apns_payload_json: &str,
+        fcm_extras: &std::collections::BTreeMap<String, String>,
+    ) -> ActionResult;
+
     // ─── System UI ───
     async fn open_notifications(&self, request_id: String) -> ActionResult;
     async fn open_quick_settings(&self, request_id: String) -> ActionResult;

@@ -8,6 +8,7 @@ mod android_display;
 mod android_keyboard;
 mod android_keystore;
 mod android_permissions;
+mod android_push;
 mod app_reset;
 mod daemon_log_bus;
 mod device;

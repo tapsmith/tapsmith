@@ -602,6 +602,39 @@ Revoke a previously granted permission. Takes the same `permission` values as `g
 await device.revokePermission("com.example.myapp", "android.permission.CAMERA");
 ```
 
+### `device.sendPush(packageName?: string, notification: PushNotification): Promise<void>`
+
+Deliver a push notification to an app (default: the config's `package`) the way the platform's push service would, with no backend, APNs or FCM project involved. While the app is in front, its push handler receives the push; in the background, the system posts the notification (if the app may post notifications). A push with neither `title` nor `body` is a background (data-only) push: `content-available` on iOS, an FCM data message on Android.
+
+It resolves once the device has accepted the push. The app handles it asynchronously, so assert its effect with an auto-waiting `expect`.
+
+```typescript
+await device.sendPush({
+  title: "Order shipped",
+  body: "Arrives Friday",
+  data: { orderId: "42" },
+});
+await expect(device.getByText("Order 42 shipped")).toBeVisible();
+
+await device.sendPush({ data: { sync: "inbox" } }); // background push
+await device.sendPush("com.example.other", { title: "Hi" }); // another app
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `title` | `string` | The notification's title. |
+| `body` | `string` | The notification's text. |
+| `data` | `Record<string, string>` | The app's own data: FCM data keys on Android, keys beside `aps` in the APNs payload on iOS. Values are strings (`JSON.stringify` anything structured). FCM's reserved keys (`from`, `notification`, `message_type`, `collapse_key`, `google.*`, `gcm.*`) and `aps` are refused. |
+| `ios` | `Record<string, unknown>` | Extra APNs payload, deep-merged over the one built from the fields above, e.g. `{ aps: { badge: 3, sound: "default" } }`. Expo's push service nests its data under `body`, so an app that reads `notification.request.content.data` from expo-notifications on iOS needs `ios: { body: { ... } }`. |
+| `android` | `{ channelId?: string; extras?: Record<string, string> }` | `channelId` is the notification channel to post on. `extras` are raw FCM message fields, set last (e.g. `{ "gcm.n.image": "https://…" }`). |
+
+How each platform delivers it:
+
+- **iOS simulator:** `xcrun simctl push` with the APNs payload. The app needs notification permission to show a notification. Provisional authorization, which iOS grants without an alert, is enough. A background (data-only) push is delivered to the app only if it declares the `remote-notification` background mode (`UIBackgroundModes` in its Info.plist; notification permission does not supply it). **Not supported on physical iOS devices**: only Apple's push service can deliver a push to an iPhone, so it throws there. Have your backend send a real push to the device's token instead.
+- **Android:** the FCM message is broadcast to the app's Firebase receiver, as Google Play services delivers it. Everything after the network runs for real: the Firebase SDK, the app's `onMessageReceived`, the notification the SDK posts for a background notification message, and its tap intent. Unlike a real FCM message, it also reaches an app stopped with `terminateApp()` (a force-stop), so a test can send a push to an app that is not running. The app must receive pushes through FCM (firebase-messaging, `@react-native-firebase/messaging`, expo-notifications…); one with no FCM receiver is refused with an error saying so. The receiver only accepts messages from Google Play services, so Tapsmith sends the broadcast as root. That works on emulators with a Google APIs or AOSP image, and not on Google Play images or production devices, where it throws an error naming the fix. On Android 13+ the app needs the `POST_NOTIFICATIONS` permission to post: `device.grantPermission(pkg, "android.permission.POST_NOTIFICATIONS")`. Older versions have no such permission and refuse to grant it.
+
+An app that is not installed is refused on both platforms. See [Testing push notifications](writing-tests.md#testing-push-notifications) for a full send → assert flow.
+
 ### `device.setClipboard(text: string): Promise<void>`
 
 Set the device clipboard content.

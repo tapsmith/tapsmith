@@ -61,6 +61,7 @@ function makeMockClient(overrides: Partial<TapsmithGrpcClient> = {}): TapsmithGr
     isKeyboardShown: vi.fn(async () => ({ requestId: '1', shown: false })),
     hideKeyboard: vi.fn(async () => successResponse()),
     openNotifications: vi.fn(async () => successResponse()),
+    sendPush: vi.fn(async () => successResponse()),
     openQuickSettings: vi.fn(async () => successResponse()),
     setColorScheme: vi.fn(async () => successResponse()),
     getColorScheme: vi.fn(async () => ({ requestId: '1', scheme: 'light' })),
@@ -1242,6 +1243,61 @@ describe('Device.revokePermission()', () => {
     const device = new Device(client);
     await device.revokePermission('com.example.app', 'android.permission.CAMERA');
     expect(revokePermission).toHaveBeenCalledWith('com.example.app', 'android.permission.CAMERA');
+  });
+});
+
+// ─── Push notifications ───
+
+describe('Device.sendPush()', () => {
+  it('sends both platforms\' forms of the push to the config\'s app', async () => {
+    const sendPush = vi.fn(async () => successResponse());
+    const device = new Device(makeMockClient({ sendPush }), { package: 'com.example.app' });
+    await device.sendPush({ title: 'Order shipped', body: 'Arrives Friday', data: { orderId: '42' } });
+    expect(sendPush).toHaveBeenCalledTimes(1);
+    const [pkg, apns, extras] = sendPush.mock.calls[0] as unknown as [string, string, Record<string, string>];
+    expect(pkg).toBe('com.example.app');
+    expect(JSON.parse(apns)).toEqual({ aps: { alert: { title: 'Order shipped', body: 'Arrives Friday' } }, orderId: '42' });
+    expect(extras['gcm.n.title']).toBe('Order shipped');
+    expect(extras.orderId).toBe('42');
+    expect(extras['google.message_id']).toMatch(/^tapsmith-/);
+  });
+
+  it('gives every push its own FCM message id (Firebase drops a repeated one)', async () => {
+    const sendPush = vi.fn(async () => successResponse());
+    const device = new Device(makeMockClient({ sendPush }), { package: 'com.example.app' });
+    await device.sendPush({ title: 'a' });
+    await device.sendPush({ title: 'a' });
+    const ids = sendPush.mock.calls.map((c) => (c as unknown as [string, string, Record<string, string>])[2]['google.message_id']);
+    expect(ids[0]).not.toBe(ids[1]);
+  });
+
+  it('takes an explicit package', async () => {
+    const sendPush = vi.fn(async () => successResponse());
+    const device = new Device(makeMockClient({ sendPush }), { package: 'com.example.configured' });
+    await device.sendPush('com.other.app', { data: { sync: '1' } });
+    expect((sendPush.mock.calls[0] as unknown as [string])[0]).toBe('com.other.app');
+  });
+
+  it('refuses an invalid push before reaching the device', async () => {
+    const sendPush = vi.fn(async () => successResponse());
+    const device = new Device(makeMockClient({ sendPush }), { package: 'com.example.app' });
+    await expect(device.sendPush({ data: { n: 1 as never } })).rejects.toThrow(/data\.n must be a string/);
+    await expect(device.sendPush('com.example.app', undefined as never)).rejects.toThrow(/needs a notification object/);
+    expect(sendPush).not.toHaveBeenCalled();
+  });
+
+  it('throws a helpful error when no package is available', async () => {
+    const sendPush = vi.fn(async () => successResponse());
+    const device = new Device(makeMockClient({ sendPush }));
+    await expect(device.sendPush({ title: 'x' })).rejects.toThrow('Package name is required');
+    expect(sendPush).not.toHaveBeenCalled();
+  });
+
+  it('surfaces the daemon\'s error', async () => {
+    const device = new Device(makeMockClient({
+      sendPush: vi.fn(async () => failureResponse('device.sendPush() is not supported on physical iOS devices')),
+    }), { package: 'com.example.app' });
+    await expect(device.sendPush({ title: 'x' })).rejects.toThrow('not supported on physical iOS devices');
   });
 });
 

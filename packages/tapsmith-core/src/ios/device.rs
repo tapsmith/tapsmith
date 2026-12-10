@@ -890,6 +890,33 @@ pub async fn grant_permission(udid: &str, bundle_id: &str, service: &str) -> Res
     Ok(())
 }
 
+/// Deliver the APNs payload `payload_json` to `bundle_id` on a simulator, as
+/// a push from Apple's push service would arrive (`simctl push`): to the
+/// app's notification delegate while it is in front, as a notification (or a
+/// background wake for `content-available`) otherwise.
+#[instrument(skip(payload_json))]
+pub async fn send_push(udid: &str, bundle_id: &str, payload_json: &str) -> Result<()> {
+    let mut file = tempfile::Builder::new()
+        .prefix("tapsmith-push-")
+        .suffix(".apns")
+        .tempfile()
+        .context("Failed to create the push payload file")?;
+    std::io::Write::write_all(&mut file, payload_json.as_bytes())
+        .context("Failed to write the push payload file")?;
+    let path = file.path().to_string_lossy().to_string();
+    let output = bounded_output(
+        "simctl push",
+        Command::new("xcrun").args(["simctl", "push", udid, bundle_id, &path]),
+        SIMCTL_TIMEOUT,
+    )
+    .await?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!("simctl push to {bundle_id} failed: {}", stderr.trim());
+    }
+    Ok(())
+}
+
 /// Reset every privacy (TCC) decision a simulator holds for `bundle_id` —
 /// camera, photos, location, contacts and the rest — so the app asks again,
 /// as it would after a fresh install.

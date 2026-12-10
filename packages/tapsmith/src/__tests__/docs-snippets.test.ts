@@ -107,6 +107,7 @@ const NOT_TAPSMITH: Array<{ problem: string; files: string[]; reason: string }> 
   { problem: 'device.openURL() is not a Device method', files: ['docs/migrating-from-detox.md'], reason: 'Detox API, in the device-object mapping table' },
   { problem: 'device.sendToHome() is not a Device method', files: ['docs/migrating-from-detox.md'], reason: 'Detox API, in the device-object mapping table' },
   { problem: 'device.getPlatform() is not a Device method', files: ['docs/migrating-from-detox.md'], reason: 'Detox API, in the device-object mapping table' },
+  { problem: 'device.sendUserNotification() is not a Device method', files: ['docs/migrating-from-detox.md'], reason: 'Detox API, in the device-object mapping table' },
 ];
 
 const DEVICE_MEMBERS = membersOf(Device);

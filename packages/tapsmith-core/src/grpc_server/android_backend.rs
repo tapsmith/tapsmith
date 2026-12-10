@@ -133,6 +133,23 @@ impl DeviceBackend for AndroidBackend<'_> {
         self.svc.adb_action(request_id, &cmd).await
     }
 
+    async fn send_push(
+        &self,
+        request_id: String,
+        package: &str,
+        _apns_payload_json: &str,
+        fcm_extras: &std::collections::BTreeMap<String, String>,
+    ) -> ActionResult {
+        let serial = self.svc.active_serial().await?;
+        match crate::android_push::send_fcm_message(&serial, package, fcm_extras).await {
+            Ok(()) => Ok(TapsmithServiceImpl::success_action_response(request_id)),
+            Err(e) => Ok(self
+                .svc
+                .action_error(request_id, e.error_type(), e.to_string())
+                .await),
+        }
+    }
+
     async fn set_clipboard(&self, request_id: String, text: String) -> ActionResult {
         // Use the on-device agent for clipboard operations since it has
         // access to Android's ClipboardManager via the instrumentation context.
