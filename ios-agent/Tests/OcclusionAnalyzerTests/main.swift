@@ -651,6 +651,79 @@ check("a control inside a loading overlay over the point is named as the cover",
       analyzer(cancelRows).analyze(button("Covered action", covered), isHittable: false),
       .covered(by: "button \"Cancel\""))
 
+// A loading overlay listed BEFORE its target (PILOT-1630). iOS lists a view's
+// children top to bottom, so an overlay laid over a screen's body from above
+// the body's top edge (the body sits below a padding) comes first. Shaped
+// like Speedrun Bench's PIN screen on iOS 26.4: the overlay, holding a
+// spinner, then the body's scroll view with the keypad.
+func keypadRows(overlay: [Row]? = nil, after: [Row] = []) -> [Row] {
+    var rows: [Row] = [
+        (0, .application, "Speedrun Bench", "", screen),
+        (1, .window, "", "", screen),
+        (2, .other, "", "", screen),
+        (3, .other, "", "", R(0, 62, 402, 52)),
+        (3, .button, "Back", "header-back", R(12, 77, 90, 21)),
+    ]
+    rows += overlay ?? [
+        (3, .other, "", "", R(0, 114, 402, 760)),
+        (4, .other, "", "", R(183, 476, 36, 36)),
+        (5, .activityIndicator, "In progress", "", R(183, 476, 36, 36)),
+    ]
+    rows += [
+        (3, .other, "", "", R(0, 122, 402, 752)),
+        (4, .scrollView, "", "", R(0, 122, 402, 752)),
+        (5, .other, "", "", R(0, 122, 402, 443)),
+        (6, .button, "1", "key-1", R(23, 255, 111, 47)),
+        (6, .button, "2", "key-2", R(145, 255, 111, 47)),
+    ]
+    rows += after
+    rows.append((3, .other, "", "", screen))
+    return rows
+}
+let key1 = OcclusionAnalyzer.Target(frame: R(23, 255, 111, 47), elementType: .button, label: "1", identifier: "key-1")
+check("a loading overlay listed before an unhittable target covers it",
+      analyzer(keypadRows()).analyze(key1, isHittable: false),
+      .covered(by: "a loading overlay (element)"))
+checkPoint("…but XCUITest's hit test still wins when it says hittable",
+           analyzer(keypadRows()).analyze(key1, isHittable: true),
+           CGPoint(x: 78.5, y: 278.5))
+checkPoint("a view listed before the target with no spinner is not a cover",
+           analyzer(keypadRows(overlay: [(3, .other, "", "", R(0, 114, 402, 760))])).analyze(key1, isHittable: false),
+           CGPoint(x: 78.5, y: 278.5))
+checkPoint("a view listed before the target that holds a spinner but misses the point is not a cover",
+           analyzer(keypadRows(overlay: [(3, .other, "", "", R(0, 400, 402, 474)),
+                                         (4, .activityIndicator, "In progress", "", R(183, 476, 36, 36))]))
+               .analyze(key1, isHittable: false),
+           CGPoint(x: 78.5, y: 278.5))
+// iOS keeps a stack's earlier screens in the tree, moved off-screen to the left.
+checkPoint("an earlier screen off to the left with a spinner is not a cover",
+           analyzer(keypadRows(overlay: [(3, .other, "", "", R(-402, 114, 402, 760)),
+                                         (4, .activityIndicator, "Loading", "", R(-219, 476, 36, 36))]))
+               .analyze(key1, isHittable: false),
+           CGPoint(x: 78.5, y: 278.5))
+checkPoint("a spinner overlay in a window listed before the target's is not a cover",
+           analyzer([(0, .application, "Speedrun Bench", "", screen),
+                     (1, .window, "", "", screen),
+                     (2, .other, "", "", screen),
+                     (3, .activityIndicator, "Loading", "", R(183, 476, 36, 36))]
+                    + keypadRows().dropFirst().filter { $0.type != .activityIndicator })
+               .analyze(key1, isHittable: false),
+           CGPoint(x: 78.5, y: 278.5))
+checkPoint("a refresh spinner in the target's list away from the point is not a cover",
+           analyzer(keypadRows(overlay: []).flatMap { row -> [Row] in
+               row.type == .scrollView ? [row, (5, .activityIndicator, "Refreshing", "", R(183, 130, 36, 36))] : [row]
+           }).analyze(key1, isHittable: false),
+           CGPoint(x: 78.5, y: 278.5))
+check("a control inside a loading overlay listed before the target, over the point, is named",
+      analyzer(keypadRows(overlay: [(3, .other, "", "", R(0, 114, 402, 760)),
+                                    (4, .activityIndicator, "In progress", "", R(183, 476, 36, 36)),
+                                    (4, .button, "Cancel", "", R(16, 250, 200, 60))]))
+          .analyze(key1, isHittable: false),
+      .covered(by: "button \"Cancel\""))
+check("a control painted after the target is named over a loading overlay listed before it",
+      analyzer(keypadRows(after: [(3, .button, "Retry", "", R(16, 250, 200, 60))])).analyze(key1, isHittable: false),
+      .covered(by: "button \"Retry\""))
+
 // ─── Keyboard first (PILOT-622) ───
 
 func checkKF(_ name: String, _ got: OcclusionAnalyzer.KeyboardFirst, _ want: OcclusionAnalyzer.KeyboardFirst) {
