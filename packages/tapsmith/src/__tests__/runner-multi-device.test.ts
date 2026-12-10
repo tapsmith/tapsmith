@@ -469,6 +469,9 @@ describe('runner reports one anonymous telemetry event per file (PILOT-330)', ()
         failed: 1,
         skipped: 1,
         durationMs: expect.any(Number),
+        failureKind: 'user_code',
+        failureKinds: ['user_code'],
+        hookFailed: false,
       });
       // Belt and braces: no test name, path, or serial anywhere in the event.
       const serialized = JSON.stringify(event);
@@ -526,7 +529,7 @@ describe('runner reports one anonymous telemetry event per file (PILOT-330)', ()
         finalFileAttempt: true,
       }));
       expect(recordRun).toHaveBeenCalledTimes(1);
-      expect(recordRun.mock.calls[0][1]).toMatchObject({ mode: 'test', tests: 2, failed: 2, passed: 0 });
+      expect(recordRun.mock.calls[0][1]).toMatchObject({ mode: 'test', tests: 2, failed: 2, passed: 0, failureKind: 'infrastructure' });
     } finally {
       recordRun.mockRestore();
       fs.rmSync(tempDir, { recursive: true, force: true });
@@ -592,5 +595,81 @@ describe('system-dialog warnings in a device group (PILOT-398)', () => {
     const result = await runSuiteContext(ctx, '', [], [], opts);
 
     expect(collectResults(result)[0].warnings).toEqual(['[bob] closed it']);
+  });
+});
+
+describe('runner telemetry failure categories and hook failures (PILOT-1633)', () => {
+  async function eventFor(source: string): Promise<Record<string, unknown>> {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tapsmith-runner-telemetry-kind-'));
+    const filePath = path.join(tempDir, 'kinds.mjs');
+    const runnerUrl = pathToFileURL(path.resolve('src/runner.ts')).href;
+    const expectUrl = pathToFileURL(path.resolve('src/expect.ts')).href;
+    const recordRun = vi.spyOn(telemetry, 'recordRun').mockImplementation(() => undefined);
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    try {
+      fs.writeFileSync(filePath, `
+        import { test } from ${JSON.stringify(runnerUrl)};
+        import { expect } from ${JSON.stringify(expectUrl)};
+        ${source}
+      `);
+      await runTestFile(pathToFileURL(filePath).href, makeOpts([makeDevice('alice')], makeConfig({ devices: undefined }), { runMode: 'test' }));
+      expect(recordRun).toHaveBeenCalledTimes(1);
+      return recordRun.mock.calls[0][1] as unknown as Record<string, unknown>;
+    } finally {
+      recordRun.mockRestore();
+      stderr.mockRestore();
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  }
+
+  it('reports the most common category of the failed tests, every category, and no hook failure', async () => {
+    const event = await eventFor(`
+      test('a', async () => { expect(1).toBe(2); });
+      test('b', async () => { expect('x').toBe('y'); });
+      test('c', async () => { throw new Error('the app said no'); });
+    `);
+    expect(event).toMatchObject({ failed: 3, failureKind: 'assertion', failureKinds: ['assertion', 'user_code'], hookFailed: false });
+  });
+
+  it('classifies soft-assertion-only failures as assertions', async () => {
+    const event = await eventFor(`
+      test('soft', async () => { expect.soft(1).toBe(2); });
+    `);
+    expect(event).toMatchObject({ failed: 1, failureKind: 'assertion' });
+  });
+
+  it('sets hookFailed for a failing beforeEach', async () => {
+    const event = await eventFor(`
+      test.beforeEach(async () => { throw new Error('setup broke'); });
+      test('a', async () => {});
+    `);
+    expect(event).toMatchObject({ failed: 1, failureKind: 'user_code', hookFailed: true });
+  });
+
+  it('sets hookFailed for a failing beforeAll', async () => {
+    const event = await eventFor(`
+      test.describe('s', () => {
+        test.beforeAll(async () => { throw new Error('setup broke'); });
+        test('a', async () => {});
+      });
+    `);
+    expect(event).toMatchObject({ failed: 1, hookFailed: true });
+  });
+
+  it('sets hookFailed for an after-hook whose error is only logged, even when every test passed', async () => {
+    const event = await eventFor(`
+      test.afterEach(async () => { throw new Error('teardown broke'); });
+      test('a', async () => {});
+    `);
+    expect(event).toMatchObject({ passed: 1, failed: 0, hookFailed: true });
+    expect(event).not.toHaveProperty('failureKind');
+  });
+
+  it('does not count a test.skip() in a hook as a hook failure', async () => {
+    const event = await eventFor(`
+      test.beforeEach(async () => { test.skip(); });
+      test('a', async () => {});
+    `);
+    expect(event).toMatchObject({ skipped: 1, hookFailed: false });
   });
 });

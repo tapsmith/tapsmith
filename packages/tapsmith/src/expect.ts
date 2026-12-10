@@ -27,6 +27,7 @@ import { extractStack, getActiveTraceCollector, isFrameworkFrame } from "./trace
 import { WebViewLocator, WEBVIEW_LOCATOR_BRAND } from "./webview-locator.js";
 import { defineStandIns, notSupportedYet } from "./not-supported.js";
 import { elementAccessibleName } from "./accessible-name.js";
+import { tagFailureKind } from './telemetry.js';
 
 const DEFAULT_ASSERTION_TIMEOUT_MS = 5_000;
 // Short server-side timeout for element lookups inside assertion polls.
@@ -566,7 +567,7 @@ function createAssertions(
     pollUntil(check, timeoutMs, pollNegated, handle._client._getAbortSignal?.());
 
   const fail = (message: string, callsite?: Error): never => {
-    const err = new Error(message);
+    const err = tagFailureKind(new Error(message), 'assertion');
     // Replace the stack so the top frame points to the test file (where the
     // assertion was called) rather than to Tapsmith internals.
     const source = callsite ?? err;
@@ -1706,7 +1707,7 @@ function createSoftWebViewAssertions(
 
 function createSoftGenericAssertions(actual: unknown, negated: boolean): GenericAssertions {
   return createGenericAssertions(actual, negated, (message) => {
-    recordSoftError(new Error(message));
+    recordSoftError(tagFailureKind(new Error(message), 'assertion'));
   });
 }
 
@@ -1760,7 +1761,7 @@ function createPollAssertions(
   }
 
   const throwOnFail = (msg: string) => {
-    throw new Error(msg);
+    throw tagFailureKind(new Error(msg), 'assertion');
   };
 
   function makeGeneric(value: unknown, neg: boolean): GenericAssertions {
@@ -1852,7 +1853,7 @@ function createWebViewAssertions(
     pollUntil(check, timeoutMs, pollNegated, locator._handle._getAbortSignal());
 
   const fail = (message: string): never => {
-    throw new Error(message);
+    throw tagFailureKind(new Error(message), 'assertion');
   };
 
   const traceAssertion = async (
@@ -2173,7 +2174,7 @@ export function expect(value: unknown): TapsmithAssertions | WebViewAssertions |
     return createWebViewAssertions(value, false);
   }
   return createGenericAssertions(value, false, (msg) => {
-    throw new Error(msg);
+    throw tagFailureKind(new Error(msg), 'assertion');
   });
 }
 

@@ -31,6 +31,7 @@ import {
   listUsbAttachedIosDevices,
   type PhysicalDeviceInfo,
 } from './ios-devicectl.js';
+import { tagFailureKind } from './telemetry.js';
 
 const DIM = '\x1b[2m';
 const BOLD = '\x1b[1m';
@@ -342,6 +343,7 @@ export class ListDevicesError extends Error {
   constructor(readonly code: string, message: string, readonly fix: string) {
     super(message);
     this.name = 'ListDevicesError';
+    tagFailureKind(this, 'device');
   }
 }
 

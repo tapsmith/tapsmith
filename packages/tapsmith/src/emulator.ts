@@ -20,6 +20,7 @@ import { decodeXmlEntities } from './xml-entities.js';
 import { parseAdbDevicesOutput } from './adb-devices.js';
 import { devicesHeldElsewhere } from './device-claims.js';
 import { describeEmulatorAppNap, disableEmulatorAppNap, type EmulatorAppNapResult } from './emulator-app-nap.js';
+import { tagFailureKind } from './telemetry.js';
 
 const DIM = '\x1b[2m';
 const YELLOW = '\x1b[33m';
@@ -2023,7 +2024,12 @@ const execFileAsync = promisify(execFile);
 class BootWaitAborted extends Error {}
 
 /** Thrown by `waitForBoot` when the emulator has not booted within its timeout. */
-export class EmulatorBootTimeoutError extends Error {}
+export class EmulatorBootTimeoutError extends Error {
+  constructor(message?: string) {
+    super(message);
+    tagFailureKind(this, 'device');
+  }
+}
 
 /**
  * Wait for an emulator to finish booting.
@@ -2740,8 +2746,16 @@ function resolveLaunchCandidates(
 
 // ─── Helpers ───
 
-/** A launched emulator's process ended before it finished booting. */
-class EmulatorExitedError extends Error {}
+/**
+ * A launched emulator's process ended before it finished booting.
+ * @internal — exported for unit testing.
+ */
+export class EmulatorExitedError extends Error {
+  constructor(message?: string) {
+    super(message);
+    tagFailureKind(this, 'device');
+  }
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));

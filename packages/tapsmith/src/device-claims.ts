@@ -36,6 +36,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { withFileLockSync } from './file-lock.js';
+import { tagFailureKind } from './telemetry.js';
 
 // ─── Types ───
 
@@ -443,6 +444,7 @@ export class DeviceClaimedError extends Error {
       + 'device (`--device <serial>`; `tapsmith list-devices` shows which devices are free).',
     );
     this.name = 'DeviceClaimedError';
+    tagFailureKind(this, 'device');
   }
 }
 

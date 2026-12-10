@@ -10,6 +10,7 @@
  *   - Timing information
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import * as fs from 'node:fs';
 import * as fsPromises from 'node:fs/promises';
 import * as path from 'node:path';
@@ -57,7 +58,7 @@ import { closeErrorScope, mergeUnhandledErrors, openErrorScope, ownUnhandledErro
 import { runInRouteScope, type RouteScope } from './network.js';
 import { passesSelectionFilters } from './test-filter.js';
 import { startLiveNetwork } from './trace/live-network.js';
-import { telemetry, runEventFromResults, type RunMode } from './telemetry.js';
+import { telemetry, runEventFromResults, carryFailureKind, type RunMode } from './telemetry.js';
 import { isRecoverableInfrastructureError } from './worker-protocol.js';
 import { filterEntriesByHosts } from './trace/filter-hosts.js';
 import { TlsRejectWarnings, osServiceTlsRejectNote, tlsRejectWarning } from './tls-reject-warning.js';
@@ -1786,6 +1787,14 @@ interface HookBound {
   abortSignal?: AbortSignal;
 }
 
+/**
+ * Whether a hook of the file running in this async context has failed, for
+ * the file's telemetry event (`hook_failed`, PILOT-1633). Set by
+ * {@link invokeHook} for any hook kind, including an after-hook whose error
+ * is only logged; a skip or a stop is not a failure.
+ */
+const hookFailureScope = new AsyncLocalStorage<{ failed: boolean }>();
+
 async function invokeHook(
   entry: HookEntry,
   fixtures: Record<string, unknown>,
@@ -1813,6 +1822,10 @@ async function invokeHook(
   } catch (err) {
     // The traced action the hook was stuck in ends failed in the trace.
     if (isRunnerTimeoutError(err)) bound.traceCollector?.failPendingOperation(err.message);
+    if (!isTestSkip(err) && !isAbortError(err) && !bound.abortSignal?.aborted) {
+      const scope = hookFailureScope.getStore();
+      if (scope) scope.failed = true;
+    }
     throw labelHookError(err, bound, where);
   }
 }
@@ -3752,7 +3765,9 @@ async function runSuiteContext(
 
         if (status !== 'failed') {
           status = 'failed';
-          error = new Error(softErrorSummary);
+          // The category of the first soft failure (an assertion, or a
+          // locator that never resolved), for telemetry (PILOT-1633).
+          error = carryFailureKind(softErrors[0], new Error(softErrorSummary), 'assertion');
         } else if (error) {
           error.message += `\n\n--- Additionally ---\n${softErrorSummary}`;
         }
@@ -4862,10 +4877,11 @@ async function runTestFileOwned(
   for (const d of allDevices(fileOpts)) d._client._setAbortSignal(fileOpts.abortSignal);
 
   const fileStartedAt = Date.now();
+  const hooks = { failed: false };
   try {
-    const suite = await runSuiteContext(rootCtx, '', [], [], fileOpts);
+    const suite = await hookFailureScope.run(hooks, () => runSuiteContext(rootCtx, '', [], [], fileOpts));
     if (fileAbort && fileAbort.deferred.length > 0) deferredNotRun.set(suite, fileAbort.deferred);
-    reportRunTelemetry(fileOpts, suite, Date.now() - fileStartedAt);
+    reportRunTelemetry(fileOpts, suite, Date.now() - fileStartedAt, hooks.failed);
     return suite;
   } finally {
     for (const d of allDevices(fileOpts)) {
@@ -4970,7 +4986,7 @@ function reportFileLevelFailure(result: TestResult, opts: RunOptions, durationMs
  * names (PILOT-330). Fire-and-forget and fenced — telemetry can never fail a
  * run. Files with no devices (the runner's own unit tests) report nothing.
  */
-function reportRunTelemetry(opts: RunOptions, suite: SuiteResult, durationMs: number): void {
+function reportRunTelemetry(opts: RunOptions, suite: SuiteResult, durationMs: number, hookFailed = false): void {
   if (opts.devices.length === 0) return;
   try {
     const results = collectResults(suite);
@@ -4991,6 +5007,7 @@ function reportRunTelemetry(opts: RunOptions, suite: SuiteResult, durationMs: nu
       results,
       { mode: opts.runMode, platform: resolvePlatformFixture(opts.config), devices: opts.devices.length },
       durationMs,
+      { hookFailed },
     ));
   } catch {
     // Telemetry never surfaces.

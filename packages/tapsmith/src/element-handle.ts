@@ -59,6 +59,7 @@ import {
 import { ANDROID_EDIT_TEXT_CLASSES, elementAccessibleName } from './accessible-name.js';
 import { ACTION_RETRY_DELAYS_MS, backoff } from './retry-schedule.js';
 import { isAgentUnreachableError } from './agent-reachability.js';
+import { tagFailureKind } from './telemetry.js';
 
 // ─── Public types ───
 
@@ -1108,6 +1109,15 @@ function isNotHittableRefusal(message: string | undefined): boolean {
 }
 
 /**
+ * An error saying a locator did not resolve to an element that could be acted
+ * on in time — not found, off-screen, disabled, gone mid-action. Marked so
+ * telemetry counts it as a `locator` failure (PILOT-1633).
+ */
+function locatorError(message: string): Error {
+  return tagFailureKind(new Error(message), 'locator');
+}
+
+/**
  * The deadline error for an element found in the tree but entirely
  * off-screen (iOS reports such nodes): definite, with the way to scroll to
  * it that the element's position tells.
@@ -1120,7 +1130,7 @@ function offScreenError(desc: string, timeoutMs: number, action: TapFamilyAction
     : bounds && bounds.right <= 0
       ? 'scroll("left") on the horizontal list that holds it'
       : 'await locator.scrollIntoView() (or scroll("right") on the horizontal list that holds it, if it is off to the side)';
-  return new Error(
+  return locatorError(
     `Element ${desc} is off-screen: it was found, but no part of it was on screen after waiting ${timeoutMs}ms. ` +
       scrollFirstAdvice(action, how),
   );
@@ -1670,16 +1680,16 @@ export class ElementHandle {
         if (selected.length === 0) {
           if ('nth' in step) {
             const expectedCount = step.nth >= 0 ? step.nth + 1 : -step.nth;
-            throw new Error(`nth(${step.nth}): expected at least ${expectedCount} element(s), but found ${found}`);
+            throw locatorError(`nth(${step.nth}): expected at least ${expectedCount} element(s), but found ${found}`);
           }
-          throw new Error(`Element not found: ${this._describe()}`);
+          throw locatorError(`Element not found: ${this._describe()}`);
         }
       }
       return selected[0];
     }
 
     if (elements.length === 0) {
-      throw new Error(`Element not found: ${this._describe()}`);
+      throw locatorError(`Element not found: ${this._describe()}`);
     }
     if (elements.length > 1) {
       throw await this._strictModeViolation(elements);
@@ -2080,7 +2090,7 @@ export class ElementHandle {
       if (Date.now() >= deadline) {
         if (lastTransientErr) throw lastTransientErr;
         const detail = positionalMissDetail(lastPositionalMiss);
-        throw new Error(
+        throw locatorError(
           `Element ${this._describe()} was not found after waiting ${timeoutMs}ms${detail}${await this._locatorMissHelp({ waitedMs: timeoutMs, positionalDetail: detail })}`,
         );
       }
@@ -2374,7 +2384,7 @@ export class ElementHandle {
         const desc = this._describe();
         if (lastSeenOffScreen) throw offScreenError(desc, timeoutMs, action, lastSeenOffScreen);
         const detail = positionalMissDetail(lastPositionalMiss);
-        throw new Error(
+        throw locatorError(
           lastSeenDisabled
             ? `Element ${desc} is disabled after waiting ${timeoutMs}ms`
             // A known cause (an unnamed role iOS cannot see, PILOT-718) is told
@@ -2476,7 +2486,7 @@ export class ElementHandle {
       } catch (err) {
         if (!isPollableNotFoundError(err)) throw err;
         const msg = err instanceof Error ? err.message : String(err);
-        throw new Error(
+        throw locatorError(
           `Element ${this._describe()} changed while being acted on and could not be found again: ${msg}`,
         );
       }
@@ -2521,7 +2531,7 @@ export class ElementHandle {
           detail = positionalMissDetail(err instanceof Error ? err : undefined);
           el = undefined;
         }
-        if (!el) throw new Error(`Element not found: ${this._describe()}${detail}${await this._locatorMissHelp({ waitedMs: 0, positionalDetail: detail })}`);
+        if (!el) throw locatorError(`Element not found: ${this._describe()}${detail}${await this._locatorMissHelp({ waitedMs: 0, positionalDetail: detail })}`);
         result = el;
       } else {
         // Strict resolution (PILOT-226): poll so multiple matches throw
@@ -2536,7 +2546,7 @@ export class ElementHandle {
           // an element or throws at its deadline (`was not found after
           // waiting`). The optional type exists for its timeout-0 early
           // return, handled above. Kept as a narrowing guard only.
-          throw new Error(`Element not found: ${this._describe()}`);
+          throw locatorError(`Element not found: ${this._describe()}`);
         }
         result = element;
       }
@@ -4896,7 +4906,7 @@ export class ElementHandle {
       const screenSwiped = 'No scrollable container was found on screen, so the swipe crossed the middle of the screen: ';
       const scrollExample = `(for example getByRole("scrollview").scroll("${lastDirection}"))`;
       if (stillLoading) {
-        throw new Error(
+        throw locatorError(
           `scrollIntoView: ${this._describe()} was not on screen after waiting ${timeoutMs}ms: ` +
             `the screen stopped changing after ${swipes} scroll(s) ${how}, and ` +
             (region
@@ -4907,7 +4917,7 @@ export class ElementHandle {
         );
       }
       if (reachedEnd) {
-        throw new Error(
+        throw locatorError(
           `scrollIntoView: reached the end of the scrollable content without finding ${this._describe()} on screen: ` +
             `the screen stopped changing after ${swipes} scroll(s) ${how}. ` +
             // Only content that scrolls has an end, so a scrollable was on
@@ -4931,7 +4941,7 @@ export class ElementHandle {
             `raise maxScrolls (${maxScrolls}) to let it scroll back further.`
           : `. Raise maxScrolls (${maxScrolls}) to scroll further.`;
       }
-      throw new Error(
+      throw locatorError(
         `scrollIntoView: ${this._describe()} was not visible after ${swipes} scroll(s) ${how}` +
           (swipes > 0 && !region ? `. ${screenSwiped}if the element is in a list, scroll() that list instead ${scrollExample}` : '') +
           (budget || (swipes > 0 && !region ? '.' : '')),
