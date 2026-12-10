@@ -1702,6 +1702,18 @@ describe('session-preflight', () => {
       expect(vi.mocked(ctx.device.getAppState).mock.calls.length).toBe(8);
     });
 
+    it('a preflight failure nothing recognises counts as app_launch for telemetry (PILOT-1633)', async () => {
+      const ctx = iosContext();
+      vi.mocked(ctx.device.getAppState).mockRejectedValue(new Error('the app state could not be read'));
+      const err = await ensureSessionReady(ctx, 'before test', 2, {
+        onRecovery: vi.fn(),
+        retryBackoffMs: [0],
+        iosForegroundProbe: { budgetMs: 0 },
+      }).then(() => undefined, (e: unknown) => e);
+      expect((err as Error).message).toMatch(/session preflight failed during before test/);
+      expect(classifyFailure(err)).toBe('app_launch');
+    });
+
     it('an agent that never answers within the budget still escalates to recovery', async () => {
       const ctx = iosContext();
       const onRecovery = vi.fn();

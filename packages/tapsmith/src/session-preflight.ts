@@ -830,10 +830,11 @@ async function ensureSessionReadyInner(
       }
     }
 
-    // Keeps the last error's category (a dialog, say) for telemetry.
+    // Keeps the last error's category (a dialog, say) for telemetry; one
+    // nothing recognises is the app's session not coming up: app_launch.
     throw carryFailureKind(lastError, new Error(
       `${ctx.label}: session preflight failed during ${phase}: ${formatError(lastError)}`,
-    ));
+    ), 'app_launch');
   });
 }
 

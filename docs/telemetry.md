@@ -94,7 +94,7 @@ A test stopped by the user (UI mode's or the MCP server's stop) counts as failed
 | `platform` | `"ios"` | `android` or `ios`. Absent when the failure came before a platform was known (a config that would not load). |
 | `failure_kind` | `"device"` | The failure category (below). |
 
-When the config itself fails to load, the event honours the config's opt-out only as far as Tapsmith could read it: for a config file whose exported object was read but failed validation (an unknown key, a wrong value), it is sent only if that object's `telemetry` is absent or `true`; for one that threw while it was being imported (a syntax error, Tapsmith not installed, `defineConfig()` refusing it, a base config it loads failing), its opt-out cannot be read, so nothing is sent. The environment variables and the machine-wide switch apply as always. A project with no config file at all has no config opt-out to read. A failure during device setup that Tapsmith does not otherwise recognise is counted as `device`.
+When the config itself fails to load, the event honours the config's opt-out only as far as Tapsmith could read it: for a config file whose exported object was read but failed validation (an unknown key, a wrong value), it is sent only if that object's `telemetry` is absent or `true`; for one that threw while it was being imported (a syntax error, Tapsmith not installed, `defineConfig()` refusing it, a base config it loads failing), its opt-out cannot be read, so nothing is sent. The environment variables and the machine-wide switch apply as always. A project with no config file at all has no config opt-out to read. A failure during device setup that Tapsmith does not otherwise recognise is counted as `device`; in a `--workers N` run whose workers all failed to start, it is counted as `app_launch`.
 
 ### Failure categories
 
@@ -104,7 +104,7 @@ A failure is reduced to one word from this closed list, decided on your machine 
 |---|---|
 | `config` | The config is invalid, or the project has none. |
 | `device` | An emulator did not boot or exited, a device is in use by another session, or devices could not be listed. |
-| `app_launch` | The app could not be installed or launched (or is not installed), or a parallel run's workers could not start. |
+| `app_launch` | The app could not be installed or launched (or is not installed), the app's session did not come up before a test, or a parallel run's workers could not start. |
 | `infrastructure` | The agent disconnected or could not start, the daemon was unavailable, or UI mode's server could not start. |
 | `dialog` | A system dialog kept coming back, or the app showed its own crash or ANR dialog. |
 | `locator` | An element was not found, stayed disabled or off-screen, or a locator string did not parse. |
