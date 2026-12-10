@@ -47,7 +47,8 @@ enum SelectorParser {
             checked: params["checked"] as? Bool,
             focused: params["focused"] as? Bool,
             selected: params["selected"] as? Bool,
-            expanded: params["expanded"] as? Bool
+            expanded: params["expanded"] as? Bool,
+            scope: nonEmpty(params["scope"] as? String)
         )
     }
 

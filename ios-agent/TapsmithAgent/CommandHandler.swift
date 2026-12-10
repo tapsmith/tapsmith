@@ -17,6 +17,15 @@ class CommandHandler {
     private var actionExecutor: ActionExecutor
     private var waitEngine: WaitEngine
     private var hierarchyDumper: HierarchyDumper
+    /// The finder of `device.systemAlert()`'s locators (PILOT-1379): it
+    /// searches SpringBoard's frontmost alert, and its ids carry
+    /// SystemAlertScope.idPrefix. Kept across app relaunches, which do not
+    /// change SpringBoard.
+    private let systemAlertFinder = SnapshotElementFinder(
+        app: XCUIApplication(bundleIdentifier: "com.apple.springboard"),
+        root: { $0.alerts.firstMatch },
+        idPrefix: SystemAlertScope.idPrefix
+    )
 
     /// Cache of last clipboard text set via setClipboard.
     private var lastClipboardText = ""
@@ -728,6 +737,7 @@ class CommandHandler {
         commandReadDeadline = (params["readTimeoutMs"] as? NSNumber)
             .map { Date(timeIntervalSinceNow: $0.doubleValue / 1000) }
         snapshotFinder.commandDeadline = commandReadDeadline
+        systemAlertFinder.commandDeadline = commandReadDeadline
 
         do {
             var result: [String: Any]?
@@ -823,6 +833,79 @@ class CommandHandler {
     /// Loops that re-resolve the same element across iterations (e.g.
     /// the `clearText` backspace loop) should prefer the selector
     /// form so each pass sees a fresh snapshot.
+    // MARK: - System alert (device.systemAlert(), PILOT-1379)
+
+    /// A command whose selector or element id addresses SpringBoard's
+    /// frontmost alert (SystemAlertScope). Finding (every reader and
+    /// assertion) and tapping work; anything else is refused, as the agent's
+    /// other gestures plan against the app's own tree.
+    private func dispatchSystemAlert(method: String, params: [String: Any]) throws -> [String: Any] {
+        switch method {
+        case "findElement", "waitForElement":
+            let timeout = (params["timeout"] as? NSNumber)?.int64Value ?? 10000
+            return try findSystemAlertElement(SelectorParser.parse(params), timeoutMs: timeout).toDict()
+        case "findElements":
+            // No alert up: nothing matches.
+            let elements = (try? systemAlertFinder.findElements(SelectorParser.parse(params))) ?? []
+            return ["elements": elements.map { $0.toDict() }]
+        case "tap":
+            try tapSystemAlertElement(params)
+            return ["success": true]
+        case "resolveActionPoint":
+            // The daemon's HID gestures ask here first. A tap is made here,
+            // through XCTest, which touches SpringBoard's button wherever the
+            // alert is drawn; the daemon's other gestures are refused.
+            guard (params["forTap"] as? Bool) == true else {
+                throw AgentError.actionFailed(SystemAlertScope.refusal(method: "A double tap or long press"))
+            }
+            try tapSystemAlertElement(params)
+            return ["tapped": true]
+        default:
+            throw AgentError.actionFailed(SystemAlertScope.refusal(method: method))
+        }
+    }
+
+    /// The first element of the system alert `selector` matches, looked for
+    /// until `timeoutMs` has passed (and never past the daemon's read
+    /// deadline), as an alert can come up a moment after the action that
+    /// raises it.
+    private func findSystemAlertElement(_ selector: ElementSelector, timeoutMs: Int64) throws -> ElementInfo {
+        var deadline = Date(timeIntervalSinceNow: Double(max(0, timeoutMs)) / 1000)
+        if let read = commandReadDeadline { deadline = min(deadline, read.addingTimeInterval(-0.5)) }
+        while true {
+            do {
+                return try systemAlertFinder.findElement(selector)
+            } catch {
+                guard Date().addingTimeInterval(0.2) < deadline else { throw error }
+                Thread.sleep(forTimeInterval: 0.2)
+            }
+        }
+    }
+
+    /// Tap a system alert's element, by its id or its selector, through
+    /// XCTest: SpringBoard's button, not a point in the app.
+    private func tapSystemAlertElement(_ params: [String: Any]) throws {
+        let elementId: String
+        if let id = params["elementId"] as? String, !id.isEmpty {
+            elementId = id
+        } else {
+            elementId = try findSystemAlertElement(SelectorParser.parse(params), timeoutMs: actionTimeoutMs(params)).elementId
+        }
+        let element = try systemAlertFinder.getElement(elementId)
+        var exists = false
+        _ = ObjCExceptionCatcher.catchException { exists = element.exists }
+        guard exists else {
+            throw AgentError.elementNotFound(
+                "The system alert's element has gone stale: the alert closed or changed before it was tapped"
+            )
+        }
+        let failure = ObjCExceptionCatcher.catchException { element.tap() }
+        if let failure {
+            throw AgentError.actionFailed("Tapping the system alert's element failed: \(failure.localizedDescription)")
+        }
+        touchBarrier()
+    }
+
     private func resolveElement(_ params: [String: Any]) throws -> ElementInfo {
         if let elementId = params["elementId"] as? String, !elementId.isEmpty {
             // Try snapshot finder cache first, then fall back to old cache
@@ -2418,6 +2501,10 @@ class CommandHandler {
     // MARK: - Dispatch
 
     private func dispatch(method: String, params: [String: Any]) throws -> [String: Any] {
+        // `device.systemAlert()`'s locators search SpringBoard, not the app.
+        if SystemAlertScope.isScoped(params) {
+            return try dispatchSystemAlert(method: method, params: params)
+        }
         switch method {
 
         // ─── Element Finding ───
@@ -2542,7 +2629,18 @@ class CommandHandler {
             // PILOT-848: one snapshot, every selector matched by the walk
             // findElements uses; a failing selector fails only its entry.
             let raw = params["selectors"] as? [[String: Any]] ?? []
-            let results = try snapshotFinder.evaluateSelectors(raw.map { SelectorParser.parse($0) })
+            let selectors = raw.map { SelectorParser.parse($0) }
+            var results = try snapshotFinder.evaluateSelectors(selectors.filter { !$0.searchesSystemAlert })
+            // `device.systemAlert()` locators, in their places: against the
+            // alert's own snapshot, none matching when no alert is up.
+            if selectors.contains(where: \.searchesSystemAlert) {
+                let alertResults = (try? systemAlertFinder.evaluateSelectors(selectors.filter(\.searchesSystemAlert)))
+                var app = results.makeIterator()
+                var alert = (alertResults ?? []).makeIterator()
+                results = selectors.map { selector in
+                    selector.searchesSystemAlert ? (alert.next() ?? .success([])) : (app.next() ?? .success([]))
+                }
+            }
             return ["results": results.map { result -> [String: Any] in
                 switch result {
                 case .success(let elements): return ["elements": elements.map { $0.toDict() }]

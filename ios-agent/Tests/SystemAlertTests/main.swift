@@ -55,12 +55,47 @@ expect(
     SystemAlert(title: "Updating", buttons: []).description == "\"Updating\" (no buttons)"
 )
 expect(
-    "the covering sentence names the alert and why locators miss",
+    "the covering sentence names the alert, why locators miss, and the call that answers it",
     openIn.coveringSentence == "A system alert is covering the app: \"Open in “priya-app”?\" " +
         "(buttons: Cancel, Open). Locators only see the app under test, so nothing behind the alert " +
-        "can be found, tapped or typed into until it is closed: close it on the device, or tap one " +
-        "of its buttons with device.tapXY()."
+        "can be found, tapped or typed into until it is closed: answer it with " +
+        "device.systemAlert().getByRole(\"button\", { name: \"Cancel\", exact: true }).tap(), " +
+        "or close it on the device."
 )
+
+let notifications = SystemAlert(
+    title: "“Example” Would Like to Send You Notifications",
+    buttons: ["Don’t Allow", "Allow"]
+)
+expect("the suggested call names a button that is not a denial",
+       notifications.answerCall == "device.systemAlert().getByRole(\"button\", { name: \"Allow\", exact: true }).tap()")
+expect("the first button that is not a denial, in the alert's order",
+       SystemAlert(title: "loc", buttons: ["Allow Once", "Allow While Using App", "Don’t Allow"]).answerCall
+           .contains("name: \"Allow Once\""))
+expect("a denial-only alert suggests its only button",
+       SystemAlert(title: "x", buttons: ["Don't Allow"]).answerCall.contains("name: \"Don't Allow\""))
+expect("a label with quotes is escaped as a JavaScript string",
+       SystemAlert(title: "x", buttons: ["Say \"hi\""]).answerCall.contains("name: \"Say \\\"hi\\\"\""))
+expect("an alert without buttons suggests the shape of the call",
+       SystemAlert(title: "x", buttons: []).answerCall
+           == "device.systemAlert().getByRole(\"button\", { name: \"…\", exact: true }).tap()")
+
+// The locators of `device.systemAlert()` (PILOT-1379).
+expect("a selector scoped to the system alert is recognised",
+       SystemAlertScope.isScoped(["scope": "systemAlert", "text": "Allow"]))
+expect("so is an element id the alert's finder handed out",
+       SystemAlertScope.isScoped(["elementId": SystemAlertScope.idPrefix + "abc"]))
+expect("the app's selectors and ids are not",
+       !SystemAlertScope.isScoped(["text": "Allow"]) && !SystemAlertScope.isScoped(["elementId": "abc"])
+           && !SystemAlertScope.isScoped(["scope": "", "text": "Allow"]))
+expect("finds and taps work on a system alert's elements",
+       ["findElement", "findElements", "tap", "resolveActionPoint"].allSatisfy(SystemAlertScope.supports))
+expect("typing, gestures and screenshots of its elements are refused",
+       !["typeText", "longPress", "doubleTap", "swipe", "scroll", "elementScreenshot", "dragAndDrop"]
+           .contains(where: SystemAlertScope.supports))
+expect("the refusal names the command and what does work",
+       SystemAlertScope.refusal(method: "typeText").contains("typeText")
+           && SystemAlertScope.refusal(method: "typeText").contains("tap()"))
 
 do {
     var queue = SystemAlertEvents(capacity: 3)
