@@ -106,6 +106,7 @@ import { WorkerStartupGate } from './worker-startup.js';
 import { devBundleAllowanceMs } from '../session-preflight.js';
 import { uiPortInUseMessage } from '../ui-port-check.js';
 import { startFailureMessage } from '../start-failure.js';
+import { tagFailureKind } from '../telemetry.js';
 
 /** No worker came up at startup, and none can be respawned: there is no device chip to respawn from. */
 const NO_WORKER_STARTED_MESSAGE = 'No test worker could be started — the terminal says why. Fix that, then restart UI mode.';
@@ -5755,7 +5756,7 @@ function wireStatus(status: TestResultEntry['status']): TestNodeStatus {
       ? uiPortInUseMessage(options.port)
       : cause.message;
     launchProgress?.fail('ui-server', message);
-    throw new LaunchSetupError(`Failed to start UI server: ${message}`, { cause });
+    throw tagFailureKind(new LaunchSetupError(`Failed to start UI server: ${message}`, { cause }), 'infrastructure');
   }
   launchProgress?.complete('ui-server', `http://127.0.0.1:${actualPort}/`);
   // ─── MCP Server (separate fixed port) ───

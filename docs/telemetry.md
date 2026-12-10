@@ -105,7 +105,7 @@ A failure is reduced to one word from this closed list, decided on your machine 
 | `config` | The config is invalid, or the project has none. |
 | `device` | An emulator did not boot or exited, a device is in use by another session, or devices could not be listed. |
 | `app_launch` | The app could not be installed or launched (or is not installed), or a parallel run's workers could not start. |
-| `infrastructure` | The agent disconnected or could not start, or the daemon was unavailable. |
+| `infrastructure` | The agent disconnected or could not start, the daemon was unavailable, or UI mode's server could not start. |
 | `dialog` | A system dialog kept coming back, or the app showed its own crash or ANR dialog. |
 | `locator` | An element was not found, stayed disabled or off-screen, or a locator string did not parse. |
 | `strict_mode` | A locator matched more than one element. |

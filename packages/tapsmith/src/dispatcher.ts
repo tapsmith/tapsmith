@@ -70,7 +70,7 @@ import {
   type LaunchProgressSink,
   type LaunchStepId,
 } from './launch-progress.js';
-import { tagFailureKind } from './telemetry.js';
+import { carryFailureKind, tagFailureKind } from './telemetry.js';
 
 const DIM = '\x1b[2m';
 const YELLOW = '\x1b[33m';
@@ -912,11 +912,13 @@ export async function coordinateBuckets(
  * @internal — exported for unit testing.
  */
 export function noTargetCouldStart(failures: Array<{ label: string; err: unknown }>): LaunchSetupError {
-  return new LaunchSetupError(
+  // The first target's own category, for telemetry: a device setup's error
+  // that nothing recognises is left for the setup fallback to call `device`.
+  return carryFailureKind(failures[0]?.err, new LaunchSetupError(
     'No device target could start\n'
     + failures.map(({ label, err }) => labelledMessage(`${label}: `, messageFromUnknown(err))).join('\n'),
     { cause: failures[0]?.err },
-  );
+  ));
 }
 
 /**
@@ -1305,7 +1307,7 @@ export async function runParallel(opts: DispatcherOptions, _portOffset = 0): Pro
     deviceList = await discoveryClient.listDevices();
   } catch (err) {
     firstDaemon.kill();
-    throw new LaunchSetupError(`Could not list devices: ${startFailureMessage(err)}`, { cause: err });
+    throw carryFailureKind(err, new LaunchSetupError(`Could not list devices: ${startFailureMessage(err)}`, { cause: err }), 'device');
   } finally {
     discoveryClient.close();
   }
@@ -1858,10 +1860,12 @@ export async function runParallel(opts: DispatcherOptions, _portOffset = 0): Pro
       // why: "no worker-ready devices … or set `avd`" was wrong on both
       // counts when another bucket had a ready device or `avd` was set
       // (PILOT-400). A multi-bucket run labels it with the target.
-      throw new LaunchSetupError(withDetail(
+      // Workers that could not start are an app-launch failure for telemetry,
+      // unless the first worker's error says more precisely what went wrong.
+      throw carryFailureKind(firstWorkerFailure, new LaunchSetupError(withDetail(
         `No worker could start${firstFailure ? `: ${firstFailure}` : ''}`,
         [...failedWorkerMessages.flatMap((m) => m.split('\n')), workerStartAdvice()],
-      ), { cause: firstWorkerFailure });
+      ), { cause: firstWorkerFailure }), 'app_launch');
     }
 
     if (workerCount < maxUsefulWorkers) {

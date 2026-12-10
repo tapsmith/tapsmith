@@ -7,6 +7,7 @@ import type { AppResetPolicy } from '../app-reset.js';
 import { onActionProgress, type ActionProgressEvent } from '../action-progress.js';
 import { isRecoverableInfrastructureError } from '../worker-protocol.js';
 import { blockingDialogOwnersViaAdb } from '../emulator.js';
+import { classifyFailure } from '../telemetry.js';
 
 // The owner lookup shells out to adb; everything else in emulator.ts is pure.
 vi.mock('../emulator.js', async (importOriginal) => ({
@@ -2298,6 +2299,8 @@ describe('session-preflight', () => {
       // PILOT-399: never the raw dump.
       expect(err?.message).not.toContain('<');
       expect(tapped(ctx)).toHaveLength(4);
+      // The preflight's own failure keeps the dialog's category for telemetry (PILOT-1633).
+      expect(classifyFailure(err)).toBe('dialog');
       // Recovery rounds (agent restart + relaunch, ~15 s each) cannot clear a
       // dialog the inline dismissals could not.
       expect(onRecovery).not.toHaveBeenCalled();

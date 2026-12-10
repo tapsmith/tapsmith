@@ -885,7 +885,6 @@ function directKind(err: object): FailureKind | undefined {
  * the message, the stack, a locator or an error class name.
  */
 export function classifyFailure(err: unknown): FailureKind {
-  let fallback: FailureKind | undefined;
   let current: unknown = err;
   const seen = new Set<unknown>();
   for (let depth = 0; depth <= MAX_CAUSE_DEPTH; depth++) {
@@ -894,16 +893,13 @@ export function classifyFailure(err: unknown): FailureKind {
     try {
       const kind = directKind(current);
       if (kind) return kind;
-      // A parallel run's "could not start" wrapper: an app-launch failure
-      // unless what it wraps says more precisely what went wrong.
-      if ((current as { name?: unknown }).name === 'LaunchSetupError') fallback ??= 'app_launch';
       current = (current as { cause?: unknown }).cause;
     } catch {
       // A hostile getter: classify with what is known so far.
       break;
     }
   }
-  return fallback ?? 'user_code';
+  return 'user_code';
 }
 
 

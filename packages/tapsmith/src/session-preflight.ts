@@ -12,7 +12,7 @@ import { appDependsOn, appDependsOnTapsmithHooks } from './init-detect.js';
 import { devClientLaunchUrl, devClientScheme, devServerPorts, devServerRouteHint, devServerUrlForDevice, findDevServer, inspectDevBuild, reverseDevServerPort, type DevServerFetch, type HostAdb } from './dev-client.js';
 import { devClientScreen, METRO_DEV_CLIENT_DOCS, type DevClientScreen } from './dev-screen.js';
 import { systemAlertAnswerCall } from './system-alert-call.js';
-import { tagFailureKind } from './telemetry.js';
+import { carryFailureKind, tagFailureKind } from './telemetry.js';
 
 type SessionDevice = Pick<Device, '_sessionLaunches' | 'startAgent' | 'terminateApp' | 'launchApp' | 'restartApp' | 'waitForIdle' | 'currentPackage' | 'getByText' | 'locator' | 'pressBack' | 'clearAppData' | 'restoreAppState' | 'openDeepLink' | 'getAppState' | '_resetApp'>
 type SessionClient = Pick<TapsmithGrpcClient, 'ping' | 'getUiHierarchy' | 'takeSystemDialogEvents' | 'waitForAppReady'>
@@ -830,9 +830,10 @@ async function ensureSessionReadyInner(
       }
     }
 
-    throw new Error(
+    // Keeps the last error's category (a dialog, say) for telemetry.
+    throw carryFailureKind(lastError, new Error(
       `${ctx.label}: session preflight failed during ${phase}: ${formatError(lastError)}`,
-    );
+    ));
   });
 }
 

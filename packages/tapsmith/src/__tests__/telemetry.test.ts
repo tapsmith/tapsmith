@@ -25,7 +25,7 @@ import { ConfigValidationError, TapsmithNotInstalledError } from '../config.js';
 import { EmulatorBootTimeoutError, EmulatorExitedError } from '../emulator.js';
 import { DeviceClaimedError, type DeviceClaim } from '../device-claims.js';
 import { ListDevicesError } from '../list-devices.js';
-import { LaunchSetupError, pinnedWorkerDevices } from '../dispatcher.js';
+import { LaunchSetupError, pinnedWorkerDevices, noTargetCouldStart } from '../dispatcher.js';
 import { BlockingDialogError, AppUnderTestDialogError } from '../session-preflight.js';
 import { StrictModeViolationError } from '../element-handle.js';
 import { expect as tapsmithExpect } from '../expect.js';
@@ -787,25 +787,41 @@ describe('classifyFailure()', () => {
     expect(classifyFailure(new ListDevicesError('DAEMON', 'no daemon', 'reinstall'))).toBe('device');
   });
 
-  it('app_launch: a parallel run that could not start, unless what it wraps says more', () => {
-    expect(classifyFailure(new LaunchSetupError('No worker could start'))).toBe('app_launch');
-    expect(classifyFailure(new LaunchSetupError('Could not list devices', { cause: new ListDevicesError('X', 'm', 'f') }))).toBe('device');
+  it('app_launch: an install or launch step\'s failure; a LaunchSetupError says nothing by its name alone', () => {
     expect(classifyFailure(tagFailureKind(new Error('Failed to launch app: x'), 'app_launch'))).toBe('app_launch');
+    expect(classifyFailure(new LaunchSetupError('Could not list devices', { cause: new ListDevicesError('X', 'm', 'f') }))).toBe('device');
+    expect(classifyFailure(new LaunchSetupError('Failed to start UI server: EADDRINUSE'))).toBe('user_code');
+  });
+
+  it('no device target could start: the first target\'s setup category, a programming error staying user_code', () => {
+    // Untagged: the device-setup fallback decides, as for a single target.
+    expect(classifySetupFailure(noTargetCouldStart([{ label: 'a', err: new Error('simctl boot failed') }]), 'device')).toBe('device');
+    expect(classifySetupFailure(noTargetCouldStart([{ label: 'a', err: tagFailureKind(new Error('x'), 'app_launch') }]), 'device')).toBe('app_launch');
+    // A Tapsmith bug, rewrapped by the device setup and then by the wrapper.
+    const bug = carryFailureKind(new TypeError('cannot read x'), new Error('emulator-5554: cannot read x'));
+    expect(classifySetupFailure(noTargetCouldStart([{ label: 'a', err: bug }]), 'device')).toBe('user_code');
+    // The first target's tag wins over an infrastructure signature in a later target's text.
+    const mixed = noTargetCouldStart([
+      { label: 'a', err: tagFailureKind(new Error('Device x is in use'), 'device') },
+      { label: 'b', err: new Error('14 UNAVAILABLE: no connection') },
+    ]);
+    expect(classifySetupFailure(mixed, 'device')).toBe('device');
   });
 
   it('a parallel run\'s start failure says what failed rather than falling back to app_launch', async () => {
     const pinMissing = await caught(() => pinnedWorkerDevices([{ name: 'a', device: 'emulator-5556' }], [], false, []));
     expect(classifyFailure(pinMissing)).toBe('device');
-    // A worker's start error crosses IPC as text plus its category; "No worker could start" keeps it as the cause.
+    // A worker's start error crosses IPC as text plus its category; "No worker could start" carries it.
     const workerError = tagFailureKind(new Error('Failed to start agent: x'), 'infrastructure');
-    expect(classifyFailure(new LaunchSetupError('No worker could start: x', { cause: workerError }))).toBe('infrastructure');
+    expect(classifyFailure(carryFailureKind(workerError, new LaunchSetupError('No worker could start: x', { cause: workerError }), 'app_launch'))).toBe('infrastructure');
   });
 
   it('passes a worker\'s start category across IPC only when it is known, so the parent\'s app_launch fallback still applies', () => {
     expect(knownFailureKind(new Error('Metro is not running'))).toBeUndefined();
     expect(knownFailureKind(tagFailureKind(new Error('x'), 'device'))).toBe('device');
-    // What the parent then builds from an untagged worker error.
-    expect(classifyFailure(new LaunchSetupError('No worker could start: Metro is not running', { cause: new Error('Metro is not running') }))).toBe('app_launch');
+    // What the parent then builds from an untagged worker error (dispatcher's "No worker could start").
+    const metro = new Error('Metro is not running');
+    expect(classifyFailure(carryFailureKind(metro, new LaunchSetupError('No worker could start: Metro is not running', { cause: metro }), 'app_launch'))).toBe('app_launch');
   });
 
   it('infrastructure: the runner\'s recoverable infrastructure signatures', () => {
