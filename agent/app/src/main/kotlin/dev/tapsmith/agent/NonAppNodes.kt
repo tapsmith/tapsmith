@@ -11,13 +11,18 @@ import android.view.accessibility.AccessibilityWindowInfo
  * - System UI's bars: the status bar (its clock and icons) and the
  *   navigation bar (its Back and Home) — System UI's own system windows that
  *   are bar-shaped (the display's full width or height, and thin) and
- *   neither focused nor active. Everything else stays matchable: a
- *   pulled-down notification shade or quick settings panel (focused and
- *   active, measured on API 33 and 36, so it matches after
- *   `device.openNotifications()`), a heads-up notification (not a bar), the
- *   app's own overlay windows and the system's error dialogs (not System
- *   UI's), and every other app's window — a permission dialog is the
- *   permission controller's.
+ *   neither focused nor active.
+ * - A heads-up notification (PILOT-864, PILOT-1632): System UI draws it in
+ *   its notification shade window, cut to the notification's bounds,
+ *   neither focused nor active (measured on API 36), so a banner repeating
+ *   the app's own text never makes an app locator ambiguous. Found with
+ *   `device.notifications()` instead.
+ *
+ * Everything else stays matchable: a pulled-down notification shade or
+ * quick settings panel (focused and active, measured on API 33 and 36, so it
+ * matches after `device.openNotifications()`), the app's own overlay
+ * windows and the system's error dialogs (not System UI's), and every other
+ * app's window — a permission dialog is the permission controller's.
  * - The `@tapsmith/react-native` hooks marker, which exists only for Tapsmith
  *   to read from the hierarchy dump.
  *
@@ -35,6 +40,13 @@ internal object NonAppNodes {
 
     /** The package that owns the status bar, navigation bar and notification windows. */
     const val SYSTEM_UI_PACKAGE = "com.android.systemui"
+
+    /**
+     * The view id of System UI's notification list, in the window that shows
+     * heads-up notifications and the pulled-down shade (AOSP since API 21).
+     * Its windows have no accessibility title to tell them by.
+     */
+    const val NOTIFICATION_STACK_ID = "com.android.systemui:id/notification_stack_scroller"
 
     /** The dump attribute marking an excluded window's root node. */
     const val DUMP_ATTRIBUTE = "tapsmith-non-app"
@@ -55,10 +67,17 @@ internal object NonAppNodes {
 
     /**
      * Whether no locator matches anything in a window of [type]
-     * (AccessibilityWindowInfo.TYPE_*) that is or isn't [focused] / [active],
-     * with [bounds] on a display of [displayWidth] × [displayHeight], whose
-     * root node belongs to [packageName] — read only when it decides, as it
-     * costs a round-trip.
+     * (AccessibilityWindowInfo.TYPE_*) that is or isn't [focused] /
+     * [active], with [bounds] on a display of [displayWidth] ×
+     * [displayHeight], whose root node belongs to [packageName] and which
+     * [holdsNotifications] (it holds [NOTIFICATION_STACK_ID]) — each read
+     * only when it decides, as it costs a round-trip.
+     *
+     * Of System UI's windows that are not pulled down, a bar is excluded,
+     * and so is one showing heads-up notifications: the notification shade's
+     * window, cut to the notification. That one is shaped like a bar on a
+     * phone held upright, but not on a turned or large screen, so it is told
+     * by what it holds.
      */
     fun excludesWindow(
         type: Int,
@@ -67,6 +86,7 @@ internal object NonAppNodes {
         bounds: HierarchyAttributes.Box,
         displayWidth: Int,
         displayHeight: Int,
+        holdsNotifications: () -> Boolean = { false },
         packageName: () -> CharSequence?,
     ): Boolean =
         when (type) {
@@ -74,10 +94,32 @@ internal object NonAppNodes {
             AccessibilityWindowInfo.TYPE_SYSTEM ->
                 !focused &&
                     !active &&
-                    isBar(bounds, displayWidth, displayHeight) &&
-                    packageName()?.toString() == SYSTEM_UI_PACKAGE
+                    packageName()?.toString() == SYSTEM_UI_PACKAGE &&
+                    (isBar(bounds, displayWidth, displayHeight) || holdsNotifications())
             else -> false
         }
+
+    /** The selector scope of `device.notifications()`'s locators (PILOT-1632). */
+    const val NOTIFICATIONS_SCOPE = "notifications"
+
+    /**
+     * Whether `device.notifications()`'s locators search a window of [type],
+     * [focused] / [active] or not, whose root belongs to [packageName] and
+     * which [holdsNotifications] (each read only when it decides): System
+     * UI's window that shows notifications — the shade pulled down (focused
+     * and active: the quick settings panel too), or heads-up notifications.
+     * Its bars (the status and navigation bars) are not searched.
+     */
+    fun isNotificationsWindow(
+        type: Int,
+        focused: Boolean,
+        active: Boolean,
+        holdsNotifications: () -> Boolean,
+        packageName: () -> CharSequence?,
+    ): Boolean =
+        type == AccessibilityWindowInfo.TYPE_SYSTEM &&
+            packageName()?.toString() == SYSTEM_UI_PACKAGE &&
+            (focused || active || holdsNotifications())
 
     /** The selector scope of `device.systemAlert()`'s locators (PILOT-1379). */
     const val SYSTEM_ALERT_SCOPE = "systemAlert"

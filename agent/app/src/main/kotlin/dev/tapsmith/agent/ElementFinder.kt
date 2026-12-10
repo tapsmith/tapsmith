@@ -47,11 +47,17 @@ data class ElementSelector(
     val focused: Boolean? = null,
     val selected: Boolean? = null,
     val expanded: Boolean? = null,
-    /** Where it searches: null for the app, [NonAppNodes.SYSTEM_ALERT_SCOPE] for `device.systemAlert()` (PILOT-1379). */
+    /**
+     * Where it searches: null for the app, [NonAppNodes.SYSTEM_ALERT_SCOPE] for `device.systemAlert()` (PILOT-1379),
+     * [NonAppNodes.NOTIFICATIONS_SCOPE] for `device.notifications()` (PILOT-1632).
+     */
     val scope: String? = null,
 ) {
     /** Whether this searches the system's alert rather than the app. */
     val searchesSystemAlert: Boolean get() = scope == NonAppNodes.SYSTEM_ALERT_SCOPE
+
+    /** Whether this searches the system's notifications rather than the app (PILOT-1632). */
+    val searchesNotifications: Boolean get() = scope == NonAppNodes.NOTIFICATIONS_SCOPE
 
     /**
      * The selector as not-found errors, wait timeouts and the find-phase log
@@ -224,6 +230,21 @@ class ElementFinder(
     private val warnedSites: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     companion object {
+        /**
+         * Whether the window [root] heads holds System UI's notification list
+         * ([NonAppNodes.NOTIFICATION_STACK_ID]): the window that shows heads-up
+         * notifications and the pulled-down shade. An accessibility round-trip.
+         */
+        @Suppress("DEPRECATION")
+        internal fun holdsNotificationStack(root: android.view.accessibility.AccessibilityNodeInfo): Boolean {
+            val found = root.findAccessibilityNodeInfosByViewId(NonAppNodes.NOTIFICATION_STACK_ID)
+            return try {
+                found.isNotEmpty()
+            } finally {
+                found.forEach { it.recycle() }
+            }
+        }
+
         /**
          * The excluded-window set of a find that searches only the windows
          * [allowed]: every other id is in it, so a window the find did not
@@ -1095,15 +1116,52 @@ class ElementFinder(
         if (selector.xpath != null) {
             return findByXPath(selector.xpath).map { it.copy(elementId = "") }
         }
-        val excluded = if (selector.searchesSystemAlert) nonSystemAlertWindowIds() else excludedWindows
+        val excluded =
+            when {
+                selector.searchesSystemAlert -> nonSystemAlertWindowIds()
+                selector.searchesNotifications -> nonNotificationsWindowIds()
+                else -> excludedWindows
+            }
         return matchCandidates(enumerate(selector, null), selector, fresh, Int.MAX_VALUE, excluded, refreshed) { obj, node ->
             toElementInfo(obj, node, "", fresh).first
         }.first
     }
 
-    /** The windows [selector] does not search: the non-app ones, or for `device.systemAlert()` all but the alert's. */
+    /**
+     * The windows [selector] does not search: the non-app ones, or for
+     * `device.systemAlert()` all but the alert's, and for
+     * `device.notifications()` all but System UI's notification windows.
+     */
     private fun excludedWindowIds(selector: ElementSelector): Set<Int> =
-        if (selector.searchesSystemAlert) nonSystemAlertWindowIds() else nonAppWindowIds()
+        when {
+            selector.searchesSystemAlert -> nonSystemAlertWindowIds()
+            selector.searchesNotifications -> nonNotificationsWindowIds()
+            else -> nonAppWindowIds()
+        }
+
+    /**
+     * The windows `device.notifications()`'s locators do not search
+     * (PILOT-1632): all but System UI's notification windows
+     * ([NonAppNodes.isNotificationsWindow]), once per find. It fails closed,
+     * as [nonSystemAlertWindowIds] does.
+     */
+    private fun nonNotificationsWindowIds(): Set<Int> =
+        try {
+            searchOnly(
+                instrumentation.uiAutomation.windows
+                    .filter { window ->
+                        NonAppNodes.isNotificationsWindow(
+                            window.type,
+                            window.isFocused,
+                            window.isActive,
+                            { holdsNotificationStack(window) },
+                        ) { rootPackageOf(window) }
+                    }.mapTo(HashSet()) { it.id },
+            )
+        } catch (e: Exception) {
+            warnOnce("nonNotificationsWindowIds", e)
+            searchOnly(emptySet())
+        }
 
     /**
      * The windows `device.systemAlert()`'s locators do not search
@@ -1146,12 +1204,24 @@ class ElementFinder(
                         HierarchyAttributes.Box(rect.left, rect.top, rect.right, rect.bottom),
                         device.displayWidth,
                         device.displayHeight,
+                        { holdsNotificationStack(window) },
                     ) { rootPackageOf(window) }
                 }.mapTo(HashSet()) { it.id }
         } catch (e: Exception) {
             warnOnce("nonAppWindowIds", e)
             emptySet()
         }
+
+    /** Whether [window] holds System UI's notification list ([NonAppNodes.NOTIFICATION_STACK_ID]). Accessibility round-trips. */
+    @Suppress("DEPRECATION")
+    private fun holdsNotificationStack(window: android.view.accessibility.AccessibilityWindowInfo): Boolean {
+        val root = window.root ?: return false
+        return try {
+            holdsNotificationStack(root)
+        } finally {
+            root.recycle()
+        }
+    }
 
     /** The package of [window]'s root node, or null when it has none. An accessibility round-trip. */
     @Suppress("DEPRECATION")

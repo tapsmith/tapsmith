@@ -142,6 +142,7 @@ class HierarchyDumper internal constructor(
                             windowBox,
                             displayWidth,
                             displayHeight,
+                            { ElementFinder.holdsNotificationStack(root) },
                         ) { root.packageName }
                     ) {
                         val rootRect = Rect()

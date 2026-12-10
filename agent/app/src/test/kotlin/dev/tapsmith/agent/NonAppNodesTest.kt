@@ -25,7 +25,8 @@ class NonAppNodesTest {
         packageName: String? = systemUi,
         displayWidth: Int = 1080,
         displayHeight: Int = 2400,
-    ) = NonAppNodes.excludesWindow(type, focused, active, bounds, displayWidth, displayHeight) { packageName }
+        holdsNotifications: Boolean = false,
+    ) = NonAppNodes.excludesWindow(type, focused, active, bounds, displayWidth, displayHeight, { holdsNotifications }) { packageName }
 
     @Test
     fun `the input method window never matches, focused or not`() {
@@ -49,10 +50,66 @@ class NonAppNodesTest {
         assertEquals(false, excludes(AccessibilityWindowInfo.TYPE_SYSTEM, fullScreen, active = true))
     }
 
+    // The notification shade's window cut to a heads-up notification, as
+    // measured on API 36 (PILOT-864): bar-shaped upright, not when turned.
+    private val headsUp = Box(42, 0, 1038, 375)
+
     @Test
-    fun `a heads-up notification (System UI, unfocused, not a bar) matches`() {
+    fun `a heads-up notification never matches an app locator, upright or turned`() {
+        assertEquals(true, excludes(AccessibilityWindowInfo.TYPE_SYSTEM, headsUp, holdsNotifications = true))
+        assertEquals(
+            true,
+            excludes(
+                AccessibilityWindowInfo.TYPE_SYSTEM,
+                Box(600, 0, 1800, 500),
+                displayWidth = 2400,
+                displayHeight = 1080,
+                holdsNotifications = true,
+            ),
+        )
+        // Pulled down, the shade is focused and active, and matches.
+        assertEquals(
+            false,
+            excludes(AccessibilityWindowInfo.TYPE_SYSTEM, fullScreen, focused = true, active = true, holdsNotifications = true),
+        )
+        // Another package's window is not System UI's.
+        assertEquals(
+            false,
+            excludes(AccessibilityWindowInfo.TYPE_SYSTEM, fullScreen, packageName = "com.example.app", holdsNotifications = true),
+        )
+    }
+
+    @Test
+    fun `a System UI window that is neither a bar nor notifications matches`() {
         assertEquals(false, excludes(AccessibilityWindowInfo.TYPE_SYSTEM, fullScreen))
         assertEquals(false, excludes(AccessibilityWindowInfo.TYPE_SYSTEM, Box(0, 63, 1080, 700)))
+    }
+
+    // device.notifications() (PILOT-1632): which windows its locators search.
+    private fun notificationsWindow(
+        holdsNotifications: Boolean,
+        focused: Boolean = false,
+        active: Boolean = false,
+        type: Int = AccessibilityWindowInfo.TYPE_SYSTEM,
+        packageName: String? = systemUi,
+    ) = NonAppNodes.isNotificationsWindow(type, focused, active, { holdsNotifications }) { packageName }
+
+    @Test
+    fun `notifications search System UI's notification window, pulled down or showing a heads-up notification`() {
+        assertEquals(true, notificationsWindow(holdsNotifications = true))
+        assertEquals(true, notificationsWindow(holdsNotifications = true, focused = true, active = true))
+        // Pulled down: the quick settings panel too.
+        assertEquals(true, notificationsWindow(holdsNotifications = false, focused = true, active = true))
+        // The status and navigation bars.
+        assertEquals(false, notificationsWindow(holdsNotifications = false))
+    }
+
+    @Test
+    fun `notifications never search the app, another package, or the keyboard`() {
+        assertEquals(false, notificationsWindow(true, packageName = "com.example.app"))
+        assertEquals(false, notificationsWindow(true, packageName = null))
+        assertEquals(false, notificationsWindow(true, focused = true, type = AccessibilityWindowInfo.TYPE_APPLICATION))
+        assertEquals(false, notificationsWindow(true, type = AccessibilityWindowInfo.TYPE_INPUT_METHOD))
     }
 
     @Test
