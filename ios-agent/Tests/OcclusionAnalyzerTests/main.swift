@@ -735,6 +735,21 @@ checkPoint("a list with a \"loading more\" spinner under a button laid over it i
                                          (4, .activityIndicator, "In progress", "", R(183, 800, 36, 36))]))
                .analyze(key1, isHittable: false),
            CGPoint(x: 78.5, y: 278.5))
+// …nor is anything inside such a layer, with its spinner right under the point.
+checkPoint("a list's \"loading more\" row under the point, under a button laid over it, is not a cover",
+           analyzer(keypadRows(overlay: [(3, .scrollView, "", "", R(0, 114, 402, 760)),
+                                         (4, .cell, "", "", R(0, 140, 402, 80)),
+                                         (4, .other, "", "", R(0, 250, 402, 60)),
+                                         (5, .activityIndicator, "In progress", "", R(183, 262, 36, 36))]))
+               .analyze(key1, isHittable: false),
+           CGPoint(x: 78.5, y: 278.5))
+checkPoint("a spinner under the point on the screen behind a sheet is not a cover",
+           analyzer(keypadRows(overlay: [(3, .other, "", "", screen),
+                                         (4, .button, "Compose", "", R(300, 120, 80, 30)),
+                                         (4, .other, "", "", R(0, 114, 402, 760)),
+                                         (5, .activityIndicator, "Loading", "", R(60, 260, 36, 36))]))
+               .analyze(key1, isHittable: false),
+           CGPoint(x: 78.5, y: 278.5))
 checkPoint("the screen behind a sheet, with a spinner and a button, is not a cover",
            analyzer(keypadRows(overlay: [(3, .other, "", "", screen),
                                          (4, .staticText, "Inbox", "", R(16, 120, 200, 30)),

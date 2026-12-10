@@ -396,16 +396,24 @@ struct OcclusionAnalyzer {
     /// none.
     private func loadingOverlayListedBefore(_ t: Int, at point: CGPoint) -> Int? {
         let window = nodes[t].window
-        for i in 0..<t {
+        var i = 0
+        while i < t {
             let node = nodes[i]
-            // An ancestor of the target holds it.
-            guard node.subtreeEnd <= t, node.window == window,
-                  !isScrollIndicator(node), !isTapsmithHooksMarker(node),
-                  clippedFrame(of: i).contains(point) else { continue }
-            if holdsProgressIndicator(i),
-               (i..<node.subtreeEnd).allSatisfy({ Self.overlayContentTypes.contains(nodes[$0].elementType) }) {
+            // An ancestor of the target holds it: look inside it.
+            if node.subtreeEnd > t { i += 1; continue }
+            // A layer in another window, or one holding a list, a cell or a
+            // control, is drawn under the target, and so is everything in it
+            // (a "loading more" row, the spinner on the screen behind a sheet).
+            if node.window != window
+                || !(i..<node.subtreeEnd).allSatisfy({ Self.overlayContentTypes.contains(nodes[$0].elementType) }) {
+                i = node.subtreeEnd
+                continue
+            }
+            if !isScrollIndicator(node), !isTapsmithHooksMarker(node),
+               clippedFrame(of: i).contains(point), holdsProgressIndicator(i) {
                 return i
             }
+            i += 1
         }
         return nil
     }
