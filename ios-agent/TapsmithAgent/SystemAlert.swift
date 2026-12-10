@@ -104,12 +104,20 @@ enum SystemAlertScope {
     static let idPrefix = "system-alert:"
 
     /// Whether a command's params address the system alert: a selector with
-    /// its scope, or one of its finder's ids.
+    /// its scope, one of its finder's ids, or a nested selector with either.
     static func isScoped(_ params: [String: Any]) -> Bool {
         if (params["scope"] as? String) == name { return true }
         if let id = params["elementId"] as? String, id.hasPrefix(idPrefix) { return true }
-        return false
+        // A selector nested in a gesture's params (a scroll step's element,
+        // a scroll's container, a drag's ends): only the app's finders read
+        // those, so the command is the alert's, and refused.
+        return nestedSelectorKeys.contains { key in
+            (params[key] as? [String: Any]).map(isScoped) ?? false
+        }
     }
+
+    /// The params of the agent's gestures that carry a selector of their own.
+    private static let nestedSelectorKeys = ["selector", "container", "scrollTo", "startElement", "source", "target"]
 
     /// The not-found message when no system alert is up to search.
     static let noAlertMessage = "No system alert is up (device.systemAlert() found no alert over the app)"

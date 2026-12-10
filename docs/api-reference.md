@@ -191,7 +191,7 @@ if (await alert.getByRole("button", { name: "Allow", exact: true }).isVisible())
 
 A role name is a case-insensitive substring by default, so `{ name: "Allow" }` also matches "Don’t Allow" and fails strict mode: pass `exact: true`. Labels are the system's own, in the device's language.
 
-On iOS, a system alert's elements can be found, read and tapped. Other actions on them (typing, `longPress()`, `doubleTap()`, swipes, element screenshots) fail with an error saying so. When an action misses an app element because a system alert covers the app, its error names the alert and the `device.systemAlert()` call that answers it. A `device.systemAlert()` locator that matches nothing says which alert is up (iOS), or that none is.
+On iOS, a system alert's elements can be found, read and tapped. Other actions on them (typing, `longPress()`, `doubleTap()`, `scroll()`, `scrollIntoView()`, `dragTo()`, element screenshots) fail with an error saying so. When an action misses an app element because a system alert covers the app, its error names the alert and the `device.systemAlert()` call that answers it. A `device.systemAlert()` locator that matches nothing says which alert is up (iOS), or that none is.
 
 Tapsmith answers an alert still up when a test ends, and before each app reset (see [Debugging](debugging.md#a-system-alert-is-covering-the-app-ios)). An alert raised during a test is the test's to answer.
 

@@ -146,3 +146,19 @@ describe('a system-alert locator in the trace viewer', () => {
   });
 });
 
+
+describe('gestures on a system alert element', () => {
+  function iosScope(c: TapsmithGrpcClient): LocatorScope {
+    return new LocatorScope((selector) => new ElementHandle(c, selector, 2_000, { platform: 'ios' }), 'systemAlert');
+  }
+
+  it('refuses scrolls and drags on iOS before they move the app behind the alert', async () => {
+    const c = client();
+    const allow = iosScope(c).getByRole('button', { name: 'Allow', exact: true });
+    await expect(allow.scrollIntoView()).rejects.toThrow(/scrollIntoView\(\) does not work on a system alert's elements/);
+    await expect(allow.scroll('down')).rejects.toThrow(/scroll\(\) does not work/);
+    await expect(allow.dragTo(new ElementHandle(c, _text('x'), 2_000, { platform: 'ios' }))).rejects.toThrow(/dragTo\(\) does not work/);
+    await expect(new ElementHandle(c, _text('x'), 2_000, { platform: 'ios' }).dragTo(allow)).rejects.toThrow(/dragTo\(\) does not work/);
+    expect(c.findElements).not.toHaveBeenCalled();
+  });
+});

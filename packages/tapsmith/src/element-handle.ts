@@ -1836,6 +1836,20 @@ export class ElementHandle {
     return buildStrictModeViolationError(description, elements, { suggest, alreadyExact: this._alreadyExact() });
   }
 
+  /**
+   * @internal — Refuse a scroll or drag on an iOS system alert's element:
+   * the alert does not scroll, and these gestures plan against the app's
+   * screen, so they would move the app behind it. Android's dialogs are
+   * windows like any other and keep them.
+   */
+  _refuseOnIosSystemAlert(method: string): void {
+    if (this._selector.scope !== 'systemAlert' || this._options.platform !== 'ios') return;
+    throw new Error(
+      `${method} does not work on a system alert's elements (device.systemAlert()) on iOS: ` +
+        'they can be found, read and asserted on, and tapped with tap().',
+    );
+  }
+
   /** @internal — Which exact match this locator already asks for, for the strict-mode hint. */
   private _alreadyExact(): 'text' | 'role' | undefined {
     if (this._options.andHandle || this._options.orHandle) return undefined;
@@ -3362,6 +3376,7 @@ export class ElementHandle {
    *   auto-wait included. Defaults to the device timeout.
    */
   async scroll(direction: SwipeDirection | (string & {}), options?: TimeoutOptions & { distance?: number }): Promise<void> {
+    this._refuseOnIosSystemAlert('scroll()');
     const call = this._forCall('scroll()', options, ['distance', 'timeout']);
     if (call !== this) return call.scroll(direction, { distance: options?.distance });
     const { target, remainingMs } = await this._tracedResolve('scroll', 'scroll', async () => {
@@ -3414,6 +3429,8 @@ export class ElementHandle {
    *   locator's timeout.
    */
   async dragTo(target: ElementHandle, options?: TimeoutOptions): Promise<void> {
+    this._refuseOnIosSystemAlert('dragTo()');
+    target._refuseOnIosSystemAlert('dragTo()');
     const timeout = checkTimeout('dragTo()', checkOptions('dragTo()', options, ['timeout'])?.timeout);
     if (timeout !== undefined) return this._withTimeout(timeout)._dragTo(target, true);
     return this._dragTo(target, false);
@@ -4206,6 +4223,7 @@ export class ElementHandle {
     speed?: number;
     timeout?: number;
   }): Promise<void> {
+    this._refuseOnIosSystemAlert('scrollIntoView()');
     const checked = checkOptions('scrollIntoView()', options, ['direction', 'maxScrolls', 'speed', 'timeout']);
     const timeoutMs = checkTimeout('scrollIntoView()', checked?.timeout) ?? this._timeoutMs;
     const explicitDirection = scrollDirectionOption(options?.direction);

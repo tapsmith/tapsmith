@@ -85,6 +85,13 @@ expect("a selector scoped to the system alert is recognised",
        SystemAlertScope.isScoped(["scope": "systemAlert", "text": "Allow"]))
 expect("so is an element id the alert's finder handed out",
        SystemAlertScope.isScoped(["elementId": SystemAlertScope.idPrefix + "abc"]))
+expect("so is a gesture whose nested selector is the alert's",
+       SystemAlertScope.isScoped(["selector": ["scope": "systemAlert", "text": "Allow"], "direction": "up"])
+           && SystemAlertScope.isScoped(["container": ["scope": "systemAlert", "role": "list"]])
+           && SystemAlertScope.isScoped(["source": ["elementId": SystemAlertScope.idPrefix + "abc"], "target": ["text": "x"]]))
+expect("a gesture's nested app selectors are not",
+       !SystemAlertScope.isScoped(["selector": ["text": "Allow"], "region": ["left": 0]])
+           && !SystemAlertScope.isScoped(["source": ["text": "a"], "target": ["text": "b"]]))
 expect("the app's selectors and ids are not",
        !SystemAlertScope.isScoped(["text": "Allow"]) && !SystemAlertScope.isScoped(["elementId": "abc"])
            && !SystemAlertScope.isScoped(["scope": "", "text": "Allow"]))
