@@ -661,9 +661,9 @@ export default defineConfig({
 Or use the `platform` fixture inside tests:
 
 ```typescript
-test("android notification shade", async ({ device, platform }) => {
+test("android quick settings", async ({ device, platform }) => {
   if (platform !== "android") return
-  await device.openNotifications()
+  await device.openQuickSettings()
   // ...
 })
 ```
