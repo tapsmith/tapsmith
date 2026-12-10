@@ -510,6 +510,43 @@ If the tap fails, the test ends before it awaits `responsePromise`, and the wait
 
 ---
 
+## Testing push notifications
+
+[`device.sendPush()`](api-reference.md#devicesendpushpackagename-string-notification-pushnotification-promisevoid) makes a push arrive without a backend, on iOS simulators and Android emulators. Grant the permission the app needs first, then send and assert what the app does with it:
+
+```typescript
+import { test, expect } from "tapsmith";
+
+test.beforeEach(async ({ device }) => {
+  if (device.platform === "android") {
+    // Android 13+ asks before an app may post notifications.
+    await device.grantPermission("com.example.myapp", "android.permission.POST_NOTIFICATIONS");
+  }
+});
+
+test("a push in the foreground updates the order", async ({ device }) => {
+  await device.getByRole("tab", { name: "Orders" }).tap();
+  await device.sendPush({ title: "Order shipped", body: "Arrives Friday", data: { orderId: "42" } });
+  await expect(device.getByText("Order 42: shipped")).toBeVisible();
+});
+
+test("a push in the background posts a notification", async ({ device }) => {
+  await device.sendToBackground();
+  await device.sendPush({ title: "Order shipped", body: "Arrives Friday" });
+  if (device.platform === "android") {
+    await device.openNotifications();
+    await expect(device.getByText("Order shipped")).toBeVisible();
+  }
+});
+```
+
+A few things to know:
+
+- **Permission.** iOS shows a push only to an app with notification permission. Provisional authorization (`allowProvisional` in expo-notifications, `.provisional` in `UNUserNotificationCenter`) is granted without an alert, so an app that asks for it needs no prompt handling. Otherwise answer the system alert in the test.
+- **Data.** `data` values are strings, as FCM requires. On iOS they become keys beside `aps`. If your app reads data the way Expo's push service sends it (under `body`), send that shape with `ios: { body: { ... } }`.
+- **Android needs FCM and root.** The message goes to the app's Firebase receiver the way Google Play services delivers it, which needs a Google APIs (not Google Play) emulator image.
+- **Physical iPhones** can only receive real pushes from Apple's push service, so `sendPush()` throws there.
+
 ## Organizing large test suites
 
 ### File naming conventions

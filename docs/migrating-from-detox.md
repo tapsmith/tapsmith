@@ -88,6 +88,7 @@ This guide is for teams with a Detox suite who want to move it to Tapsmith. Of t
 | `device.terminateApp()` | [`device.terminateApp()`](api-reference.md#deviceterminateapppackagename-string-promisevoid) |
 | `device.sendToHome()` | [`device.sendToBackground()`](api-reference.md#devicesendtobackground-promisevoid) |
 | `device.pressBack()` | [`device.pressBack()`](api-reference.md#devicepressback-promisevoid) |
+| `device.sendUserNotification(notification)` | [`device.sendPush({ title, body, data })`](api-reference.md#devicesendpushpackagename-string-notification-pushnotification-promisevoid), which delivers it while the app runs (iOS simulators and Android emulators). `launchApp({ userNotification })` has no equivalent: send the push once the app is running, or in the background and tap the notification |
 | `device.setOrientation("landscape")` | [`device.setOrientation("landscape")`](api-reference.md#devicesetorientationorientation-orientation-promisevoid) |
 | `device.takeScreenshot(name)` | [`device.takeScreenshot()`](api-reference.md#devicetakescreenshot-promisescreenshotresponse) |
 | `device.getPlatform()` | [`device.platform`](api-reference.md#deviceplatform-android--ios), or the `platform` fixture |
@@ -272,7 +273,7 @@ Name Tapsmith test files `*.tapsmith.ts` (what `tapsmith init` sets up), so that
 
 Some Detox device APIs have no Tapsmith equivalent at the moment:
 
-- **Device simulation:** `setLocation`, `setBiometricEnrollment` / `matchFace` / `matchFinger`, `shake`, `setStatusBar`, and `sendUserNotification`.
+- **Device simulation:** `setLocation`, `setBiometricEnrollment` / `matchFace` / `matchFinger`, `shake` and `setStatusBar`.
 - **Launch configuration:** `launchArgs` and `languageAndLocale` on `launchApp`. Tapsmith launches the app without extra arguments.
 - **Some iOS permissions:** on an iOS simulator, `grantPermission()` and `revokePermission()` cover the services `xcrun simctl privacy` supports (photos, location, contacts, calendar, microphone, camera, …), which leaves out notifications, among others. On physical iOS devices they are not supported at all.
 - **Jest features:** `jest.fn()` mocks, snapshot matchers and Jest's custom matchers aren't part of Tapsmith's `expect`, and Jest's watch mode is replaced by [Tapsmith's](watch-mode.md).
