@@ -714,12 +714,34 @@ checkPoint("a refresh spinner in the target's list away from the point is not a 
                row.type == .scrollView ? [row, (5, .activityIndicator, "Refreshing", "", R(183, 130, 36, 36))] : [row]
            }).analyze(key1, isHittable: false),
            CGPoint(x: 78.5, y: 278.5))
-check("a control inside a loading overlay listed before the target, over the point, is named",
+check("an overlay listed before the target with a loading text beside its spinner covers it",
       analyzer(keypadRows(overlay: [(3, .other, "", "", R(0, 114, 402, 760)),
                                     (4, .activityIndicator, "In progress", "", R(183, 476, 36, 36)),
-                                    (4, .button, "Cancel", "", R(16, 250, 200, 60))]))
+                                    (4, .staticText, "Checking your account", "", R(100, 520, 202, 20))]))
           .analyze(key1, isHittable: false),
-      .covered(by: "button \"Cancel\""))
+      .covered(by: "a loading overlay (element)"))
+// What is listed before the target is usually drawn under it, and XCUITest
+// calls everything unhittable under the hooks marker on Xcode 26.6.
+checkPoint("a view listed before the target that holds a control is not taken for an overlay",
+           analyzer(keypadRows(overlay: [(3, .other, "", "", R(0, 114, 402, 760)),
+                                         (4, .activityIndicator, "In progress", "", R(183, 476, 36, 36)),
+                                         (4, .button, "Cancel", "", R(16, 250, 200, 60))]))
+               .analyze(key1, isHittable: false),
+           CGPoint(x: 78.5, y: 278.5))
+checkPoint("a list with a \"loading more\" spinner under a button laid over it is not a cover",
+           analyzer(keypadRows(overlay: [(3, .scrollView, "", "", R(0, 114, 402, 760)),
+                                         (4, .cell, "", "", R(0, 240, 402, 80)),
+                                         (5, .staticText, "Order 12", "", R(16, 250, 200, 20)),
+                                         (4, .activityIndicator, "In progress", "", R(183, 800, 36, 36))]))
+               .analyze(key1, isHittable: false),
+           CGPoint(x: 78.5, y: 278.5))
+checkPoint("the screen behind a sheet, with a spinner and a button, is not a cover",
+           analyzer(keypadRows(overlay: [(3, .other, "", "", screen),
+                                         (4, .staticText, "Inbox", "", R(16, 120, 200, 30)),
+                                         (4, .button, "Compose", "", R(300, 120, 80, 30)),
+                                         (4, .activityIndicator, "Syncing", "", R(183, 600, 36, 36))]))
+               .analyze(key1, isHittable: false),
+           CGPoint(x: 78.5, y: 278.5))
 check("a control painted after the target is named over a loading overlay listed before it",
       analyzer(keypadRows(after: [(3, .button, "Retry", "", R(16, 250, 200, 60))])).analyze(key1, isHittable: false),
       .covered(by: "button \"Retry\""))

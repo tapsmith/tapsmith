@@ -48,7 +48,8 @@ import XCTest
 ///   lists views top to bottom rather than in drawing order, so an overlay
 ///   that starts above the target's container is listed before the target;
 ///   one listed before it, outside its ancestors and in its window, counts
-///   too (PILOT-1630).
+///   too (PILOT-1630), when it holds nothing but plain views, images, texts
+///   and the indicator.
 struct OcclusionAnalyzer {
     /// What the snapshot says about the target.
     enum Verdict: Equatable {
@@ -304,19 +305,14 @@ struct OcclusionAnalyzer {
         // (PILOT-1630): a see-through overlay laid over a screen's body from
         // above the body's top edge comes before the body, and so before the
         // target. One listed before the target is a cover only when XCUITest
-        // says the target is not hittable — the evidence that something is
-        // drawn over it — and only in the target's window: a window listed
-        // first is drawn under it. A control inside it over the point (its
-        // Cancel button) is named instead.
-        var loadingControl: Int?
+        // says the target is not hittable, and only when it is shaped like an
+        // overlay (`loadingOverlayListedBefore`): what is listed before the
+        // target is usually drawn under it, and an unhittable read is weak
+        // evidence (the hooks marker on Xcode 26.6, a cached target).
         if loading == nil, cover == nil, !isHittable,
            let before = loadingOverlayListedBefore(t, at: point) {
             loading = before
-            loadingControl = (before..<nodes[before].subtreeEnd).first { j in
-                isInteractive(nodes[j]) && clippedFrame(of: j).contains(point)
-            }
         }
-        if let loadingControl { return .covered(by: describe(nodes[loadingControl])) }
         // The topmost of the two is in the way: a control painted after the
         // overlay (or inside it: its Cancel button) is named, else the overlay.
         // For a hittable text input the hit test is trusted unless a loading
@@ -386,24 +382,30 @@ struct OcclusionAnalyzer {
         return false
     }
 
+    /// What a loading overlay listed before its target may hold: plain
+    /// views, images, texts ("Loading…") and the progress indicator.
+    static let overlayContentTypes = Set<XCUIElement.ElementType>([.other, .image, .staticText]).union(progressTypes)
+
     /// The outermost view listed before target `t` in its window, and not
     /// one of its ancestors, that is a loading overlay over `point`: it
-    /// contains the point and is or holds a progress indicator. nil when
-    /// there is none.
+    /// contains the point, is or holds a progress indicator, and holds
+    /// nothing else but plain views, images and texts. A layer drawn under
+    /// the target (a list with a "loading more" spinner under a sticky
+    /// button, the screen behind a sheet) holds a list, a cell or a control.
+    /// A window listed first is drawn under the target's. nil when there is
+    /// none.
     private func loadingOverlayListedBefore(_ t: Int, at point: CGPoint) -> Int? {
         let window = nodes[t].window
-        var i = 0
-        while i < t {
+        for i in 0..<t {
             let node = nodes[i]
-            // An ancestor of the target holds it; look inside it.
-            if node.subtreeEnd > t { i += 1; continue }
-            if node.window != window || isScrollIndicator(node) || isTapsmithHooksMarker(node)
-                || !clippedFrame(of: i).contains(point) {
-                i += 1
-                continue
+            // An ancestor of the target holds it.
+            guard node.subtreeEnd <= t, node.window == window,
+                  !isScrollIndicator(node), !isTapsmithHooksMarker(node),
+                  clippedFrame(of: i).contains(point) else { continue }
+            if holdsProgressIndicator(i),
+               (i..<node.subtreeEnd).allSatisfy({ Self.overlayContentTypes.contains(nodes[$0].elementType) }) {
+                return i
             }
-            if holdsProgressIndicator(i) { return i }
-            i += 1
         }
         return nil
     }
