@@ -15,7 +15,10 @@ describe("device.sendPush()", () => {
     if (platform === "android") await device.grantPermission(PKG, "android.permission.POST_NOTIFICATIONS")
     await notificationsScreen.open()
     await notificationsScreen.allowButton.tap()
-    await expect(notificationsScreen.permission).toHaveText(platform === "android" ? "granted" : "provisional")
+    // iOS: provisional, or granted when an earlier file on this simulator
+    // answered the full permission prompt (iOS keeps the answer until the
+    // app is reinstalled).
+    await expect(notificationsScreen.permission).toHaveText(platform === "android" ? "granted" : /^(provisional|granted)$/)
     await notificationsScreen.clearDeliveredButton.tap()
   })
 

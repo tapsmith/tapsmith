@@ -105,6 +105,9 @@ export default defineConfig({
         "**/app-state.test.ts",
         "**/auth-gate.test.ts",
         "**/*.android.test.ts",
+        // sendPush() reaches simulators only.
+        "**/push-notifications.test.ts",
+        "**/notifications.test.ts",
       ],
       use: DEVICE_USE,
     },

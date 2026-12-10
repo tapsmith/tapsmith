@@ -843,10 +843,13 @@ class CommandHandler {
     /// past the daemon's deadline, and holds up every command after it
     /// (seen on iOS 18.5 and 26.4, PILOT-1632). The home key waits for
     /// XCTest to report the app out of the front (ActionExecutor.pressKey).
+    /// Only a background state counts: XCTest reads an app it did not
+    /// launch itself (`simctl openurl`, `simctl launch`) as not running
+    /// while it is in front, and a snapshot reads it then.
     private func appIsInFront() -> Bool {
         var state = XCUIApplication.State.runningForeground
         _ = ObjCExceptionCatcher.catchException { state = self.app.state }
-        return state == .runningForeground || state == .unknown
+        return state != .runningBackground && state != .runningBackgroundSuspended
     }
 
     /// The hierarchy when the app is not in front: empty. SpringBoard's
