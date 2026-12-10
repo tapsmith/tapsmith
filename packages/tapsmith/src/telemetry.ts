@@ -441,8 +441,10 @@ export class Telemetry {
    * or agent that would not start, a config that would not load. At most
    * once per process, however many places notice the same failure; the entry
    * point that decides the run is over (the CLI, the MCP server) is the only
-   * caller, so that is once per invocation. Fire-and-forget like
-   * {@link recordRun}.
+   * caller, so that is once per invocation — and, like
+   * {@link printNoticeIfFirstRun}, it must never be called from a forked
+   * child, since it prints the first-run notice if that has not been shown.
+   * Fire-and-forget like {@link recordRun}.
    *
    * `config` is the loaded config. When the config itself could not be
    * loaded its `telemetry: false` cannot be read, so pass the file it failed
@@ -459,6 +461,10 @@ export class Telemetry {
       if (!config && !configFileLeavesTelemetryOn(opts.unloadedConfigPath)) return;
       if (!this.isEnabled(config)) return;
       this._setupFailedReported = true;
+      // The run may have failed before its entry point printed the
+      // first-run notice; nobody should learn about telemetry from a network
+      // log, so it is printed now if it never has been.
+      this.printNoticeIfFirstRun(config);
       this._maybeSendInstall();
       this._send(this._payload('setup-failed', undefined, event));
     } catch {

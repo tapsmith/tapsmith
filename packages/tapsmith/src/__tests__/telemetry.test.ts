@@ -932,6 +932,19 @@ describe('Telemetry.recordSetupFailed() (PILOT-1633)', () => {
     expect(event.body.properties).toMatchObject({ mode: 'ui', failure_kind: 'config' });
   });
 
+  it('prints the first-run notice before sending, since the run may have failed before its entry point printed it', async () => {
+    const notices: string[] = [];
+    const { fn } = fakeFetch();
+    const t = make({ fetchFn: fn, notices });
+    t.recordSetupFailed({}, { mode: 'test', failureKind: 'config' });
+    await t.flush();
+    expect(notices).toHaveLength(1);
+    // Opted out: neither the notice nor the event.
+    const quiet: string[] = [];
+    make({ notices: quiet }).recordSetupFailed({ telemetry: false }, { mode: 'test', failureKind: 'config' });
+    expect(quiet).toEqual([]);
+  });
+
   it('sends at most once per process', async () => {
     const { fn, calls } = fakeFetch();
     const t = make({ fetchFn: fn });

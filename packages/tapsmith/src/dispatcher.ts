@@ -343,6 +343,8 @@ function messageFromUnknown(err: unknown): string {
  * would leak the second bucket's devices.
  */
 let dispatcherIsShuttingDown = false;
+/** Set once any runParallel invocation has handed a worker a test file. */
+let dispatcherStartedFile = false;
 let shutdownExitScheduled = false;
 function scheduleShutdownExit(signal?: NodeJS.Signals): void {
   if (shutdownExitScheduled) return;
@@ -432,6 +434,15 @@ function uninstallFatalErrorHandlers(): void {
  */
 export function isDispatcherShuttingDown(): boolean {
   return dispatcherIsShuttingDown;
+}
+
+/**
+ * Whether a parallel run in this process got as far as running a test file.
+ * The CLI reads it when an error ends the run: one that ends it before any
+ * file ran is a setup failure for telemetry (PILOT-1633).
+ */
+export function dispatcherHasStartedAFile(): boolean {
+  return dispatcherStartedFile;
 }
 
 /**
@@ -1982,6 +1993,7 @@ export async function runParallel(opts: DispatcherOptions, _portOffset = 0): Pro
 
           worker.busy = true;
           worker.currentFile = next;
+          dispatcherStartedFile = true;
           reporter.onTestFileStart?.(next.filePath);
 
           const msg: MainToWorkerMessage = {
