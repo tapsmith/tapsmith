@@ -47,7 +47,10 @@ describe("device.systemAlert()", () => {
     if (device.platform === "ios") {
       test.skip(!UDID, "needs TAPSMITH_IOS_UDID to reset the notification permission from the host")
       await device.terminateApp(PKG)
-      reinstallOnSimulator(UDID as string)
+      // The simulator this worker drives: parallel workers each have their own,
+      // and the parent's TAPSMITH_IOS_UDID names only one of them.
+      const assigned = (device as unknown as { _deviceSerial?: string })._deviceSerial
+      reinstallOnSimulator(assigned ?? (UDID as string))
     } else {
       // pm clear resets Android's runtime permission grants.
       await device.clearAppData(PKG)

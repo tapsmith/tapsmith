@@ -761,4 +761,10 @@ describe("systemAlertApostropheNote", () => {
     vitestExpect(systemAlertApostropheNote(_role("button", { name: "Don\u2019t Allow", exact: true }))).toBe("");
     vitestExpect(systemAlertApostropheNote(_text("Allow"))).toBe("");
   });
+
+  it("ignores a RegExp's source, which already decides which apostrophes it takes", () => {
+    const re = /^don['\u2019]t allow$/i;
+    const nameRegex = { source: re.source, flags: re.flags, pattern: re.source, ignoreCase: true };
+    vitestExpect(systemAlertApostropheNote(_role("button", { name: "", nameRegex } as never))).toBe("");
+  });
 });

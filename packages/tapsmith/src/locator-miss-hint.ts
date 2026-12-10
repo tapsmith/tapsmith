@@ -428,7 +428,8 @@ export function systemAlertApostropheNote(selector: unknown): string {
   const strings: string[] = [];
   const walk = (v: unknown): void => {
     if (typeof v === 'string') strings.push(v);
-    else if (v && typeof v === 'object') for (const x of Object.values(v)) walk(x);
+    // A RegExp's source is a pattern, not a literal: it already decides which apostrophes it takes.
+    else if (v && typeof v === 'object' && !('flags' in v && 'source' in v)) for (const x of Object.values(v)) walk(x);
   };
   walk(selector);
   if (!strings.some((v) => v.includes("'"))) return '';
