@@ -110,6 +110,14 @@ class NonAppNodesTest {
     }
 
     @Test
+    fun `a large screen's taskbar, the launcher's system window, is not`() {
+        assertEquals(false, alertWindow(AccessibilityWindowInfo.TYPE_SYSTEM, "com.google.android.apps.nexuslauncher"))
+        assertEquals(false, alertWindow(AccessibilityWindowInfo.TYPE_SYSTEM, "com.android.launcher3"))
+        // The system's own error dialog still is.
+        assertEquals(true, alertWindow(AccessibilityWindowInfo.TYPE_SYSTEM, "android"))
+    }
+
+    @Test
     fun `without a known app, only the system's own dialogs are`() {
         assertEquals(true, alertWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "com.google.android.permissioncontroller", target = null))
         assertEquals(true, alertWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "android", target = null))

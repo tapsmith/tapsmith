@@ -885,6 +885,14 @@ class SnapshotElementFinder {
         promoteToMostRecentlyUsed(&cacheOrder, elementId)
     }
 
+    /// The frame `elementId`'s element was found at, if this finder handed it
+    /// out: where a touch goes when no live element was bound to it.
+    func foundFrame(_ elementId: String) -> CGRect? {
+        lock.lock()
+        defer { lock.unlock() }
+        return boundsCache[elementId]
+    }
+
     /// Get a cached XCUIElement by its stable ID (for actions like tap).
     ///
     /// **Cost:** no IPC, except for a live element checked as
@@ -897,14 +905,6 @@ class SnapshotElementFinder {
     /// one found through its row's
     /// anchor in a collection view takes one count of the cells holding the
     /// anchor, once per command.
-    /// The frame `elementId`'s element was found at, if this finder handed it
-    /// out: where a touch goes when no live element was bound to it.
-    func foundFrame(_ elementId: String) -> CGRect? {
-        lock.lock()
-        defer { lock.unlock() }
-        return boundsCache[elementId]
-    }
-
     func getElement(_ elementId: String) throws -> XCUIElement {
         lock.lock()
         let cached = elementCache[elementId]

@@ -821,19 +821,7 @@ class CommandHandler {
         }
     }
 
-    // MARK: - Element Resolution
-
-    /// Resolve an element from params, supporting both elementId (cached) and selector-based lookup.
-    ///
-    /// **Cost:** elementId path is several live `XCUIElement` property
-    /// reads (~6–10 IPC) via `getElementInfo`; selector path is one
-    /// `app.snapshot()` IPC + tree walk. The selector path is usually
-    /// cheaper for repeated lookups against a fresh state because it
-    /// re-reads the whole tree in one IPC instead of N attribute IPCs.
-    /// Loops that re-resolve the same element across iterations (e.g.
-    /// the `clearText` backspace loop) should prefer the selector
-    /// form so each pass sees a fresh snapshot.
-    // MARK: - System alert (device.systemAlert(), PILOT-1379)
+    // MARK: - System alert (device.systemAlert())
 
     /// A command whose selector or element id addresses SpringBoard's
     /// frontmost alert (SystemAlertScope). Finding (every reader and
@@ -930,6 +918,18 @@ class CommandHandler {
         touchBarrier()
     }
 
+    // MARK: - Element Resolution
+
+    /// Resolve an element from params, supporting both elementId (cached) and selector-based lookup.
+    ///
+    /// **Cost:** elementId path is several live `XCUIElement` property
+    /// reads (~6–10 IPC) via `getElementInfo`; selector path is one
+    /// `app.snapshot()` IPC + tree walk. The selector path is usually
+    /// cheaper for repeated lookups against a fresh state because it
+    /// re-reads the whole tree in one IPC instead of N attribute IPCs.
+    /// Loops that re-resolve the same element across iterations (e.g.
+    /// the `clearText` backspace loop) should prefer the selector
+    /// form so each pass sees a fresh snapshot.
     private func resolveElement(_ params: [String: Any]) throws -> ElementInfo {
         if let elementId = params["elementId"] as? String, !elementId.isEmpty {
             // Try snapshot finder cache first, then fall back to old cache

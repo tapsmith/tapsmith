@@ -97,7 +97,8 @@ internal object NonAppNodes {
      * locator searches ([excluded]) — the permission controller's runtime
      * permission dialog, a system error dialog. With no known app under test
      * ([targetPackage] null) "not the app's" can't be told, so only the
-     * system's own dialogs ([SYSTEM_DIALOG_PACKAGES]) are.
+     * system's own dialogs ([SYSTEM_DIALOG_PACKAGES]) are; of system-type
+     * windows, only theirs ever are.
      */
     fun isSystemAlertWindow(
         type: Int,
@@ -108,7 +109,10 @@ internal object NonAppNodes {
         if (excluded) return false
         if (type != AccessibilityWindowInfo.TYPE_APPLICATION && type != AccessibilityWindowInfo.TYPE_SYSTEM) return false
         val pkg = packageName()?.toString() ?: return false
-        if (targetPackage.isNullOrEmpty()) return pkg in SYSTEM_DIALOG_PACKAGES
+        // A system-type window is a dialog only when the system's own (a
+        // crash or not-responding dialog): a large screen's taskbar is the
+        // launcher's system window, and holds app icons and Back/Home.
+        if (type == AccessibilityWindowInfo.TYPE_SYSTEM || targetPackage.isNullOrEmpty()) return pkg in SYSTEM_DIALOG_PACKAGES
         return pkg != SYSTEM_UI_PACKAGE && pkg != targetPackage
     }
 
