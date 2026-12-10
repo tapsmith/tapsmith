@@ -1247,10 +1247,17 @@ describe('evaluatedTelemetryOf() — a failing config\'s own opt-out (PILOT-1633
     return loadConfig(dir).then(() => { throw new Error('expected the config to fail'); }, (err: unknown) => err);
   }
 
-  it('records the evaluated value when defineConfig() refuses the config', () => {
-    let err: unknown;
-    try { defineConfig({ telemetry: false, workers: 'two' as unknown as number }); } catch (e) { err = e; }
-    expect(evaluatedTelemetryOf(err)).toEqual({ value: false });
+  it('records nothing for a config that threw while it was imported: defineConfig() refusing it, or a base it builds or loads', async () => {
+    expect(evaluatedTelemetryOf(await loadError({
+      'tapsmith.config.mjs': "import { defineConfig } from " + JSON.stringify(pathToFileURL(path.resolve('src/config.ts')).href) + ";\nexport default defineConfig({ telemetry: true, workers: 'two' });\n",
+    }))).toBeUndefined();
+    dir = path.join(root, 'outer');
+    fs.mkdirSync(dir);
+    // The outer config opts out, but never evaluated: the base's (absent) value must not stand in for it.
+    expect(evaluatedTelemetryOf(await loadError({
+      'base.mjs': "import { defineConfig } from " + JSON.stringify(pathToFileURL(path.resolve('src/config.ts')).href) + ";\nexport default defineConfig({ bogusKey: 1 });\n",
+      'tapsmith.config.mjs': "import base from './base.mjs';\nexport default { ...base, telemetry: false };\n",
+    }))).toBeUndefined();
   });
 
   it('records it for a default export that fails validation, including an opt-out spread from a base file', async () => {

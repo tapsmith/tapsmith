@@ -597,9 +597,10 @@ const EVALUATED_TELEMETRY = Symbol.for('tapsmith.configTelemetry');
 
 /**
  * Record on a validation error the `telemetry` value of the config object it
- * was raised for. A config that fails validation never loads, so this is the
- * only way to honour its opt-out when reporting the failure (telemetry's
- * `tapsmith setup failed`). Returns `err`.
+ * was raised for: only ever a config file's own default export, checked after
+ * the file was imported. A config that fails validation never loads, so this
+ * is the only way to honour its opt-out when reporting the failure
+ * (telemetry's `tapsmith setup failed`). Returns `err`.
  */
 function withEvaluatedTelemetry(err: unknown, raw: unknown): unknown {
   if (isConfigValidationError(err) && !(EVALUATED_TELEMETRY in err) && isPlainObject(raw)) {
@@ -609,6 +610,11 @@ function withEvaluatedTelemetry(err: unknown, raw: unknown): unknown {
       configurable: true,
     });
   }
+  return err;
+}
+
+function withoutEvaluatedTelemetry(err: unknown): unknown {
+  if (isConfigValidationError(err) && EVALUATED_TELEMETRY in err) delete (err as unknown as Record<symbol, unknown>)[EVALUATED_TELEMETRY];
   return err;
 }
 
@@ -643,18 +649,14 @@ function omitUndefined<T extends object>(raw: T): T {
  * Define a Tapsmith configuration. Merges the provided overrides with defaults.
  */
 export function defineConfig(overrides: Partial<TapsmithConfig> = {}): TapsmithConfig {
-  try {
-    // Every problem at once, as loadConfig reports them: the per-key validators
-    // below stop at the first, and a typo'd key would only surface after it.
-    const issues = isPlainObject(overrides) ? configShapeIssues(overrides) : [];
-    if (issues.length > 0) throw new ConfigValidationError(issues);
-    const clean = omitUndefined(overrides);
-    const merged = applyConfigDefaults({ ...DEFAULT_CONFIG, ...clean }, clean);
-    withExplicitRootDir(merged, clean.rootDir !== undefined);
-    return withExplicitWorkers(merged, clean.workers !== undefined);
-  } catch (err) {
-    throw withEvaluatedTelemetry(err, overrides);
-  }
+  // Every problem at once, as loadConfig reports them: the per-key validators
+  // below stop at the first, and a typo'd key would only surface after it.
+  const issues = isPlainObject(overrides) ? configShapeIssues(overrides) : [];
+  if (issues.length > 0) throw new ConfigValidationError(issues);
+  const clean = omitUndefined(overrides);
+  const merged = applyConfigDefaults({ ...DEFAULT_CONFIG, ...clean }, clean);
+  withExplicitRootDir(merged, clean.rootDir !== undefined);
+  return withExplicitWorkers(merged, clean.workers !== undefined);
 }
 
 function applyConfigDefaults(
@@ -1365,9 +1367,7 @@ function withConfigFile(err: unknown, configPath: string): unknown {
   if (!validation) return err;
   // Raised by a config this one loads (`loadConfig` inside a config): already names its file.
   if (validation.configPath) return validation;
-  const traced = new ConfigValidationError(validation.issues ?? [validation.message], { configPath });
-  const evaluated = evaluatedTelemetryOf(validation);
-  return evaluated ? withEvaluatedTelemetry(traced, { telemetry: evaluated.value }) : traced;
+  return new ConfigValidationError(validation.issues ?? [validation.message], { configPath });
 }
 
 /**
@@ -1811,7 +1811,10 @@ async function importConfigModule(configPath: string, fresh?: FreshLoad): Promis
   } catch (err) {
     // `defineConfig`'s own checks throw while the config is imported: say
     // which file, the way load-time validation does, not as a load failure.
-    const traced = withConfigFile(err, configPath);
+    // Whatever threw while the config was imported, the config itself never
+    // finished evaluating: a value recorded on the error belongs to some other
+    // object (a base config it loads or builds), not to this config's opt-out.
+    const traced = withoutEvaluatedTelemetry(withConfigFile(err, configPath));
     if (traced !== err) throw traced;
     throw await explainMissingTapsmith(configPath, err);
   }

@@ -94,7 +94,7 @@ A test stopped by the user (UI mode's or the MCP server's stop) counts as failed
 | `platform` | `"ios"` | `android` or `ios`. Absent when the failure came before a platform was known (a config that would not load). |
 | `failure_kind` | `"device"` | The failure category (below). |
 
-When the config itself fails to load, the event honours the config's opt-out only as far as Tapsmith could read it: for a config that was evaluated but failed validation (an unknown key, a wrong value), it is sent only if that config's `telemetry` is absent or `true`; for one that never evaluated (a syntax error, Tapsmith not installed, an import that threw), its opt-out cannot be read, so nothing is sent. The environment variables and the machine-wide switch apply as always. A project with no config file at all has no config opt-out to read. A failure during device setup that Tapsmith does not otherwise recognise is counted as `device`.
+When the config itself fails to load, the event honours the config's opt-out only as far as Tapsmith could read it: for a config file whose exported object was read but failed validation (an unknown key, a wrong value), it is sent only if that object's `telemetry` is absent or `true`; for one that threw while it was being imported (a syntax error, Tapsmith not installed, `defineConfig()` refusing it, a base config it loads failing), its opt-out cannot be read, so nothing is sent. The environment variables and the machine-wide switch apply as always. A project with no config file at all has no config opt-out to read. A failure during device setup that Tapsmith does not otherwise recognise is counted as `device`.
 
 ### Failure categories
 
