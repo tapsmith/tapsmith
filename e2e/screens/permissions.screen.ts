@@ -15,6 +15,14 @@ export class PermissionsScreen {
   get requestLocationButton() { return this.device.getByRole("button", { name: "Request location permission" }) }
   /** The location status last read ("unknown", "granted", "denied"…). */
   get locationStatus() { return this.device.getByTestId("location-status") }
+  /**
+   * Asks for notifications (alerts, badges, sounds): iOS shows its "Would Like
+   * to Send You Notifications" alert while undetermined, Android 13+ its
+   * runtime permission dialog.
+   */
+  get requestNotificationsButton() { return this.device.getByRole("button", { name: "Request notification permission" }) }
+  /** The notification status last read ("unknown", "granted", "denied"…). */
+  get notificationStatus() { return this.device.getByTestId("notification-status") }
 
   async open() {
     await this.device.openDeepLink("tapsmithtest:///permissions")

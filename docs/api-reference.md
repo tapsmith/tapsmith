@@ -163,6 +163,38 @@ device.locator({ xpath: "//android.widget.Button[@text='OK']" })
 
 > **iOS wrapper suppression.** When traversing the iOS accessibility tree, Tapsmith drops a matching `XCUIElementTypeOther` container if a descendant *also* matches the same locator and shares the wrapper's `accessibilityIdentifier` (or, when the wrapper's identifier is empty, its `accessibilityLabel`). This collapses the redundant wrappers React Native (and SwiftUI in some configurations) emit around interactive elements, so a `getByText("Submit")` resolves to the actual control rather than the surrounding container. The visible text of the wrapper and descendant is *not* compared — identifier/label match alone is enough. If your native iOS app deliberately exposes an `.other` container with the same identifier as a child you also want addressable, the outer wrapper will be silently suppressed in favour of the child — give the wrapper a unique `accessibilityIdentifier` (or use `device.locator({ id: ... })`) to address it directly.
 
+### `device.systemAlert(): LocatorScope`
+
+Locators for the system's alert over the app, such as a permission prompt. The same call answers one on iOS and Android:
+
+```typescript
+await device.getByRole("button", { name: "Enable notifications" }).tap();
+await device.systemAlert().getByRole("button", { name: "Allow", exact: true }).tap();
+```
+
+What it searches:
+
+- **iOS** (simulator and physical device): the alert SpringBoard shows over the app, such as a permission prompt ("“My App” Would Like to Send You Notifications") or an "Open in “My App”?" confirmation. The app's own locators cannot see these alerts, so `device.getByRole("button", { name: "Allow" })` does not find their buttons.
+- **Android**: a dialog window of another package over the app, such as the permission controller's runtime permission dialog or a system error dialog. System UI's windows (the notification shade, the status and navigation bars), the keyboard and the app's own windows are left out. On Android, the device's own locators find these dialogs too.
+
+The app's own alerts are not system alerts: a React Native `Alert.alert()`, a `UIAlertController` or an `AlertDialog` belongs to the app, and the device's locators find it.
+
+A `LocatorScope` has the device's getters: `getByText()`, `getByRole()`, `getByDescription()`, `getByPlaceholder()`, `getByTestId()`, `getByLabel()` and `locator()` (without `xpath`). They build ordinary `ElementHandle`s, so modifiers (`first()`, `filter()`), chained getters, readers and assertions work, and auto-wait as usual:
+
+```typescript
+const alert = device.systemAlert();
+await expect(alert.getByText(/send you notifications/i)).toBeVisible(); // waits for the alert
+if (await alert.getByRole("button", { name: "Allow", exact: true }).isVisible()) {
+  // a prompt is up now (on a re-run, the permission may already be granted)
+}
+```
+
+A role name is a case-insensitive substring by default, so `{ name: "Allow" }` also matches "Don’t Allow" and fails strict mode: pass `exact: true`. Labels are the system's own, in the device's language.
+
+On iOS, a system alert's elements can be found, read and tapped. Other actions on them (typing, `longPress()`, `doubleTap()`, swipes, element screenshots) fail with an error saying so. When an action misses an app element because a system alert covers the app, its error names the alert and the `device.systemAlert()` call that answers it. A `device.systemAlert()` locator that matches nothing says which alert is up (iOS), or that none is.
+
+Tapsmith answers an alert still up when a test ends, and before each app reset (see [Debugging](debugging.md#a-system-alert-is-covering-the-app-ios)). An alert raised during a test is the test's to answer.
+
 ### Strict mode
 
 Like Playwright, Tapsmith locators are **strict**: a locator used for an action, single-element query, or assertion must resolve to exactly one element. When it resolves to more than one, the operation throws a `StrictModeViolationError` immediately (it does not keep auto-waiting) listing every match with a suggested unambiguous locator. The device agent checks each suggestion before it is listed: a match is listed with the first one that resolves to that element alone, or with none when nothing does (if the agent doesn't answer within two seconds, the suggestions are listed unchecked):

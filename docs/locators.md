@@ -81,6 +81,8 @@ Some of what is on the screen, and in the hierarchy the trace viewer shows, is n
 
 Other windows on Android do match: a notification shade or quick settings panel you pull down (`device.openNotifications()`), a heads-up notification, the app's own overlay windows, system dialogs, and other apps' windows the app opens, such as a permission dialog.
 
+On iOS, the device's locators see only the app. An alert the system draws over it (a permission prompt, an "Open in “App”?" confirmation) is SpringBoard's, so they do not find it. Use [`device.systemAlert()`](api-reference.md#devicesystemalert-locatorscope) for it: `device.systemAlert().getByRole("button", { name: "Allow", exact: true }).tap()` answers a permission prompt on iOS, and Android's permission dialog too.
+
 XPath (`locator({ xpath })`, Android only) is the exception: it evaluates the raw hierarchy dump.
 
 On iOS, the screen a navigation stack is leaving is in the tree too until its push or pop animation ends. Locators wait out that animation, for up to 2 seconds, so a control on every screen, such as a custom header's back button, matches once. It works on a `UINavigationController`'s standard animation (a native stack in React Native, a SwiftUI `NavigationStack`). A transition that keeps both screens lined up, such as a fade, is not recognised.

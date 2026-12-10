@@ -2,10 +2,12 @@ import { useState } from "react"
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native"
 import * as Location from "expo-location"
 import { Camera } from "expo-camera"
+import * as Notifications from "expo-notifications"
 
 export default function PermissionsScreen() {
   const [cameraStatus, setCameraStatus] = useState("unknown")
   const [locationStatus, setLocationStatus] = useState("unknown")
+  const [notificationStatus, setNotificationStatus] = useState("unknown")
 
   const requestCamera = async () => {
     try {
@@ -32,6 +34,18 @@ export default function PermissionsScreen() {
       setLocationStatus(status)
     } catch {
       setLocationStatus("error")
+    }
+  }
+
+  // Asks for alerts, badges and sounds, not provisional authorization: iOS
+  // shows its "Would Like to Send You Notifications" alert while undetermined,
+  // and Android 13+ its runtime permission dialog.
+  const requestNotifications = async () => {
+    try {
+      const { status } = await Notifications.requestPermissionsAsync()
+      setNotificationStatus(status)
+    } catch {
+      setNotificationStatus("error")
     }
   }
 
@@ -107,6 +121,35 @@ export default function PermissionsScreen() {
           accessibilityRole="button"
           accessibilityLabel="Request location permission"
           testID="request-location"
+        >
+          <Text style={styles.buttonText}>Request</Text>
+        </TouchableOpacity>
+      </View>
+
+      <View
+        style={styles.permissionCard}
+        accessible
+        accessibilityLabel={`Notification permission: ${notificationStatus}`}
+      >
+        <View style={styles.permissionInfo}>
+          <Text style={styles.permissionName}>Notifications</Text>
+          <Text
+            style={[
+              styles.permissionStatus,
+              notificationStatus === "granted" && styles.statusGranted,
+              notificationStatus === "denied" && styles.statusDenied,
+            ]}
+            testID="notification-status"
+          >
+            {notificationStatus}
+          </Text>
+        </View>
+        <TouchableOpacity
+          style={styles.button}
+          onPress={requestNotifications}
+          accessibilityRole="button"
+          accessibilityLabel="Request notification permission"
+          testID="request-notifications"
         >
           <Text style={styles.buttonText}>Request</Text>
         </TouchableOpacity>
