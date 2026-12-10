@@ -26,9 +26,10 @@ use crate::adb;
 pub const FCM_RECEIVE_ACTION: &str = "com.google.android.c2dm.intent.RECEIVE";
 
 /// `Intent.FLAG_INCLUDE_STOPPED_PACKAGES | Intent.FLAG_RECEIVER_FOREGROUND`:
-/// reach an app that was force-stopped (as Google Play services does for a
-/// high-priority message) and deliver without the background-broadcast queue's
-/// delay.
+/// reach an app a test stopped with `terminateApp()` (a force-stop, which a
+/// real FCM message would not reach; a test that stops the app means the
+/// swipe-away kill, which it does), and deliver without the
+/// background-broadcast queue's delay.
 const BROADCAST_FLAGS: u32 = 0x0000_0020 | 0x1000_0000;
 
 /// Why a push could not be delivered. Each says what to do about it.
