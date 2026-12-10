@@ -888,7 +888,7 @@ class CommandHandler {
             elementId = try findSystemAlertElement(SelectorParser.parse(params), timeoutMs: actionTimeoutMs(params)).elementId
         }
         let stale = AgentError.elementNotFound(
-            "The system alert's element has gone stale: the alert closed or changed before it was tapped"
+            "The system alert's element has gone stale: the alert closed before it was tapped"
         )
         let failure: Error?
         if let element = try? systemAlertFinder.getElement(elementId) {

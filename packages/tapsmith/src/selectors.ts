@@ -104,7 +104,8 @@ export function withParent(child: Selector, parent: Selector): Selector {
  * @internal — `selector` searching `scope` (the app when undefined). A
  * locator built inside a scope keeps it: chained getters and
  * `filter({ has })` search where their root does. Each operand of
- * `and()`/`or()` keeps its own scope, as in Playwright.
+ * `and()`/`or()` keeps its own scope (mixing scopes is not refused, unlike
+ * Playwright's frames; nothing documents it).
  */
 export function withScope(selector: Selector, scope: SelectorScope | undefined): Selector {
   if (selector.scope === scope) return selector;
