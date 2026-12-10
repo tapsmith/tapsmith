@@ -791,7 +791,7 @@ await device.pressHome();
 
 ### `device.openNotifications(): Promise<void>`
 
-Open the notification list: pull down the notification shade on Android, or open Notification Center on iOS (a swipe down from the top-left corner of the screen, simulator and physical device). Waits for it to open; on iOS, does nothing when it is already open. Find a notification in it with [`device.notifications()`](#devicenotifications-locatorscope). Tapping a notification opens its app and closes the list.
+Open the notification list: pull down the notification shade on Android, or open Notification Center on iOS (a swipe down from the top-left corner of the screen, simulator and physical device). On iOS it waits for Notification Center to open, and does nothing when it is already open. On Android it returns once the shade is told to open, which can still be sliding down: find a notification in it with an auto-waiting locator of [`device.notifications()`](#devicenotifications-locatorscope) (an action or an `expect`), not a one-off `isVisible()` or `count()`. Tapping a notification opens its app and closes the list.
 
 ```typescript
 await device.openNotifications();
@@ -800,7 +800,7 @@ await device.notifications().getByText("Order shipped").tap();
 
 ### `device.closeNotifications(): Promise<void>`
 
-Close the notification list `openNotifications()` opened (on Android, also the quick settings panel), back to what was under it. Does nothing when it is not open.
+Close the notification list `openNotifications()` opened (on Android, also the quick settings panel), back to what was under it. Does nothing when it is not open. On iOS it waits for Notification Center to close; on Android it returns once the shade is told to close.
 
 ```typescript
 await device.openNotifications();

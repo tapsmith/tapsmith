@@ -1387,8 +1387,10 @@ export class Device {
   /**
    * Open the notification list: the notification shade on Android, and
    * Notification Center on iOS (a swipe down from the screen's top-left
-   * corner). Find a notification in it with {@link notifications}; tapping
-   * one closes the list, or close it with {@link closeNotifications}.
+   * corner). iOS waits for it to open; Android returns once the shade is
+   * told to open, so read it with auto-waiting locators. Find a
+   * notification in it with {@link notifications}; tapping one closes the
+   * list, or close it with {@link closeNotifications}.
    */
   async openNotifications(): Promise<void> {
     return this._tracedAction('openNotifications', 'device', undefined,
