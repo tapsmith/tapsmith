@@ -44,9 +44,10 @@ export type RunMode = 'test' | 'test-parallel' | 'ui' | 'watch' | 'mcp';
 
 /**
  * Why a test (or a run's setup) failed, as a closed category. Computed by
- * {@link classifyFailure} from the error's type, never from its text, and
- * never sent as anything but one of these words: user error class names,
- * messages, locators and stacks stay on the machine.
+ * {@link classifyFailure} from the error's type and, for `infrastructure`,
+ * the runner's list of infrastructure-failure signatures in its message; never
+ * sent as anything but one of these words: user error class names, messages,
+ * locators and stacks stay on the machine.
  */
 export type FailureKind =
   | 'config'
@@ -851,9 +852,11 @@ function directKind(err: object): FailureKind | undefined {
  * The {@link FailureKind} of a test's or a run's failure. Decided by what the
  * error *is* — a category its throw site marked it with, a brand or code the
  * SDK's own error types carry, or the runner's existing list of
- * infrastructure-failure signatures — looking through its `cause` chain for
- * a wrapper's reason. Anything it does not recognise, a user's own error
- * types included, is `user_code`. Only the category leaves the machine: never
+ * infrastructure-failure signatures (matched in the message, so an error of
+ * the user's own that carries one, such as ECONNREFUSED, counts as
+ * `infrastructure`) — looking through its `cause` chain for a wrapper's
+ * reason. Anything else it does not recognise, a user's own error types
+ * included, is `user_code`. Only the category leaves the machine: never
  * the message, the stack, a locator or an error class name.
  */
 export function classifyFailure(err: unknown): FailureKind {
@@ -883,6 +886,17 @@ const MAX_CONFIG_FILES_SCANNED = 50;
 const CONFIG_EXTENSIONS = ['', '.ts', '.mts', '.cts', '.js', '.mjs', '.cjs', '/index.ts', '/index.js'];
 /** `import … from '…'`, `export … from '…'`, `import('…')`, `require('…')`. */
 const MODULE_SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"]([^'"]+)['"]/g;
+
+/**
+ * {@link classifyFailure}, but `undefined` for `user_code`: for passing a
+ * category across a process boundary as a tag, where an error nothing
+ * recognised must say nothing, so the receiving side's wrapper (a parallel
+ * run's "No worker could start", `app_launch`) still decides.
+ */
+export function knownFailureKind(err: unknown): FailureKind | undefined {
+  const kind = classifyFailure(err);
+  return kind === 'user_code' ? undefined : kind;
+}
 
 /**
  * Whether a config file that could not be loaded can be assumed not to opt

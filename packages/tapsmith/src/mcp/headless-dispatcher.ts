@@ -278,6 +278,12 @@ export class HeadlessTestDispatcher implements TestDispatcher {
     this._retriedTargets.clear();
     // Each run scans the test files afresh (PILOT-1013).
     this._scanNetworkApis.newRun();
+    // A config that would not load leaves no file to run, so the request ends
+    // here without reaching a file: a setup failure for telemetry.
+    if (!this._config && this._configLoadError) {
+      this._noteSetupFailure(classifyFailure(this._configLoadError), undefined);
+      this._reportSetupFailure();
+    }
   }
 
   async runFiles(files: string[], options?: { testFilter?: string; project?: string }): Promise<TestRunResult> {

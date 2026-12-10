@@ -1119,6 +1119,9 @@ describe('tap()', () => {
     const missingErr = await withFakeClock(5000, () => new ElementHandle(missing, _text('Save'), 2000).tap()).catch((e: unknown) => e);
     expect((missingErr as Error).message).toMatch(/was not found after waiting/);
     expect(classifyFailure(missingErr)).toBe('locator');
+    const neverVisible = await withFakeClock(5000, () => new ElementHandle(missing, _text('Welcome'), 2000).waitFor({ state: 'visible', timeout: 1000 })).catch((e: unknown) => e);
+    expect((neverVisible as Error).message).toMatch(/did not reach state "visible"/);
+    expect(classifyFailure(neverVisible)).toBe('locator');
   });
 
   it('reports "not found", not "disabled", when the element was disabled for a tick and then vanished (review follow-up)', async () => {

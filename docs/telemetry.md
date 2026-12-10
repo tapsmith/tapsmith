@@ -98,7 +98,7 @@ When the config file itself fails to load, its `telemetry: false` cannot be read
 
 ### Failure categories
 
-A failure is reduced to one word from this closed list, decided by the kind of error (Tapsmith's own error types and its list of infrastructure-failure signatures), never by its text. The message, stack, locator and error class name never leave your machine; anything Tapsmith does not recognise, including your own error types, is `user_code`.
+A failure is reduced to one word from this closed list, decided on your machine by the kind of error: Tapsmith's own error types, and for `infrastructure` the list of infrastructure-failure signatures Tapsmith's retry logic already matches in error messages (`ECONNREFUSED`, an agent disconnect, a gRPC `UNAVAILABLE`), so an error of your own that carries one of them counts as `infrastructure` too. Only the category is sent: the message, stack, locator and error class name never leave your machine. Anything else Tapsmith does not recognise, including your own error types, is `user_code`.
 
 | Category | Meaning |
 |---|---|

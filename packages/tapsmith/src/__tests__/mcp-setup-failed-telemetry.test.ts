@@ -4,7 +4,6 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { HeadlessTestDispatcher, selectPlatformTarget } from '../mcp/headless-dispatcher.js';
 import { telemetry, classifyFailure } from '../telemetry.js';
-import { ConfigValidationError } from '../config.js';
 
 // `tapsmith mcp-server` reports a run request that never got a file to a run
 // child, in a session where none ever has, as `tapsmith setup failed`
@@ -67,20 +66,25 @@ describe('MCP setup-failure telemetry (PILOT-1633)', () => {
     expect(record).not.toHaveBeenCalled();
   });
 
-  it('reports a config that failed to load, with the file it failed from for the opt-out check', async () => {
+  it('reports a config that failed to load, from a real session, with the file it failed from for the opt-out check', async () => {
     const record = vi.spyOn(telemetry, 'recordSetupFailed').mockImplementation(() => undefined);
-    const configPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'tapsmith-mcp-setup-')), 'tapsmith.config.mjs');
-    const d = dispatcher((i) => {
-      i._config = null;
-      i._serializedConfig = null;
-      i._configLoadError = new ConfigValidationError(['workers must be a positive integer'], { configPath });
-    });
-    await d.runFiles(['/proj/tests/a.test.ts']).catch(() => undefined);
-    await d.runAll();
-    expect(record).toHaveBeenCalled();
-    expect(record.mock.calls[0][0]).toBeUndefined();
-    expect(record.mock.calls[0][1]).toEqual({ mode: 'mcp', platform: undefined, failureKind: 'config' });
-    expect(record.mock.calls[0][2]).toEqual({ unloadedConfigPath: configPath });
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tapsmith-mcp-setup-'));
+    try {
+      const configPath = path.join(root, 'tapsmith.config.mjs');
+      fs.writeFileSync(configPath, 'export default { workers: "two" };\n');
+      fs.mkdirSync(path.join(root, 'tests'));
+      fs.writeFileSync(path.join(root, 'tests', 'a.test.ts'), 'export {};\n');
+      const d = new HeadlessTestDispatcher({ configFile: configPath });
+      // Both entry points end before any file: runFiles finds no file to match, runAll none to loop over.
+      await d.runFiles([path.join(root, 'tests', 'a.test.ts')]);
+      await d.runAll();
+      expect(record).toHaveBeenCalled();
+      expect(record.mock.calls[0][0]).toBeUndefined();
+      expect(record.mock.calls[0][1]).toEqual({ mode: 'mcp', platform: undefined, failureKind: 'config' });
+      expect(record.mock.calls[0][2]).toEqual({ unloadedConfigPath: configPath });
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it('classifies the real target-selection errors, not only kinds seeded by hand', () => {

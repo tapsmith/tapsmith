@@ -14,6 +14,7 @@ import {
   carryFailureKind,
   FAILURE_KINDS,
   telemetryPlatformOf,
+  knownFailureKind,
   isAllowedEndpoint,
   TELEMETRY_DOCS_URL,
   type TelemetryPayload,
@@ -797,6 +798,13 @@ describe('classifyFailure()', () => {
     // A worker's start error crosses IPC as text plus its category; "No worker could start" keeps it as the cause.
     const workerError = tagFailureKind(new Error('Failed to start agent: x'), 'infrastructure');
     expect(classifyFailure(new LaunchSetupError('No worker could start: x', { cause: workerError }))).toBe('infrastructure');
+  });
+
+  it('passes a worker\'s start category across IPC only when it is known, so the parent\'s app_launch fallback still applies', () => {
+    expect(knownFailureKind(new Error('Metro is not running'))).toBeUndefined();
+    expect(knownFailureKind(tagFailureKind(new Error('x'), 'device'))).toBe('device');
+    // What the parent then builds from an untagged worker error.
+    expect(classifyFailure(new LaunchSetupError('No worker could start: Metro is not running', { cause: new Error('Metro is not running') }))).toBe('app_launch');
   });
 
   it('infrastructure: the runner\'s recoverable infrastructure signatures', () => {

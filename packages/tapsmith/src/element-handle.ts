@@ -2904,7 +2904,7 @@ export class ElementHandle {
           // A miss of an unnamed iOS role query explains itself (PILOT-718).
           const missed = (state === 'visible' || state === 'attached') && !lastAttached;
           const hint = missed ? await this._locatorMissHelp({ waitedMs: timeoutMs }) : '';
-          throw new Error(
+          throw locatorError(
             `Element ${this._describe()} did not reach state "${state}" after ${timeoutMs}ms${hint}`,
           );
         }
