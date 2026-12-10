@@ -66,7 +66,11 @@ export default function NotificationsScreen() {
   // physical iPhone too. Tapping it opens the Toggles screen.
   const postLocal = useCallback(async () => {
     await Notifications.scheduleNotificationAsync({
-      content: { title: "Reminder from the test app", body: "Tap to open Toggles", data: { url: "/toggles" } },
+      content: {
+        title: "Reminder from the test app",
+        body: "Tap to open Toggles",
+        data: { url: "/toggles" },
+      },
       trigger: Platform.OS === "android" ? { channelId: ALERTS_CHANNEL } : null,
     })
   }, [])
