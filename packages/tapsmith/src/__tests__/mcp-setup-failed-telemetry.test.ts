@@ -66,7 +66,7 @@ describe('MCP setup-failure telemetry (PILOT-1633)', () => {
     expect(record).not.toHaveBeenCalled();
   });
 
-  it('reports a config that failed to load, from a real session, with the file it failed from for the opt-out check', async () => {
+  it('reports a config that failed to load, from a real session, with its evaluated telemetry value for the opt-out check', async () => {
     const record = vi.spyOn(telemetry, 'recordSetupFailed').mockImplementation(() => undefined);
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tapsmith-mcp-setup-'));
     try {
@@ -81,7 +81,8 @@ describe('MCP setup-failure telemetry (PILOT-1633)', () => {
       expect(record).toHaveBeenCalled();
       expect(record.mock.calls[0][0]).toBeUndefined();
       expect(record.mock.calls[0][1]).toEqual({ mode: 'mcp', platform: undefined, failureKind: 'config' });
-      expect(record.mock.calls[0][2]).toEqual({ unloadedConfigPath: configPath });
+      // The config was evaluated, with no opt-out: its value decides.
+      expect(record.mock.calls[0][2]).toEqual({ unloadedConfig: { telemetry: undefined } });
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

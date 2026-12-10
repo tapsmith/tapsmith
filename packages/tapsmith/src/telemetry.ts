@@ -29,7 +29,6 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { builtinModules } from 'node:module';
 import type { TapsmithConfig } from './config.js';
 import { isRecoverableInfrastructureError } from './worker-protocol.js';
 
@@ -452,18 +451,24 @@ export class Telemetry {
    * Fire-and-forget like {@link recordRun}.
    *
    * `config` is the loaded config. When the config itself could not be
-   * loaded its `telemetry: false` cannot be read, so pass the file it failed
-   * from as `unloadedConfigPath`: the event is then sent only if that file
-   * does not mention `telemetry` at all. With neither, nothing is sent.
+   * loaded, pass instead the `telemetry` value it was evaluated with, if it
+   * got that far (a validation error records it: `evaluatedTelemetryOf`) as
+   * `unloadedConfig`: the event is then sent only if that value is absent or
+   * `true`. A config that never evaluated (a syntax error, an import that
+   * threw) has an opt-out that cannot be read, so with neither nothing is
+   * sent.
    */
   recordSetupFailed(
     config: Pick<TapsmithConfig, 'telemetry'> | undefined,
     event: TelemetrySetupFailedEvent,
-    opts: { unloadedConfigPath?: string } = {},
+    opts: { unloadedConfig?: { telemetry?: unknown } } = {},
   ): void {
     if (this._setupFailedReported) return;
     try {
-      if (!config && !configFileLeavesTelemetryOn(opts.unloadedConfigPath)) return;
+      if (!config) {
+        const evaluated = opts.unloadedConfig?.telemetry;
+        if (!opts.unloadedConfig || (evaluated !== undefined && evaluated !== true)) return;
+      }
       if (!this.isEnabled(config)) return;
       this._setupFailedReported = true;
       // The run may have failed before its entry point printed the
@@ -881,73 +886,32 @@ export function classifyFailure(err: unknown): FailureKind {
   return fallback ?? 'user_code';
 }
 
-/** How many files {@link configFileLeavesTelemetryOn} reads before giving up (and treating the config as opted out). */
-const MAX_CONFIG_FILES_SCANNED = 50;
-const CONFIG_EXTENSIONS = ['', '.ts', '.mts', '.cts', '.js', '.mjs', '.cjs', '/index.ts', '/index.js'];
-/** `import … from '…'`, `export … from '…'`, `import('…')`, `require('…')`. */
-const MODULE_SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"]([^'"]+)['"]/g;
+
+/**
+ * {@link classifyFailure} for a run's setup, with the category of the setup
+ * step it failed in as the fallback: an error nothing recognises during the
+ * device setup is a `device` failure, since the steps with their own category
+ * (daemon and agent `infrastructure`, install and launch `app_launch`, config)
+ * mark their errors. A JavaScript programming error (`TypeError` and the like,
+ * a bug) stays `user_code`.
+ */
+export function classifySetupFailure(err: unknown, fallback: FailureKind | undefined): FailureKind {
+  const kind = classifyFailure(err);
+  if (kind !== 'user_code' || !fallback) return kind;
+  const programmingError = err instanceof TypeError || err instanceof ReferenceError
+    || err instanceof RangeError || err instanceof SyntaxError;
+  return programmingError ? kind : fallback;
+}
 
 /**
  * {@link classifyFailure}, but `undefined` for `user_code`: for passing a
  * category across a process boundary as a tag, where an error nothing
- * recognised must say nothing, so the receiving side's wrapper (a parallel
+ * recognises must say nothing, so the receiving side's wrapper (a parallel
  * run's "No worker could start", `app_launch`) still decides.
  */
 export function knownFailureKind(err: unknown): FailureKind | undefined {
   const kind = classifyFailure(err);
   return kind === 'user_code' ? undefined : kind;
-}
-
-/**
- * Whether a config file that could not be loaded can be assumed not to opt
- * out, read as text since it cannot be evaluated: neither it nor any local
- * file it imports may mention `telemetry`, and it may import no package but
- * `tapsmith` and Node's own modules (a shared config package could hold the
- * opt-out). Anything unreadable or unresolvable counts as opted out.
- */
-function configFileLeavesTelemetryOn(configPath: string | undefined): boolean {
-  if (!configPath) return false;
-  const pending = [path.resolve(configPath)];
-  const seen = new Set<string>();
-  try {
-    while (pending.length > 0) {
-      const file = pending.pop()!;
-      if (seen.has(file)) continue;
-      if (seen.size >= MAX_CONFIG_FILES_SCANNED) return false;
-      seen.add(file);
-      const text = fs.readFileSync(file, 'utf-8');
-      if (/telemetry/i.test(text)) return false;
-      for (const match of text.matchAll(MODULE_SPECIFIER)) {
-        const specifier = match[1]!;
-        if (specifier.startsWith('.') || path.isAbsolute(specifier)) {
-          const resolved = resolveLocalModule(path.resolve(path.dirname(file), specifier));
-          if (!resolved) return false;
-          pending.push(resolved);
-        } else if (!isTapsmithOrBuiltin(specifier)) {
-          return false;
-        }
-      }
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function resolveLocalModule(base: string): string | undefined {
-  // `./base.js` in TypeScript source names `./base.ts`.
-  const stem = base.replace(/\.(?:[mc]?js)$/, '');
-  for (const candidate of [base, ...CONFIG_EXTENSIONS.map((ext) => stem + ext)]) {
-    try {
-      if (fs.statSync(candidate).isFile()) return candidate;
-    } catch { /* try the next */ }
-  }
-  return undefined;
-}
-
-function isTapsmithOrBuiltin(specifier: string): boolean {
-  if (specifier === 'tapsmith' || specifier.startsWith('tapsmith/')) return true;
-  return specifier.startsWith('node:') || builtinModules.includes(specifier.split('/')[0]!);
 }
 
 // ─── Process-wide client ───

@@ -92,10 +92,12 @@ describe('tapsmith test reports a setup failure (PILOT-1633)', () => {
     expect(events.find((e) => e.event === 'tapsmith setup failed')?.properties).toMatchObject({ mode: 'test-parallel' });
   }, 90_000);
 
-  it('sends nothing when the unloadable config mentions telemetry (its opt-out cannot be read)', () => {
-    const { events, status } = runTest('export default { telemetry: false, workers: "two" };\n');
-    expect(status).toBe(1);
-    expect(events).toEqual([]);
+  it('sends nothing when the failing config opts out, or never evaluated so its opt-out cannot be read', () => {
+    for (const config of ['export default { telemetry: false, workers: "two" };\n', 'export default { workers: ;\n']) {
+      const { events, status } = runTest(config);
+      expect(status).toBe(1);
+      expect(events).toEqual([]);
+    }
   }, 90_000);
 
   it('sends nothing when telemetry is off in the environment', () => {
@@ -114,6 +116,18 @@ describe('tapsmith test reports a setup failure (PILOT-1633)', () => {
       expect(failed).toHaveLength(1);
       expect(failed[0].properties).toMatchObject({ mode, platform: 'android', failure_kind: 'device' });
     }
+  }, 120_000);
+
+  it('reports a device-setup failure nothing marks (an emulator that cannot be launched) as a device failure', () => {
+    if (process.platform === 'win32') return;
+    const env = noDeviceEnv();
+    const { events, status } = runTest(
+      "export default { platform: 'android', package: 'com.example.app', avd: 'Pixel_Typo', launchEmulators: true };\n",
+      ['--workers', '1'],
+      env,
+    );
+    expect(status).toBe(1);
+    expect(events.find((e) => e.event === 'tapsmith setup failed')?.properties).toMatchObject({ mode: 'test', failure_kind: 'device' });
   }, 120_000);
 
   it('reports a project with no config file as a config failure, printing the notice once', () => {

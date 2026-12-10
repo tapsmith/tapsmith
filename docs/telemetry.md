@@ -94,7 +94,7 @@ A test stopped by the user (UI mode's or the MCP server's stop) counts as failed
 | `platform` | `"ios"` | `android` or `ios`. Absent when the failure came before a platform was known (a config that would not load). |
 | `failure_kind` | `"device"` | The failure category (below). |
 
-When the config file itself fails to load, its `telemetry: false` cannot be read. The event is then sent only if neither the file nor any local file it imports mentions `telemetry` anywhere, and it imports no package other than `tapsmith` and Node's own modules (a shared config package could hold the opt-out); anything Tapsmith cannot read counts as opted out. The environment variables and the machine-wide switch apply as always. A project with no config file at all has no config opt-out to read. If the run failed before the first-run notice was printed, the notice is printed first.
+When the config itself fails to load, the event honours the config's opt-out only as far as Tapsmith could read it: for a config that was evaluated but failed validation (an unknown key, a wrong value), it is sent only if that config's `telemetry` is absent or `true`; for one that never evaluated (a syntax error, Tapsmith not installed, an import that threw), its opt-out cannot be read, so nothing is sent. The environment variables and the machine-wide switch apply as always. A project with no config file at all has no config opt-out to read. A failure during device setup that Tapsmith does not otherwise recognise is counted as `device`.
 
 ### Failure categories
 
@@ -102,7 +102,7 @@ A failure is reduced to one word from this closed list, decided on your machine 
 
 | Category | Meaning |
 |---|---|
-| `config` | The config is invalid, will not load, or Tapsmith is not installed in the project. |
+| `config` | The config is invalid, or the project has none. |
 | `device` | An emulator did not boot or exited, a device is in use by another session, or devices could not be listed. |
 | `app_launch` | The app could not be installed or launched (or is not installed), or a parallel run's workers could not start. |
 | `infrastructure` | The agent disconnected or could not start, or the daemon was unavailable. |

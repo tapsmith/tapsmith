@@ -592,6 +592,36 @@ export function isConfigValidationError(err: unknown): err is ConfigValidationEr
   return err instanceof Error && (err as { code?: unknown }).code === 'TAPSMITH_INVALID_CONFIG';
 }
 
+// Symbol.for: the error may come from another copy of this module.
+const EVALUATED_TELEMETRY = Symbol.for('tapsmith.configTelemetry');
+
+/**
+ * Record on a validation error the `telemetry` value of the config object it
+ * was raised for. A config that fails validation never loads, so this is the
+ * only way to honour its opt-out when reporting the failure (telemetry's
+ * `tapsmith setup failed`). Returns `err`.
+ */
+function withEvaluatedTelemetry(err: unknown, raw: unknown): unknown {
+  if (isConfigValidationError(err) && !(EVALUATED_TELEMETRY in err) && isPlainObject(raw)) {
+    Object.defineProperty(err, EVALUATED_TELEMETRY, {
+      value: { value: (raw as { telemetry?: unknown }).telemetry },
+      enumerable: false,
+      configurable: true,
+    });
+  }
+  return err;
+}
+
+/**
+ * The `telemetry` value of the config a validation error was raised for, when
+ * the config was evaluated far enough to have one; `undefined` when it never
+ * was (a syntax error, an import that threw, no config object at all).
+ */
+export function evaluatedTelemetryOf(err: unknown): { value: unknown } | undefined {
+  if (!isConfigValidationError(err)) return undefined;
+  return (err as unknown as Record<symbol, { value: unknown } | undefined>)[EVALUATED_TELEMETRY];
+}
+
 function invalid(source: string, issue: string): ConfigValidationError {
   return new ConfigValidationError([issue], { source });
 }
@@ -613,14 +643,18 @@ function omitUndefined<T extends object>(raw: T): T {
  * Define a Tapsmith configuration. Merges the provided overrides with defaults.
  */
 export function defineConfig(overrides: Partial<TapsmithConfig> = {}): TapsmithConfig {
-  // Every problem at once, as loadConfig reports them: the per-key validators
-  // below stop at the first, and a typo'd key would only surface after it.
-  const issues = isPlainObject(overrides) ? configShapeIssues(overrides) : [];
-  if (issues.length > 0) throw new ConfigValidationError(issues);
-  const clean = omitUndefined(overrides);
-  const merged = applyConfigDefaults({ ...DEFAULT_CONFIG, ...clean }, clean);
-  withExplicitRootDir(merged, clean.rootDir !== undefined);
-  return withExplicitWorkers(merged, clean.workers !== undefined);
+  try {
+    // Every problem at once, as loadConfig reports them: the per-key validators
+    // below stop at the first, and a typo'd key would only surface after it.
+    const issues = isPlainObject(overrides) ? configShapeIssues(overrides) : [];
+    if (issues.length > 0) throw new ConfigValidationError(issues);
+    const clean = omitUndefined(overrides);
+    const merged = applyConfigDefaults({ ...DEFAULT_CONFIG, ...clean }, clean);
+    withExplicitRootDir(merged, clean.rootDir !== undefined);
+    return withExplicitWorkers(merged, clean.workers !== undefined);
+  } catch (err) {
+    throw withEvaluatedTelemetry(err, overrides);
+  }
 }
 
 function applyConfigDefaults(
@@ -1321,7 +1355,7 @@ function configFromModule(mod: Record<string, unknown>, configPath: string): Par
     );
   }
   const issues = configShapeIssues(config);
-  if (issues.length > 0) throw new ConfigValidationError(issues, { configPath });
+  if (issues.length > 0) throw withEvaluatedTelemetry(new ConfigValidationError(issues, { configPath }), config);
   return config as Partial<TapsmithConfig>;
 }
 
@@ -1331,7 +1365,9 @@ function withConfigFile(err: unknown, configPath: string): unknown {
   if (!validation) return err;
   // Raised by a config this one loads (`loadConfig` inside a config): already names its file.
   if (validation.configPath) return validation;
-  return new ConfigValidationError(validation.issues ?? [validation.message], { configPath });
+  const traced = new ConfigValidationError(validation.issues ?? [validation.message], { configPath });
+  const evaluated = evaluatedTelemetryOf(validation);
+  return evaluated ? withEvaluatedTelemetry(traced, { telemetry: evaluated.value }) : traced;
 }
 
 /**
@@ -2369,7 +2405,7 @@ async function loadConfigFile(configPath: string, root: string, options: LoadCon
         raw,
       );
     } catch (err) {
-      throw withConfigFile(err, configPath);
+      throw withEvaluatedTelemetry(withConfigFile(err, configPath), original);
     }
   } catch (err) {
     throw dependencies ? withDependencies(err, dependencies) : err;

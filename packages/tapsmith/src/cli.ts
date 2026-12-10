@@ -10,14 +10,14 @@
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import { claimBanner, printsBanner, runCli, type CliHandlers, type TestCommandArgs } from './cli-program.js';
-import { loadConfig, configPathOf, tapsmithExecCommand, normalizeGrep, resolveDeviceGroup, primaryDevicePin, pinnedDeviceSerials, deviceGroupSize, assignGroupMemberDevices, isExplicitWorkers, isTapsmithNotInstalledError, isConfigValidationError, configLoadFailureOf, configDependenciesOf, type DeviceGroupEntry, type TapsmithConfig } from './config.js';
+import { loadConfig, configPathOf, tapsmithExecCommand, normalizeGrep, resolveDeviceGroup, primaryDevicePin, pinnedDeviceSerials, deviceGroupSize, assignGroupMemberDevices, isExplicitWorkers, isTapsmithNotInstalledError, isConfigValidationError, configLoadFailureOf, configDependenciesOf, evaluatedTelemetryOf, type DeviceGroupEntry, type TapsmithConfig } from './config.js';
 import figlet from 'figlet';
 import { TapsmithGrpcClient } from './grpc-client.js';
 import { Device } from './device.js';
 import { runTestFile, loadFailureResult, collectResults, type RunDevice, type TestResult, type SuiteResult } from './runner.js';
 import { runFileWithSessionRecovery } from './file-recovery.js';
 import { runnerClaimsUnhandledRejection } from './unhandled-errors.js';
-import { telemetry, readSdkVersion, ensureSessionEnv, classifyFailure, tagFailureKind, telemetryPlatformOf, type RunMode } from './telemetry.js';
+import { telemetry, readSdkVersion, ensureSessionEnv, classifySetupFailure, tagFailureKind, telemetryPlatformOf, type FailureKind, type RunMode } from './telemetry.js';
 import { beginOutputRun } from './output-ledger.js';
 import { createReporters, ReporterDispatcher, ReporterLoadError, type FullResult } from './reporter.js';
 import { ensureSessionReady } from './session-preflight.js';
@@ -116,26 +116,27 @@ let runSetup: {
   mode: RunMode;
   config?: TapsmithConfig;
   platform?: 'android' | 'ios';
+  /** The category of the setup step under way, for an error nothing recognises (see `classifySetupFailure`). */
+  fallback?: FailureKind;
   started: boolean;
 } | undefined;
 
 /**
  * Report this run's setup failure, if it is one: the `test` command is
  * running and no file has started. Once per invocation (the client keeps
- * the count). Never throws. `config` defaults to the run's loaded config;
- * without one, the file the config failed to load from decides the opt-out.
+ * the count). Never throws. Without a loaded config, the `telemetry` value
+ * the failing config was evaluated with, if any, decides the opt-out.
  */
 function reportSetupFailure(err: unknown, platform?: 'android' | 'ios'): void {
   const setup = runSetup;
   if (!setup || setup.started) return;
   try {
-    const event = { mode: setup.mode, platform: platform ?? setup.platform, failureKind: classifyFailure(err) };
+    const event = { mode: setup.mode, platform: platform ?? setup.platform, failureKind: classifySetupFailure(err, setup.fallback) };
     if (setup.config) {
       telemetry.recordSetupFailed(setup.config, event);
     } else {
-      const unloadedConfigPath = configLoadFailureOf(err)?.configPath
-        ?? ((isConfigValidationError(err) || isTapsmithNotInstalledError(err)) ? err.configPath : undefined);
-      telemetry.recordSetupFailed(undefined, event, { unloadedConfigPath });
+      const evaluated = evaluatedTelemetryOf(err);
+      telemetry.recordSetupFailed(undefined, event, evaluated ? { unloadedConfig: { telemetry: evaluated.value } } : {});
     }
   } catch {
     // Telemetry never surfaces.
@@ -2726,6 +2727,10 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
   const zeroMatchFilterMessage = lastFailedApplied
     ? 'No tests ran: every test that failed in the last run was filtered out, or has another title now.'
     : 'No tests ran: every selected test was filtered out. Check your --grep / --grep-invert pattern (it matches against the full "describe > test" name).';
+
+  // From here the run sets its devices up: an error nothing recognises is a
+  // device failure (the daemon, agent, install and launch steps mark theirs).
+  if (runSetup) runSetup.fallback = 'device';
 
   // ─── Parallel mode ───
   // UI and watch modes handle their own execution — skip the dispatcher path.

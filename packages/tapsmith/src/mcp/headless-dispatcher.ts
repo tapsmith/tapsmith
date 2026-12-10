@@ -23,10 +23,10 @@ import { knownInstalledBuilds, rememberInstalledBuilds } from '../installed-buil
 import { knownCaptureFailures, rememberCaptureFailures } from '../capture-warnings.js';
 import { knownStaleBuildWarnings, rememberStaleBuildWarnings } from '../stale-build-warnings.js';
 import { foldBackCapabilities } from '../app-reset.js';
-import { telemetry, classifyFailure, tagFailureKind, telemetryPlatformOf, type FailureKind } from '../telemetry.js';
+import { telemetry, classifyFailure, classifySetupFailure, tagFailureKind, telemetryPlatformOf, type FailureKind } from '../telemetry.js';
 import { ensurePlatformTarget, platformTargetIsLive, type PlatformTarget } from './connection.js';
 import { beginOutputRun } from '../output-ledger.js';
-import { configLoadFailureOf, deviceGroupNames, deviceGroupSize, pinnedDeviceSerials, primaryDevicePin, resolveDeviceGroup, type TapsmithConfig } from '../config.js';
+import { evaluatedTelemetryOf, deviceGroupNames, deviceGroupSize, pinnedDeviceSerials, primaryDevicePin, resolveDeviceGroup, type TapsmithConfig } from '../config.js';
 import { deviceGroupSignature, deviceSignature } from '../project.js';
 import type {
   TestDispatcher,
@@ -1178,7 +1178,8 @@ export class HeadlessTestDispatcher implements TestDispatcher {
       // gRPC status reads in words.
       const message = startFailureMessage(err);
       this._targetErrors.set(key, message);
-      this._targetErrorKinds.set(key, classifyFailure(err));
+      // Resolving a target is the device setup: what nothing recognises is a device failure.
+      this._targetErrorKinds.set(key, classifySetupFailure(err, 'device'));
       log(`Warning: ${key === DEFAULT_PLATFORM_KEY ? 'device' : key} setup failed: ${message}`);
     }
   }
@@ -1753,9 +1754,8 @@ export class HeadlessTestDispatcher implements TestDispatcher {
       if (this._config) {
         telemetry.recordSetupFailed(this._config, event);
       } else {
-        const err = this._configLoadError as { configPath?: unknown } | null;
-        const failurePath = (configLoadFailureOf(err)?.configPath) ?? (typeof err?.configPath === 'string' ? err.configPath : undefined);
-        telemetry.recordSetupFailed(undefined, event, { unloadedConfigPath: failurePath });
+        const evaluated = evaluatedTelemetryOf(this._configLoadError);
+        telemetry.recordSetupFailed(undefined, event, evaluated ? { unloadedConfig: { telemetry: evaluated.value } } : {});
       }
     } catch {
       // Telemetry never surfaces.
