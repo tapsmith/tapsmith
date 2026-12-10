@@ -17,12 +17,16 @@ describe("device.notifications()", () => {
       await device.grantPermission(PKG, "android.permission.POST_NOTIFICATIONS")
     } else {
       // A banner needs full (not provisional) permission. The system asks
-      // once per install; answer it when it does.
+      // once per install, a moment after the request: answer it if it
+      // comes, until the app reads the permission as granted.
       await permissionsScreen.open()
       await permissionsScreen.requestNotificationsButton.tap()
       const allow = device.systemAlert().getByRole("button", { name: "Allow", exact: true })
-      if (await allow.isVisible({ timeout: 3_000 })) await allow.tap()
-      await expect(permissionsScreen.notificationStatus).toHaveText("granted")
+      const granted = permissionsScreen.notificationStatus.filter({ hasText: /^granted$/ })
+      await expect.poll(async () => {
+        if (await allow.isVisible()) await allow.tap()
+        return granted.isVisible()
+      }, { timeout: 15_000 }).toBe(true)
     }
     await notificationsScreen.open()
     await notificationsScreen.clearDeliveredButton.tap()
@@ -46,13 +50,18 @@ describe("device.notifications()", () => {
     await expect(togglesScreen.headerTitle).toBeVisible()
   })
 
-  test("finds a notification in the notification list once its banner has gone", async ({ device, togglesScreen }) => {
+  test("finds a notification in the notification list once its banner has gone", async ({ device, platform, togglesScreen }) => {
     await device.sendToBackground()
     await device.sendPush({ title: "Order shipped", body: "Arrives Friday", data: { url: "/toggles" } })
 
-    // iOS shows a banner for about 5 s; Android posts this one to the shade only.
     const notification = device.notifications().getByText("Order shipped")
-    await expect(notification).toBeHidden({ timeout: 15_000 })
+    if (platform === "ios") {
+      // iOS shows a banner over the home screen for about 5 s, then only
+      // Notification Center has it. (Android posts this one, on no channel
+      // of high importance, to the shade only.)
+      await expect(notification).toBeVisible()
+      await expect(notification).toBeHidden({ timeout: 15_000 })
+    }
 
     await device.openNotifications()
     await expect(notification).toBeVisible()
