@@ -130,6 +130,17 @@ describe('tapsmith test reports a setup failure (PILOT-1633)', () => {
     expect(events.find((e) => e.event === 'tapsmith setup failed')?.properties).toMatchObject({ mode: 'test', failure_kind: 'device' });
   }, 120_000);
 
+  it('reports a test file that fails to load, with the platform of the project it belongs to', () => {
+    fs.writeFileSync(path.join(tmpDir, 'tests', 'broken.test.ts'), 'export const x = ;\n');
+    const { events, status } = runTest(
+      "export default { projects: [{ name: 'ios-sim', use: { platform: 'ios', simulator: 'iPhone 16', package: 'com.example.app' } }] };\n",
+    );
+    expect(status).toBe(1);
+    const failed = events.filter((e) => e.event === 'tapsmith setup failed');
+    expect(failed).toHaveLength(1);
+    expect(failed[0].properties).toMatchObject({ mode: 'test', platform: 'ios', failure_kind: 'user_code' });
+  }, 90_000);
+
   it('reports a project with no config file as a config failure, printing the notice once', () => {
     fs.rmSync(path.join(tmpDir, 'tapsmith.config.mjs'), { force: true });
     const base: NodeJS.ProcessEnv = { ...process.env };

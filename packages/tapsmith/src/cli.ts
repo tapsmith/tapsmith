@@ -2560,7 +2560,10 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
     });
     console.error(red(`No tests ran: ${fileCount} test file${fileCount === 1 ? '' : 's'} failed to load.`));
     // Nothing ran: a setup failure, categorised by the first file's error.
-    reportSetupFailure(loadFailures[0]!.error, telemetryPlatformOf(config));
+    // The platform of the project the file belongs to: a config may set it only in its projects.
+    const failedFile = loadFailures[0]!;
+    const owner = projects.find((p) => failedFile.filePath && p.testFiles.includes(failedFile.filePath));
+    reportSetupFailure(failedFile.error, telemetryPlatformOf(owner?.effectiveConfig ?? config));
     await telemetry.flush();
     process.exit(1);
   }
