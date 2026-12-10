@@ -32,6 +32,7 @@ import {
   type DaemonLogEntry, type ResetAppRequestOptions, type ResetAppResponse } from './grpc-client.js';
 import * as nodePath from 'node:path';
 import { ElementHandle, locatorOptionsToSelector, type LocatorOptions } from './element-handle.js';
+import { LocatorScope } from './locator-scope.js';
 import type { DeviceKey, SwipeDirection } from './input-names.js';
 import type { Role } from './roles.js';
 import { withActionProgress } from './action-progress.js';
@@ -688,6 +689,31 @@ export class Device {
    */
   locator(options: LocatorOptions): ElementHandle {
     return this._handle(locatorOptionsToSelector(options));
+  }
+
+  /**
+   * Locators for the system's alert over the app, such as a permission
+   * prompt: `device.systemAlert().getByRole("button", { name: "Allow",
+   * exact: true }).tap()` answers it on iOS and Android alike.
+   *
+   * - **iOS** (simulator and device): SpringBoard's frontmost alert — a
+   *   permission prompt ("… Would Like to Send You Notifications"), an
+   *   "Open in “App”?" confirmation. The app's own locators cannot see it.
+   * - **Android**: a dialog window of another package over the app, other
+   *   than System UI's — the permission controller's runtime permission
+   *   dialog, a system error dialog. (The device's own locators match these
+   *   too on Android.)
+   *
+   * The app's own alerts (a React Native `Alert.alert`, a `UIAlertController`,
+   * an `AlertDialog`) are the app's, not the system's: use the device's
+   * locators for them. Locators built here auto-wait like any other, so
+   * `expect(device.systemAlert().getByText(/Notifications/)).toBeVisible()`
+   * waits for the alert, and `isVisible()` checks whether one is up now. On
+   * iOS a system alert's elements can be tapped and read; other actions on
+   * them (typing, swipes, long presses) are refused.
+   */
+  systemAlert(): LocatorScope {
+    return new LocatorScope((selector) => this._handle(selector), 'systemAlert');
   }
 
   /** @internal */

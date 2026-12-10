@@ -72,7 +72,21 @@ export type SelectorKind =
 export interface Selector {
   readonly kind: SelectorKind;
   readonly parent?: Selector;
+  /**
+   * Where the agent searches (PILOT-1379): absent for the app under test,
+   * `systemAlert` for the system's alert over it (`device.systemAlert()`).
+   */
+  readonly scope?: SelectorScope;
 }
+
+/**
+ * What a scoped locator searches instead of the app: `systemAlert` is the
+ * system's alert over the app (iOS: SpringBoard's frontmost alert; Android:
+ * another package's dialog window, such as the permission controller's).
+ *
+ * @internal
+ */
+export type SelectorScope = 'systemAlert';
 
 // ─── Internal helpers ───
 
@@ -81,9 +95,25 @@ export function makeSelector(kind: SelectorKind, parent?: Selector): Selector {
   return { kind, parent };
 }
 
-/** @internal — Return a new selector scoped within `parent`. */
+/** @internal — Return a new selector scoped within `parent`, searching where `parent` does. */
 export function withParent(child: Selector, parent: Selector): Selector {
-  return { kind: child.kind, parent };
+  return withScope({ kind: child.kind, parent }, parent.scope ?? child.scope);
+}
+
+/**
+ * @internal — `selector` searching `scope` (the app when undefined). A
+ * locator built inside a scope keeps it: chained getters, `filter({ has })`
+ * and `and()`/`or()` all search where their root does.
+ */
+export function withScope(selector: Selector, scope: SelectorScope | undefined): Selector {
+  if (selector.scope === scope) return selector;
+  const { scope: _drop, ...rest } = selector;
+  return scope ? { ...rest, scope } : rest;
+}
+
+/** @internal — The scope call a scoped locator's code starts with, e.g. `systemAlert().`. */
+export function scopePrefix(scope: SelectorScope | undefined): string {
+  return scope === 'systemAlert' ? 'systemAlert().' : '';
 }
 
 // ─── Proto serialization ───
@@ -156,6 +186,7 @@ export function selectorToProto(selector: Selector): Record<string, unknown> {
   if (selector.parent) {
     proto.parent = selectorToProto(selector.parent);
   }
+  if (selector.scope) proto.scope = selector.scope;
 
   return proto;
 }
@@ -174,7 +205,7 @@ function regexToProto(v: TextRegexValue): Record<string, unknown> {
  *
  * @internal
  */
-export function formatSelector(sel: Selector): string {
+export function formatSelector(sel: Selector, options?: { scope?: boolean }): string {
   let base: string;
   switch (sel.kind.type) {
     case 'role': {
@@ -206,8 +237,10 @@ export function formatSelector(sel: Selector): string {
     default: base = JSON.stringify(selectorToProto(sel)); break;
   }
   // Scoped locators chain getBy* calls: getByRole("list").getByText("Row")
-  if (sel.parent) return `${formatSelector(sel.parent)}.${base}`;
-  return base;
+  if (sel.parent) return `${formatSelector(sel.parent, options)}.${base}`;
+  // A system-alert locator starts with the call that scoped it, unless the
+  // caller renders that itself (a chained child, after its parent).
+  return (options?.scope === false ? '' : scopePrefix(sel.scope)) + base;
 }
 
 // ─── Internal builders (used by Device/ElementHandle getBy* methods) ───

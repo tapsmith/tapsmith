@@ -157,6 +157,12 @@ message Selector {
     TextRegex label_regex = 13;
   }
   Selector parent = 10;
+  // Where the selector searches (PILOT-1379). Empty: the app under test.
+  // "systemAlert": the system's alert over the app instead — on iOS
+  // SpringBoard's frontmost alert (a permission prompt), on Android a window
+  // of another package that is neither the app's nor System UI's (the
+  // permission controller's dialog). `device.systemAlert()` sets it.
+  string scope = 14;
 }
 
 // A JavaScript RegExp passed to a getBy* locator (PILOT-520). The SDK

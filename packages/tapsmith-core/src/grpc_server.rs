@@ -3549,6 +3549,12 @@ pub(crate) fn selector_to_json(selector: &proto::Selector) -> Value {
     if let Some(ref parent) = selector.parent {
         obj["parent"] = selector_to_json(parent);
     }
+    // `device.systemAlert()` (PILOT-1379): the agent searches the system's
+    // alert instead of the app. Absent for the app, so older agents' selectors
+    // are unchanged.
+    if !selector.scope.is_empty() {
+        obj["scope"] = json!(selector.scope);
+    }
 
     obj
 }
@@ -9094,6 +9100,7 @@ mod tests {
         let sel = proto::Selector {
             selector: Some(proto::selector::Selector::Text("Login".into())),
             parent: None,
+            scope: String::new(),
         };
         let j = selector_to_json(&sel);
         assert_eq!(j["text"], "Login");
@@ -9113,6 +9120,7 @@ mod tests {
                 name_regex: None,
             })),
             parent: None,
+            scope: String::new(),
         };
         let j = selector_to_json(&sel);
         assert_eq!(j["role"]["role"], "button");
@@ -9135,6 +9143,7 @@ mod tests {
                 name_regex: None,
             })),
             parent: None,
+            scope: String::new(),
         };
         let j = selector_to_json(&sel);
         assert_eq!(j["role"]["name"], "Sign In");
@@ -9156,6 +9165,7 @@ mod tests {
                 "\\Asave", true, "/^save/i",
             ))),
             parent: None,
+            scope: String::new(),
         };
         let j = selector_to_json(&sel);
         assert_eq!(
@@ -9172,6 +9182,7 @@ mod tests {
                 "name", false, "/name/",
             ))),
             parent: None,
+            scope: String::new(),
         };
         let j = selector_to_json(&sel);
         assert_eq!(
@@ -9194,6 +9205,7 @@ mod tests {
                 name_regex: Some(text_regex("save", true, "/save/i")),
             })),
             parent: None,
+            scope: String::new(),
         };
         let j = selector_to_json(&sel);
         assert_eq!(j["role"]["role"], "button");
@@ -9217,6 +9229,7 @@ mod tests {
                 name_regex: None,
             })),
             parent: None,
+            scope: String::new(),
         };
         let j = selector_to_json(&sel);
         assert_eq!(j["role"]["role"], "switch");
@@ -9232,6 +9245,7 @@ mod tests {
         let sel = proto::Selector {
             selector: Some(proto::selector::Selector::ContentDesc("Back button".into())),
             parent: None,
+            scope: String::new(),
         };
         let j = selector_to_json(&sel);
         assert_eq!(j["contentDesc"], "Back button");
@@ -9242,6 +9256,7 @@ mod tests {
         let sel = proto::Selector {
             selector: Some(proto::selector::Selector::TextContains("Welcome".into())),
             parent: None,
+            scope: String::new(),
         };
         let j = selector_to_json(&sel);
         assert_eq!(j["textContains"], "Welcome");
@@ -9252,6 +9267,7 @@ mod tests {
         let sel = proto::Selector {
             selector: Some(proto::selector::Selector::Hint("Enter email".into())),
             parent: None,
+            scope: String::new(),
         };
         let j = selector_to_json(&sel);
         assert_eq!(j["hint"], "Enter email");
@@ -9264,6 +9280,7 @@ mod tests {
                 "android.widget.Button".into(),
             )),
             parent: None,
+            scope: String::new(),
         };
         let j = selector_to_json(&sel);
         assert_eq!(j["className"], "android.widget.Button");
@@ -9274,6 +9291,7 @@ mod tests {
         let sel = proto::Selector {
             selector: Some(proto::selector::Selector::TestId("login-btn".into())),
             parent: None,
+            scope: String::new(),
         };
         let j = selector_to_json(&sel);
         assert_eq!(j["testId"], "login-btn");
@@ -9286,6 +9304,7 @@ mod tests {
                 "com.app:id/btn".into(),
             )),
             parent: None,
+            scope: String::new(),
         };
         let j = selector_to_json(&sel);
         assert_eq!(j["resourceId"], "com.app:id/btn");
@@ -9298,6 +9317,7 @@ mod tests {
                 "//button[@text='OK']".into(),
             )),
             parent: None,
+            scope: String::new(),
         };
         let j = selector_to_json(&sel);
         assert_eq!(j["xpath"], "//button[@text='OK']");
@@ -9308,9 +9328,22 @@ mod tests {
         let sel = proto::Selector {
             selector: Some(proto::selector::Selector::Label("Email".into())),
             parent: None,
+            scope: String::new(),
         };
         let j = selector_to_json(&sel);
         assert_eq!(j["label"], "Email");
+    }
+
+    #[test]
+    fn selector_to_json_passes_the_scope_only_when_set() {
+        let mut sel = proto::Selector {
+            selector: Some(proto::selector::Selector::Text("Allow".into())),
+            parent: None,
+            scope: String::new(),
+        };
+        assert!(selector_to_json(&sel).get("scope").is_none());
+        sel.scope = "systemAlert".into();
+        assert_eq!(selector_to_json(&sel)["scope"], "systemAlert");
     }
 
     #[test]
@@ -9320,10 +9353,12 @@ mod tests {
                 "com.app:id/toolbar".into(),
             )),
             parent: None,
+            scope: String::new(),
         };
         let sel = proto::Selector {
             selector: Some(proto::selector::Selector::Text("Save".into())),
             parent: Some(Box::new(parent)),
+            scope: String::new(),
         };
         let j = selector_to_json(&sel);
         assert_eq!(j["text"], "Save");
@@ -9335,6 +9370,7 @@ mod tests {
         let sel = proto::Selector {
             selector: None,
             parent: None,
+            scope: String::new(),
         };
         let j = selector_to_json(&sel);
         assert_eq!(j, json!({}));

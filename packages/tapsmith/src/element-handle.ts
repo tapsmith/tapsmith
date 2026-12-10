@@ -13,6 +13,7 @@ import {
   formatSelector,
   makeSelector,
   withParent,
+  withScope,
   _id,
   _text,
   _textContains,
@@ -1256,7 +1257,8 @@ export class ElementHandle {
    * silently ignored and the child matched across the whole screen.
    */
   private _scoped(child: Selector): ElementHandle {
-    return new ElementHandle(this._client, child, this._timeoutMs, {
+    // A child searches where its parent does (`device.systemAlert()`'s alert).
+    return new ElementHandle(this._client, withScope(child, this._selector.scope), this._timeoutMs, {
       scopeParent: this,
       traceCapture: this._options.traceCapture,
       platform: this._options.platform,
@@ -1897,7 +1899,8 @@ export class ElementHandle {
 
   /** @internal — The locator as the code that built it, for error and assertion messages. */
   _describe(): string {
-    const sel = formatSelector(this._selector);
+    // A scoped child's `systemAlert().` is already in its parent's code.
+    const sel = formatSelector(this._selector, this._options.scopeParent ? { scope: false } : undefined);
     if (this._options.andHandle) {
       const left = this._options.andSelf?._describe() ?? sel;
       const right = this._options.andHandle._describe();

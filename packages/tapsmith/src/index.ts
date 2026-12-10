@@ -23,6 +23,7 @@ export {
   type BoundingBox,
   type LocatorOptions,
 } from './element-handle.js';
+export type { LocatorScope } from './locator-scope.js';
 export type { TimeoutOptions } from './action-options.js';
 export type { SwipeDirection, DeviceKey } from './input-names.js';
 export type { Role, NativeRole } from './roles.js';
