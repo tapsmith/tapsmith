@@ -101,9 +101,13 @@ expect("a failed read of an alert that is up, or a bad selector, is an error, no
        !SystemAlertScope.isNoAlert(AgentError.internalError("Reading the system alert failed after retries: timeout"))
            && !SystemAlertScope.isNoAlert(AgentError.invalidSelector("bad pattern"))
            && !SystemAlertScope.isNoAlert(AgentError.elementNotFound("No element matched")))
-expect("the refusal names the command and what does work",
-       SystemAlertScope.refusal(method: "typeText").contains("typeText")
+expect("the refusal names the SDK call and what does work",
+       SystemAlertScope.refusal(method: "typeText").hasPrefix("type() does not work")
            && SystemAlertScope.refusal(method: "typeText").contains("tap()"))
+expect("the refusal names screenshot() for an element screenshot",
+       SystemAlertScope.refusal(method: "elementScreenshot").hasPrefix("screenshot() does not work"))
+expect("a command with no SDK name keeps its own",
+       SystemAlertScope.refusal(method: "touchDown").hasPrefix("touchDown does not work"))
 
 do {
     var queue = SystemAlertEvents(capacity: 3)

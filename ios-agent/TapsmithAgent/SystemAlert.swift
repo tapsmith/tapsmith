@@ -131,8 +131,18 @@ enum SystemAlertScope {
     }
 
     /// The error for a command that does not work on a system alert's element.
+    /// The SDK call an agent command comes from, as the user wrote it.
+    static let sdkNames: [String: String] = [
+        "typeText": "type()", "clearText": "clear()", "elementScreenshot": "screenshot()",
+        "doubleTap": "doubleTap()", "longPress": "longPress()", "scroll": "scroll()",
+        "scrollStepFind": "scrollIntoView()", "scrollStepPoints": "scrollIntoView()",
+        "dragAndDrop": "dragTo()", "swipe": "swipe()", "pinchZoom": "pinchIn()/pinchOut()",
+        "focus": "focus()", "blur": "blur()", "selectOption": "selectOption()",
+        "highlight": "highlight()",
+    ]
+
     static func refusal(method: String) -> String {
-        "\(method) does not work on a system alert's elements (device.systemAlert()): " +
+        "\(sdkNames[method] ?? method) does not work on a system alert's elements (device.systemAlert()): " +
             "they can be found, read and asserted on, and tapped with tap()."
     }
 }

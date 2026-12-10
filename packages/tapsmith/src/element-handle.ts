@@ -53,6 +53,7 @@ import {
   SYSTEM_ALERT_BUDGET_MS,
   systemAlertHint,
   systemAlertScopeMissHint,
+  systemAlertApostropheNote,
   withinBudget,
 } from './locator-miss-hint.js';
 import { ANDROID_EDIT_TEXT_CLASSES, elementAccessibleName } from './accessible-name.js';
@@ -1888,7 +1889,7 @@ export class ElementHandle {
     // A device.systemAlert() locator searched the alert, not the app: the
     // app's hints (near misses, the picker, an alert covering it) do not apply.
     if (this._selector.scope === 'systemAlert' && !this._options.andHandle && !this._options.orHandle) {
-      return `. ${await systemAlertScopeMissHint(this._client, this._options.platform, signal, Math.min(SYSTEM_ALERT_BUDGET_MS, budgetMs))}`;
+      return `. ${await systemAlertScopeMissHint(this._client, this._options.platform, signal, Math.min(SYSTEM_ALERT_BUDGET_MS, budgetMs))}${systemAlertApostropheNote(this._selector)}`;
     }
     // On iOS a SpringBoard alert hides the whole app from locators, so the
     // miss may be the alert's, whatever the locator. One call after the

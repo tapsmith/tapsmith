@@ -6,7 +6,7 @@
 import { describe, it, expect as vitestExpect, vi } from "vitest";
 import { expect as tapsmithExpect } from "../expect.js";
 import { Device } from "../device.js";
-import { ANDROID_HEADER_TITLE_HINT, LOCATOR_PICKER_HINT, nearMissHint, nearMissProbes, watchForDevScreens } from "../locator-miss-hint.js";
+import { ANDROID_HEADER_TITLE_HINT, LOCATOR_PICKER_HINT, nearMissHint, nearMissProbes, systemAlertApostropheNote, watchForDevScreens } from "../locator-miss-hint.js";
 import { _contentDesc, _hint, _label, _role, _text, _textContains, _testId, formatSelector, withParent } from "../selectors.js";
 import type { ElementHandle } from "../element-handle.js";
 import type { ElementInfo, EvaluateSelectorsResponse, GetSystemAlertResponse, TapsmithGrpcClient } from "../grpc-client.js";
@@ -747,5 +747,18 @@ describe("a not-found error from device.systemAlert() (PILOT-1379)", () => {
         + "device.systemAlert() searches only a dialog of another app or of the system over the app, such as a permission dialog, and none matched.",
     );
     vitestExpect(getSystemAlert).not.toHaveBeenCalled();
+  });
+});
+
+describe("systemAlertApostropheNote", () => {
+  it("points out the system's \u2019 when the locator holds a straight apostrophe", () => {
+    const note = systemAlertApostropheNote(_role("button", { name: "Don't Allow", exact: true }));
+    vitestExpect(note).toContain("\u2019");
+    vitestExpect(note).toContain("/^don.t allow$/i");
+  });
+
+  it("says nothing when the locator has no straight apostrophe", () => {
+    vitestExpect(systemAlertApostropheNote(_role("button", { name: "Don\u2019t Allow", exact: true }))).toBe("");
+    vitestExpect(systemAlertApostropheNote(_text("Allow"))).toBe("");
   });
 });

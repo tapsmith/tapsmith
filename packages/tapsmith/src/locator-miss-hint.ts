@@ -419,6 +419,23 @@ function describeAlert(alert: GetSystemAlertResponse): string {
  * which alert is up (asked of the agent within `budgetMs`), or that none is;
  * on Android, or when the device cannot say, what the scope searches.
  */
+/**
+ * The system spells apostrophes in its dialogs' labels as ’ (U+2019, as in
+ * "Don’t Allow"), which a straight ' never matches. Said only when the
+ * locator's strings hold a straight apostrophe.
+ */
+export function systemAlertApostropheNote(selector: unknown): string {
+  const strings: string[] = [];
+  const walk = (v: unknown): void => {
+    if (typeof v === 'string') strings.push(v);
+    else if (v && typeof v === 'object') for (const x of Object.values(v)) walk(x);
+  };
+  walk(selector);
+  if (!strings.some((v) => v.includes("'"))) return '';
+  return ' The system writes apostrophes in its labels as \u2019 (as in "Don\u2019t Allow"), which a straight \' does not match:'
+    + ' type \u2019, or use a RegExp such as /^don.t allow$/i.';
+}
+
 export async function systemAlertScopeMissHint(
   client: SystemAlertReader,
   platform: string | undefined,
