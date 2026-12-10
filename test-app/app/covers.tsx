@@ -49,10 +49,13 @@ export default function CoversScreen() {
     setKeypadLoading(false)
     setTyped("")
   }, [resetEpoch])
-  useEffect(() => () => {
-    clearTimeout(hideTimer.current)
-    clearTimeout(keypadTimer.current)
-  }, [])
+  useEffect(
+    () => () => {
+      clearTimeout(hideTimer.current)
+      clearTimeout(keypadTimer.current)
+    },
+    [],
+  )
 
   const loadBriefly = () => {
     setLoading(true)
@@ -156,7 +159,9 @@ export default function CoversScreen() {
           accessibilityRole="button"
           accessibilityLabel={keypadLoading ? "Stop keypad loading" : "Keep keypad loading"}
         >
-          <Text style={styles.smallButtonText}>{keypadLoading ? "Stop keypad loading" : "Keep keypad loading"}</Text>
+          <Text style={styles.smallButtonText}>
+            {keypadLoading ? "Stop keypad loading" : "Keep keypad loading"}
+          </Text>
         </TouchableOpacity>
       </View>
       <Text testID="keypad-typed" style={styles.counts}>{`typed=${typed}`}</Text>
