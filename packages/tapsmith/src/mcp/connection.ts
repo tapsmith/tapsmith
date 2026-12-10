@@ -222,9 +222,9 @@ export async function ensureConnected(device?: string): Promise<TapsmithGrpcClie
   if (_connections.length === 0) {
     // Why, in the tool result: few MCP clients show the server's stderr,
     // where these reasons used to be the only place they appeared (PILOT-463).
-    throw new Error(_discoveryFailures.length > 0
+    throw tagFailureKind(new Error(_discoveryFailures.length > 0
       ? withDetail('No Tapsmith daemon is available', _discoveryFailures.flatMap((m) => m.split('\n')))
-      : 'No Tapsmith daemon is available: the session closed while one was starting.');
+      : 'No Tapsmith daemon is available: the session closed while one was starting.'), 'infrastructure');
   }
 
   _ready = true;
