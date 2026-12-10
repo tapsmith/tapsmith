@@ -33,6 +33,15 @@ describe('apnsPayload()', () => {
   });
 });
 
+describe('apnsPayload() with an own __proto__ key', () => {
+  it('keeps it as data instead of changing the prototype', () => {
+    const ios = JSON.parse('{"__proto__":{"orderId":"42"}}') as Record<string, unknown>;
+    const payload = apnsPayload({ title: 'Hi', ios });
+    expect(Object.keys(payload)).toContain('__proto__');
+    expect(Object.getOwnPropertyDescriptor(payload, '__proto__')?.value).toEqual({ orderId: '42' });
+  });
+});
+
 describe('fcmExtras()', () => {
   it('builds a notification message: gcm.n.* keys, metadata and data', () => {
     const extras = fcmExtras({ title: 'Order shipped', body: 'Arrives Friday', data: { orderId: '42' } }, 'm-1', 1_700_000_000_000);

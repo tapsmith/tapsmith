@@ -512,7 +512,7 @@ If the tap fails, the test ends before it awaits `responsePromise`, and the wait
 
 ## Testing push notifications
 
-[`device.sendPush()`](api-reference.md#devicesendpushpackagename-string-notification-pushnotification-promisevoid) makes a push arrive without a backend, on iOS simulators and Android emulators. Grant the permission the app needs first, then send and assert what the app does with it:
+[`device.sendPush()`](api-reference.md#devicesendpushpackagename-string-notification-pushnotification-promisevoid) makes a push arrive without a backend, on iOS simulators and Android emulators. Grant the permission the app needs first, then send and assert what the app does with it. On iOS, a data-only push (no `title` or `body`) also needs the `remote-notification` entry in the app's `UIBackgroundModes`:
 
 ```typescript
 import { test, expect } from "tapsmith";

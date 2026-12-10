@@ -155,6 +155,14 @@ pub fn broadcast_delivered(out: &str) -> bool {
     out.contains("Broadcast completed") && !out.contains("Exception")
 }
 
+/// An adb call that could not finish is not evidence that the app or the
+/// device lacks a capability, so it is reported as the failure it is.
+fn probe_failed(what: &str, err: &dyn std::fmt::Display) -> PushError {
+    PushError::BroadcastFailed {
+        output: format!("could not {what}: {err}"),
+    }
+}
+
 /// Send the FCM message `extras` to `package` on `serial`.
 pub async fn send_fcm_message(
     serial: &str,
@@ -169,17 +177,23 @@ pub async fn send_fcm_message(
     let receivers = adb::shell_lenient(serial, &query_receivers_command(package))
         .await
         .map(|out| parse_receivers(&out))
-        .unwrap_or_default();
+        .map_err(|e| probe_failed("look up the app's push receiver", &e))?;
     if receivers.is_empty() {
         return Err(PushError::NoFcmReceiver {
             package: package.to_string(),
         });
     }
-    let id_out = adb::shell_lenient(serial, "id").await.unwrap_or_default();
+    let id_out = adb::shell_lenient(serial, "id")
+        .await
+        .map_err(|e| probe_failed("check whether adb runs as root", &e))?;
     let su_out = if id_out.contains("uid=0(") {
         None
     } else {
-        adb::shell_lenient(serial, "su 0 id 2>&1").await.ok()
+        Some(
+            adb::shell_lenient(serial, "su 0 id 2>&1")
+                .await
+                .map_err(|e| probe_failed("check for `su`", &e))?,
+        )
     };
     let Some(prefix) = root_prefix(&id_out, su_out.as_deref()) else {
         return Err(PushError::NoRoot {
