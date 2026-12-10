@@ -4,7 +4,7 @@ import { Check, X, Type, Clock, Play, ExternalLink, MoveHorizontal, ArrowUpDown,
 import type { AnyTraceEvent, ActionTraceEvent, AssertionTraceEvent, GroupTraceEvent, NetworkCaptureRoute, TraceDeviceInfo, TraceMetadata } from '../../trace/types.js';
 import type { InFlightAction } from '../types.js';
 import { deviceTagStyle } from './device-frames.js';
-import { parseSelectorParts, selectorPartsCode, selectorValueCode } from './selector-parts.js';
+import { parseSelectorParts, selectorPartsCode, selectorScopeCode, selectorValueCode } from './selector-parts.js';
 import type { SelectorParts } from './selector-parts.js';
 
 interface Props {
@@ -99,7 +99,7 @@ function parseSelectorString(sel: string | undefined): string {
 export function SelectorCall({ parts }: { parts: SelectorParts }) {
   return (
     <>
-      {parts.parent && <><SelectorCall parts={parts.parent} />.</>}
+      {parts.parent ? <><SelectorCall parts={parts.parent} />.</> : selectorScopeCode(parts) && <><span class="sel-fn">systemAlert</span>().</>}
       <span class="sel-fn">{parts.fn}</span>(<SelectorCallArgs parts={parts} />)
     </>
   );

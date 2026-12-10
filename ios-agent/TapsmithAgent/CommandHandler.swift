@@ -2502,7 +2502,8 @@ class CommandHandler {
 
     private func dispatch(method: String, params: [String: Any]) throws -> [String: Any] {
         // `device.systemAlert()`'s locators search SpringBoard, not the app.
-        if SystemAlertScope.isScoped(params) {
+        // A trace capture's element lookup is scoped below.
+        if SystemAlertScope.isScoped(params) && method != "captureTraceState" {
             return try dispatchSystemAlert(method: method, params: params)
         }
         switch method {
@@ -3309,7 +3310,11 @@ class CommandHandler {
             var result: [String: Any] = ["success": true]
             let wantScreenshot = params["screenshot"] as? Bool ?? false
             let wantHierarchy = params["hierarchy"] as? Bool ?? false
-            let hasSelector = SelectorParser.hasSelector(params)
+            // A device.systemAlert() locator's element is in SpringBoard's
+            // alert, looked up on its own below; the app's snapshot is only
+            // for the hierarchy then.
+            let alertSelector = SystemAlertScope.isScoped(params) ? SelectorParser.parse(params) : nil
+            let hasSelector = alertSelector == nil && SelectorParser.hasSelector(params)
 
             // Take one shared snapshot for hierarchy + element lookup.
             var snapshot: XCUIElementSnapshot?
@@ -3342,6 +3347,14 @@ class CommandHandler {
                 let selector = SelectorParser.parse(params)
                 if let snapshot = snapshot,
                    let element = try? snapshotFinder.findElement(selector, fromSnapshot: snapshot) {
+                    result["elementFound"] = true
+                    result["element"] = element.toDict()
+                } else {
+                    result["elementFound"] = false
+                }
+            }
+            if let alertSelector {
+                if let element = try? systemAlertFinder.findElement(alertSelector) {
                     result["elementFound"] = true
                     result["element"] = element.toDict()
                 } else {

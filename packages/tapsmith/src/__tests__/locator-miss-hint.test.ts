@@ -504,7 +504,8 @@ describe("a not-found error names a system alert covering the app (iOS)", () => 
   } as GetSystemAlertResponse;
   const COVERING = 'A system alert is covering the app: "Open in “priya-app”?" (buttons: Cancel, Open). ' +
     "Locators only see the app under test, so nothing behind the alert can be found, tapped or typed into " +
-    "until it is closed: close it on the device, or tap one of its buttons with device.tapXY().";
+    "until it is closed: answer it with " +
+    'device.systemAlert().getByRole("button", { name: "Cancel", exact: true }).tap(), or close it on the device.';
 
   function alertClient(alert: () => Promise<GetSystemAlertResponse>) {
     const { client, evaluateSelectors } = missingClient();
@@ -703,5 +704,48 @@ describe("nearMissHint() never gets in the way of the error", () => {
       }),
     }, sel);
     vitestExpect(hint).toContain('getByText("Go") (1 element)');
+  });
+});
+
+describe("a not-found error from device.systemAlert() (PILOT-1379)", () => {
+  const NOTIFS = {
+    requestId: "a", present: true, title: "“Example” Would Like to Send You Notifications", buttons: ["Don’t Allow", "Allow"],
+  } as GetSystemAlertResponse;
+
+  function scopedClient(alert: () => Promise<GetSystemAlertResponse>) {
+    const { client, evaluateSelectors } = missingClient();
+    const getSystemAlert = vi.fn(alert);
+    (client as unknown as { getSystemAlert: typeof getSystemAlert }).getSystemAlert = getSystemAlert;
+    return { client, evaluateSelectors, getSystemAlert };
+  }
+
+  it("names the alert that is up and its buttons, not the app's near misses", async () => {
+    const { client, evaluateSelectors } = scopedClient(async () => NOTIFS);
+    const d = new Device(client, { platform: "ios", timeout: 50 });
+    vitestExpect(await err(d.systemAlert().getByRole("button", { name: "OK", exact: true }).tap())).toBe(
+      'Element systemAlert().getByRole("button", { name: "OK", exact: true }) was not found after waiting 50ms. '
+        + 'The system alert up now is "“Example” Would Like to Send You Notifications" (buttons: Don’t Allow, Allow).',
+    );
+    // Probes would search the app, not the alert.
+    vitestExpect(evaluateSelectors).not.toHaveBeenCalled();
+  });
+
+  it("says when no alert is up", async () => {
+    const { client } = scopedClient(async () => ({ requestId: "a", present: false, title: "", buttons: [] }));
+    const d = new Device(client, { platform: "ios", timeout: 50 });
+    vitestExpect(await err(d.systemAlert().getByText("Allow").find())).toBe(
+      'Element systemAlert().getByText("Allow") was not found after waiting 50ms. '
+        + "No system alert is up: device.systemAlert() searches only an alert the system shows over the app, such as a permission prompt.",
+    );
+  });
+
+  it("on Android, says what the scope searches", async () => {
+    const { client, getSystemAlert } = scopedClient(async () => NOTIFS);
+    const d = new Device(client, { platform: "android", timeout: 50 });
+    vitestExpect(await err(d.systemAlert().getByText("Allow").find())).toBe(
+      'Element systemAlert().getByText("Allow") was not found after waiting 50ms. '
+        + "device.systemAlert() searches only a dialog of another app or of the system over the app, such as a permission dialog, and none matched.",
+    );
+    vitestExpect(getSystemAlert).not.toHaveBeenCalled();
   });
 });

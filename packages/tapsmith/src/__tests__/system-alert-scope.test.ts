@@ -8,6 +8,8 @@ import { ElementHandle } from '../element-handle.js';
 import { LocatorScope } from '../locator-scope.js';
 import { _role, _text, formatSelector, selectorToProto, withParent, withScope, type Selector } from '../selectors.js';
 import type { ElementInfo, FindElementsResponse, TapsmithGrpcClient } from '../grpc-client.js';
+import { parseSelectorParts, selectorPartsCode } from '../trace-viewer/components/selector-parts.js';
+import { locatorStringError } from '../trace-viewer/components/selector-matching.js';
 
 function info(overrides: Partial<ElementInfo> = {}): ElementInfo {
   return {
@@ -85,3 +87,17 @@ describe('a system-alert scope', () => {
     expect(tapSel.scope).toBe('systemAlert');
   });
 });
+
+describe('a system-alert locator in the trace viewer', () => {
+  it('reads as the code that built it in the action list', () => {
+    const sel = withScope(_role('button', { name: 'Allow', exact: true }), 'systemAlert');
+    expect(selectorPartsCode(parseSelectorParts(JSON.stringify(selectorToProto(sel)))!))
+      .toBe('systemAlert().getByRole("button", { name: "Allow", exact: true })');
+  });
+
+  it('is not matched against the app\'s recorded hierarchy in the playground', () => {
+    expect(locatorStringError('device.systemAlert().getByText("Allow")')).toMatch(/system's alert/);
+    expect(locatorStringError('device.getByText("Allow")')).toBeNull();
+  });
+});
+

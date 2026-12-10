@@ -162,6 +162,11 @@ function getterOptions(
  *   locator matched more than was asked for.
  */
 export function locatorStringError(input: string): string | null {
+  // device.systemAlert() (PILOT-1379) searches the system's alert, which a
+  // recorded app hierarchy does not hold.
+  if (/^(?:device\.)?systemAlert\(\s*\)/.test(normalizeLocatorString(input))) {
+    return 'device.systemAlert() locators search the system\'s alert over the app, which this hierarchy of the app does not hold';
+  }
   const chain = parseChain(normalizeLocatorString(input));
   if (!chain) return null;
   const call = matchBaseCall(chain.base);
