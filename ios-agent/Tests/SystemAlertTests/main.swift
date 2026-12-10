@@ -88,11 +88,12 @@ expect("so is an element id the alert's finder handed out",
 expect("the app's selectors and ids are not",
        !SystemAlertScope.isScoped(["text": "Allow"]) && !SystemAlertScope.isScoped(["elementId": "abc"])
            && !SystemAlertScope.isScoped(["scope": "", "text": "Allow"]))
-expect("finds and taps work on a system alert's elements",
-       ["findElement", "findElements", "tap", "resolveActionPoint"].allSatisfy(SystemAlertScope.supports))
-expect("typing, gestures and screenshots of its elements are refused",
-       !["typeText", "longPress", "doubleTap", "swipe", "scroll", "elementScreenshot", "dragAndDrop"]
-           .contains(where: SystemAlertScope.supports))
+expect("no alert up reads as no match",
+       SystemAlertScope.isNoAlert(AgentError.elementNotFound(SystemAlertScope.noAlertMessage)))
+expect("a failed read of an alert that is up, or a bad selector, is an error, not \"no alert\"",
+       !SystemAlertScope.isNoAlert(AgentError.internalError("Reading the system alert failed after retries: timeout"))
+           && !SystemAlertScope.isNoAlert(AgentError.invalidSelector("bad pattern"))
+           && !SystemAlertScope.isNoAlert(AgentError.elementNotFound("No element matched")))
 expect("the refusal names the command and what does work",
        SystemAlertScope.refusal(method: "typeText").contains("typeText")
            && SystemAlertScope.refusal(method: "typeText").contains("tap()"))

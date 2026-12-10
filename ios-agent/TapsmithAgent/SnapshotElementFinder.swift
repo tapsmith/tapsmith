@@ -692,25 +692,45 @@ class SnapshotElementFinder {
         throw AgentError.elementNotFound(msg)
     }
 
-    /// The snapshot of a scoped finder's root, once: a root that is not there
-    /// (no system alert is up) is "not found" at once, not retried.
+    /// The snapshot of a scoped finder's root. A root that is not there (no
+    /// system alert is up) is "not found" at once, not retried; a snapshot of
+    /// a root that is there but fails or comes back empty is tried again as
+    /// the app's is (SnapshotRetry), and its failure is an error, never "no
+    /// alert": an alert that is up must not read as gone.
     private func takeScopedSnapshot(_ root: XCUIElement) throws -> XCUIElementSnapshot {
-        var snapshot: XCUIElementSnapshot?
-        var failure: Error?
-        let exception = ObjCExceptionCatcher.catchException {
-            guard root.exists else { return }
-            do { snapshot = try root.snapshot() } catch { failure = error }
-        }
-        guard let snapshot, !snapshot.dictionaryRepresentation.isEmpty else {
-            if let failure { NSLog("[TapsmithSnapshot] scoped snapshot failed: \(failure)") }
-            if let exception { NSLog("[TapsmithSnapshot] scoped snapshot raised: \(exception.localizedDescription)") }
-            throw AgentError.elementNotFound(SystemAlertScope.noAlertMessage)
-        }
-        lock.lock()
-        lastSnapshot = snapshot
-        lastSnapshotPredatesTurn = false
-        lock.unlock()
-        return snapshot
+        let retry = SnapshotRetry(
+            deadline: commandDeadline,
+            attemptCost: AccessibilityTimeout.seconds + 0.5
+        )
+        var failedAttempts = 0
+        var lastProblem = "an empty snapshot"
+        repeat {
+            var present = false
+            var snapshot: XCUIElementSnapshot?
+            var failure: Error?
+            let exception = ObjCExceptionCatcher.catchException {
+                present = root.exists
+                guard present else { return }
+                do { snapshot = try root.snapshot() } catch { failure = error }
+            }
+            if exception == nil, !present {
+                throw AgentError.elementNotFound(SystemAlertScope.noAlertMessage)
+            }
+            if let snapshot, !snapshot.dictionaryRepresentation.isEmpty {
+                lock.lock()
+                lastSnapshot = snapshot
+                lastSnapshotPredatesTurn = false
+                lock.unlock()
+                return snapshot
+            }
+            if let exception { lastProblem = exception.localizedDescription }
+            else if let failure { lastProblem = "\(failure)" }
+            NSLog("[TapsmithSnapshot] scoped snapshot failed: \(lastProblem)")
+            failedAttempts += 1
+            guard retry.shouldRetry(failedAttempts: failedAttempts, now: Date()) else { break }
+            Thread.sleep(forTimeInterval: SnapshotRetry.pause)
+        } while true
+        throw AgentError.internalError("Reading the system alert failed after retries: \(lastProblem)")
     }
 
     /// The last snapshot taken, for a scroll step's "did the list move"

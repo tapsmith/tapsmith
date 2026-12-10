@@ -8,12 +8,14 @@
 
 import {
   type Selector,
+  type SelectorScope,
   type RoleLocatorOptions,
   selectorToProto,
   formatSelector,
   makeSelector,
   withParent,
   withScope,
+  scopePrefix,
   _id,
   _text,
   _textContains,
@@ -622,8 +624,17 @@ interface StrictCandidate {
  * The locators that may single out one resolved element, best first. Which of
  * them really resolves to it alone is for the agent to say
  * ({@link verifiedStrictSuggestions}); unchecked, the first is listed.
+ * Inside a scope (`device.systemAlert()`), each is built in that scope: the
+ * same locator on the device would search the app, not the alert.
  */
-function strictCandidatesFor(el: ElementInfo): StrictCandidate[] {
+function strictCandidatesFor(el: ElementInfo, scope?: SelectorScope): StrictCandidate[] {
+  const candidates = deviceCandidatesFor(el);
+  if (!scope) return candidates;
+  const prefix = `device.${scopePrefix(scope)}`;
+  return candidates.map((c) => ({ ...c, code: prefix + c.code.slice('device.'.length), selector: withScope(c.selector, scope) }));
+}
+
+function deviceCandidatesFor(el: ElementInfo): StrictCandidate[] {
   const candidates: StrictCandidate[] = [];
   // getByTestId matches the whole resource-id — an RN testID. A native
   // package-qualified id ("com.pkg:id/foo") is often shared by every row of a
@@ -740,10 +751,11 @@ export async function verifiedStrictSuggestions(
   elements: ElementInfo[],
   signal?: AbortSignal,
   budgetMs = NEAR_MISS_BUDGET_MS,
+  scope?: SelectorScope,
 ): Promise<((el: ElementInfo) => string | undefined) | undefined> {
   if (typeof client.evaluateSelectors !== 'function' || budgetMs <= 0) return undefined;
   const shown = elements.slice(0, STRICT_ERROR_MAX_ELEMENTS);
-  const perElement = new Map(shown.map((el) => [el, strictCandidatesFor(el)]));
+  const perElement = new Map(shown.map((el) => [el, strictCandidatesFor(el, scope)]));
   const codes: string[] = [];
   const selectorOf = new Map<string, Selector>();
   for (const candidates of perElement.values()) {
@@ -763,7 +775,7 @@ export async function verifiedStrictSuggestions(
     matchesOf.set(code, result.errorMessage ? undefined : collapseSameTargetDuplicates(result.elements ?? []));
   });
   return (el) => {
-    for (const c of perElement.get(el) ?? strictCandidatesFor(el)) {
+    for (const c of perElement.get(el) ?? strictCandidatesFor(el, scope)) {
       let matches = matchesOf.get(c.code);
       if (!matches) continue;
       if (c.hasText) matches = matches.filter((m) => c.hasText!.test(m.text));
@@ -1805,9 +1817,10 @@ export class ElementHandle {
    */
   async _strictModeViolation(elements: ElementInfo[]): Promise<StrictModeViolationError> {
     const signal = this._client._getAbortSignal?.();
+    const scope = this._selector.scope;
     const verified = this._options.uncheckedStrictAka
       ? undefined
-      : await verifiedStrictSuggestions(this._client, elements, signal);
+      : await verifiedStrictSuggestions(this._client, elements, signal, undefined, scope);
     // A stop during the check is the run's stop, not this locator's error.
     throwIfAborted(signal);
     const description = this._describe();
@@ -1815,7 +1828,7 @@ export class ElementHandle {
     const failing = `device.${description}`;
     const suggest = verified
       ? (el: ElementInfo) => { const aka = verified(el); return aka === failing ? undefined : aka; }
-      : (el: ElementInfo) => strictCandidatesFor(el).find((c) => c.code !== failing)?.code;
+      : (el: ElementInfo) => strictCandidatesFor(el, scope).find((c) => c.code !== failing)?.code;
     return buildStrictModeViolationError(description, elements, { suggest, alreadyExact: this._alreadyExact() });
   }
 

@@ -3,18 +3,55 @@
  * locator. On iOS a permission prompt is SpringBoard's, which the app's own
  * locators cannot see; on Android it is the permission controller's dialog.
  * The same line answers it on both.
+ *
+ * On iOS, resetting the permission needs the simulator's UDID on the host
+ * (`TAPSMITH_IOS_UDID`, set by the iOS E2E workflow), so that test is skipped
+ * without it.
  */
+import { execFileSync } from "node:child_process"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { describe, expect, test } from "../fixtures.js"
 
 const PKG = "dev.tapsmith.testapp"
+const UDID = process.env.TAPSMITH_IOS_UDID
+
+/**
+ * Makes the simulator ask about notifications again. iOS keeps the answer
+ * until the app is uninstalled: clearing the app's data resets only the
+ * privacy permissions `simctl privacy` covers, which notifications are not.
+ * So reinstall the installed build, copied out first.
+ */
+function reinstallOnSimulator(udid: string): void {
+  const xcrun = (...args: string[]) =>
+    execFileSync("xcrun", ["simctl", ...args], { encoding: "utf8", timeout: 60_000 }).trim()
+  const dir = mkdtempSync(join(tmpdir(), "tapsmith-system-alert-"))
+  try {
+    const installed = xcrun("get_app_container", udid, PKG, "app")
+    const copy = join(dir, "App.app")
+    execFileSync("cp", ["-R", installed, copy], { timeout: 60_000 })
+    xcrun("uninstall", udid, PKG)
+    xcrun("install", udid, copy)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
 
 describe("device.systemAlert()", () => {
-  // clearAppData reinstalls the app on a simulator, which takes a while on a busy runner.
+  // Reinstalling the app takes a while on a busy runner.
   test.use({ timeout: 120_000 })
 
   test("answers the notification permission prompt by its button's name", async ({ device, permissionsScreen }) => {
-    // Clearing the app's data resets its permissions, so the system asks again.
-    await device.clearAppData(PKG)
+    // Reset the app's notification permission, so the system asks again on every attempt.
+    if (device.platform === "ios") {
+      test.skip(!UDID, "needs TAPSMITH_IOS_UDID to reset the notification permission from the host")
+      await device.terminateApp(PKG)
+      reinstallOnSimulator(UDID as string)
+    } else {
+      // pm clear resets Android's runtime permission grants.
+      await device.clearAppData(PKG)
+    }
     await device.launchApp(PKG)
     await permissionsScreen.open()
     await permissionsScreen.requestNotificationsButton.tap()

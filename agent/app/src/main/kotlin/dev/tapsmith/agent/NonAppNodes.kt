@@ -83,12 +83,21 @@ internal object NonAppNodes {
     const val SYSTEM_ALERT_SCOPE = "systemAlert"
 
     /**
+     * The packages whose windows are the system's own dialogs: the permission
+     * controller's runtime permission dialog (AOSP's and Google's), and the
+     * framework's (`android`: an app-not-responding or crash dialog).
+     */
+    val SYSTEM_DIALOG_PACKAGES: Set<String> =
+        setOf("com.google.android.permissioncontroller", "com.android.permissioncontroller", "android")
+
+    /**
      * Whether `device.systemAlert()`'s locators search a window of [type]
      * whose root belongs to [packageName] (read only when it decides): a
      * window over the app that is neither the app's, System UI's, nor one no
      * locator searches ([excluded]) — the permission controller's runtime
      * permission dialog, a system error dialog. With no known app under test
-     * ([targetPackage] null) every other package's window is.
+     * ([targetPackage] null) "not the app's" can't be told, so only the
+     * system's own dialogs ([SYSTEM_DIALOG_PACKAGES]) are.
      */
     fun isSystemAlertWindow(
         type: Int,
@@ -99,6 +108,7 @@ internal object NonAppNodes {
         if (excluded) return false
         if (type != AccessibilityWindowInfo.TYPE_APPLICATION && type != AccessibilityWindowInfo.TYPE_SYSTEM) return false
         val pkg = packageName()?.toString() ?: return false
+        if (targetPackage.isNullOrEmpty()) return pkg in SYSTEM_DIALOG_PACKAGES
         return pkg != SYSTEM_UI_PACKAGE && pkg != targetPackage
     }
 

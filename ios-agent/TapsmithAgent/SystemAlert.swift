@@ -111,20 +111,16 @@ enum SystemAlertScope {
         return false
     }
 
-    /// The commands that work on a system alert's elements: finding them
-    /// (every reader and assertion) and tapping them. An alert offers
-    /// buttons; the agent's other gestures, typing and element screenshots
-    /// plan against the app's own tree, so they are refused.
-    private static let supported: Set<String> = [
-        "findElement", "findElements", "evaluateSelectors", "tap", "resolveActionPoint", "waitForElement",
-    ]
-
-    static func supports(_ method: String) -> Bool {
-        supported.contains(method)
-    }
-
     /// The not-found message when no system alert is up to search.
     static let noAlertMessage = "No system alert is up (device.systemAlert() found no alert over the app)"
+
+    /// Whether `error` is the alert finder's "no system alert is up", which
+    /// a search reads as no match; any other error (a failed read, an
+    /// invalid selector) is the search's error.
+    static func isNoAlert(_ error: Error) -> Bool {
+        if case AgentError.elementNotFound(let message) = error { return message == noAlertMessage }
+        return false
+    }
 
     /// The error for a command that does not work on a system alert's element.
     static func refusal(method: String) -> String {

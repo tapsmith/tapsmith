@@ -845,8 +845,14 @@ class CommandHandler {
             let timeout = (params["timeout"] as? NSNumber)?.int64Value ?? 10000
             return try findSystemAlertElement(SelectorParser.parse(params), timeoutMs: timeout).toDict()
         case "findElements":
-            // No alert up: nothing matches.
-            let elements = (try? systemAlertFinder.findElements(SelectorParser.parse(params))) ?? []
+            // No alert up: nothing matches. A failed read is an error, so
+            // an alert that is up never reads as gone.
+            let elements: [ElementInfo]
+            do {
+                elements = try systemAlertFinder.findElements(SelectorParser.parse(params))
+            } catch where SystemAlertScope.isNoAlert(error) {
+                elements = []
+            }
             return ["elements": elements.map { $0.toDict() }]
         case "tap":
             try tapSystemAlertElement(params)
@@ -875,8 +881,10 @@ class CommandHandler {
         while true {
             do {
                 return try systemAlertFinder.findElement(selector)
-            } catch {
-                guard Date().addingTimeInterval(0.2) < deadline else { throw error }
+            } catch let error as AgentError {
+                // Only "not there yet" is waited out: an invalid selector or
+                // a failed read is the answer now.
+                guard case .elementNotFound = error, Date().addingTimeInterval(0.2) < deadline else { throw error }
                 Thread.sleep(forTimeInterval: 0.2)
             }
         }
@@ -2631,13 +2639,23 @@ class CommandHandler {
             // findElements uses; a failing selector fails only its entry.
             let raw = params["selectors"] as? [[String: Any]] ?? []
             let selectors = raw.map { SelectorParser.parse($0) }
-            var results = try snapshotFinder.evaluateSelectors(selectors.filter { !$0.searchesSystemAlert })
+            let appSelectors = selectors.filter { !$0.searchesSystemAlert }
+            var results = appSelectors.isEmpty ? [] : try snapshotFinder.evaluateSelectors(appSelectors)
             // `device.systemAlert()` locators, in their places: against the
-            // alert's own snapshot, none matching when no alert is up.
+            // alert's own snapshot, none matching when no alert is up, and
+            // each failing with the read when it fails.
             if selectors.contains(where: \.searchesSystemAlert) {
-                let alertResults = (try? systemAlertFinder.evaluateSelectors(selectors.filter(\.searchesSystemAlert)))
+                let alertSelectors = selectors.filter(\.searchesSystemAlert)
+                let alertResults: [Result<[ElementInfo], Error>]
+                do {
+                    alertResults = try systemAlertFinder.evaluateSelectors(alertSelectors)
+                } catch where SystemAlertScope.isNoAlert(error) {
+                    alertResults = alertSelectors.map { _ in .success([]) }
+                } catch {
+                    alertResults = alertSelectors.map { _ in .failure(error) }
+                }
                 var app = results.makeIterator()
-                var alert = (alertResults ?? []).makeIterator()
+                var alert = alertResults.makeIterator()
                 results = selectors.map { selector in
                     selector.searchesSystemAlert ? (alert.next() ?? .success([])) : (app.next() ?? .success([]))
                 }

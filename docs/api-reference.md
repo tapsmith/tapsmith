@@ -175,7 +175,7 @@ await device.systemAlert().getByRole("button", { name: "Allow", exact: true }).t
 What it searches:
 
 - **iOS** (simulator and physical device): the alert SpringBoard shows over the app, such as a permission prompt ("“My App” Would Like to Send You Notifications") or an "Open in “My App”?" confirmation. The app's own locators cannot see these alerts, so `device.getByRole("button", { name: "Allow" })` does not find their buttons.
-- **Android**: a dialog window of another package over the app, such as the permission controller's runtime permission dialog or a system error dialog. System UI's windows (the notification shade, the status and navigation bars), the keyboard and the app's own windows are left out. On Android, the device's own locators find these dialogs too.
+- **Android**: the windows of other packages on screen, such as the permission controller's runtime permission dialog or a system error dialog (and another app's screen, if one is in front). System UI's windows (the notification shade, the status and navigation bars), the keyboard and the app's own windows are left out. Without a `package` in the config, Tapsmith can't tell the app's windows from others, so only the system's own dialogs are searched: the permission dialog and the system's crash and not-responding dialogs. On Android, the device's own locators find these dialogs too.
 
 The app's own alerts are not system alerts: a React Native `Alert.alert()`, a `UIAlertController` or an `AlertDialog` belongs to the app, and the device's locators find it.
 

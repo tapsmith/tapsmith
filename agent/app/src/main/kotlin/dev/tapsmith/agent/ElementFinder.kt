@@ -224,14 +224,20 @@ class ElementFinder(
     private val warnedSites: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     companion object {
-        /** A window-id set holding every id, so a find searches nothing ([nonSystemAlertWindowIds] when the window list can't be read). */
-        private val ALL_WINDOWS: Set<Int> =
+        /**
+         * The excluded-window set of a find that searches only the windows
+         * [allowed]: every other id is in it, so a window the find did not
+         * read as allowed (one that opened after the window list was read)
+         * is not searched. Iteration is not supported: it is only asked
+         * whether an id is in it.
+         */
+        internal fun searchOnly(allowed: Set<Int>): Set<Int> =
             object : AbstractSet<Int>() {
                 override val size: Int get() = 0
 
                 override fun iterator(): Iterator<Int> = emptyList<Int>().iterator()
 
-                override fun contains(element: Int): Boolean = true
+                override fun contains(element: Int): Boolean = element !in allowed
             }
 
         /** Private UiObject2 members the snapshot reader uses (PILOT-539). */
@@ -1100,22 +1106,25 @@ class ElementFinder(
         if (selector.searchesSystemAlert) nonSystemAlertWindowIds() else nonAppWindowIds()
 
     /**
-     * The ids of every window but the system alert's
-     * ([NonAppNodes.isSystemAlertWindow]), for `device.systemAlert()`'s
-     * locators (PILOT-1379). Read once per find. If the window list can't be
-     * read nothing is searched (every window id is unknown, so an
-     * impossible id set: the find matches nothing rather than the app).
+     * The windows `device.systemAlert()`'s locators do not search
+     * (PILOT-1379): all but the ones read as the system alert's
+     * ([NonAppNodes.isSystemAlertWindow]), once per find. It fails closed: a
+     * window that opens between this read and the walk, or every window
+     * when the list can't be read, is not searched, so the find matches
+     * nothing rather than the app.
      */
     private fun nonSystemAlertWindowIds(): Set<Int> =
         try {
             val excluded = nonAppWindowIds()
-            instrumentation.uiAutomation.windows
-                .filterNot { window ->
-                    NonAppNodes.isSystemAlertWindow(window.type, window.id in excluded, targetPackage) { rootPackageOf(window) }
-                }.mapTo(HashSet()) { it.id }
+            searchOnly(
+                instrumentation.uiAutomation.windows
+                    .filter { window ->
+                        NonAppNodes.isSystemAlertWindow(window.type, window.id in excluded, targetPackage) { rootPackageOf(window) }
+                    }.mapTo(HashSet()) { it.id },
+            )
         } catch (e: Exception) {
             warnOnce("nonSystemAlertWindowIds", e)
-            ALL_WINDOWS
+            searchOnly(emptySet())
         }
 
     /**

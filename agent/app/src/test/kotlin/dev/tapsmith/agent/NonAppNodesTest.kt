@@ -110,7 +110,21 @@ class NonAppNodesTest {
     }
 
     @Test
-    fun `without a known app, any other package's dialog still is`() {
+    fun `without a known app, only the system's own dialogs are`() {
         assertEquals(true, alertWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "com.google.android.permissioncontroller", target = null))
+        assertEquals(true, alertWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "android", target = null))
+        // The app on screen, whichever it is, is not.
+        assertEquals(false, alertWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "com.example.app", target = null))
+        assertEquals(false, alertWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "com.example.app", target = ""))
+    }
+
+    @Test
+    fun `a scoped find searches only the windows read as the alert's`() {
+        val search = ElementFinder.searchOnly(setOf(7))
+        assertEquals(false, 7 in search)
+        // Any other window is not searched, one read before the walk's included.
+        assertEquals(true, 3 in search)
+        assertEquals(true, 42 in search)
+        assertEquals(true, 1 in ElementFinder.searchOnly(emptySet()))
     }
 }

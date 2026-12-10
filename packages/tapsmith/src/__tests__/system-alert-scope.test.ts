@@ -88,6 +88,40 @@ describe('a system-alert scope', () => {
   });
 });
 
+describe('a strict-mode error from a system-alert locator', () => {
+  const allow = info({ elementId: 'a', text: 'Allow', contentDescription: 'Allow', bounds: { left: 200, top: 400, right: 300, bottom: 440 } });
+  const dontAllow = info({ elementId: 'd', text: 'Don’t Allow', contentDescription: 'Don’t Allow', bounds: { left: 90, top: 400, right: 190, bottom: 440 } });
+
+  function strictClient(evaluateSelectors: ReturnType<typeof vi.fn>) {
+    const c = client(vi.fn(async (): Promise<FindElementsResponse> => ({ requestId: '1', elements: [allow, dontAllow], errorMessage: '' })));
+    (c as unknown as { evaluateSelectors: unknown }).evaluateSelectors = evaluateSelectors;
+    return c;
+  }
+
+  it('suggests locators in the alert, checked in the alert', async () => {
+    const evaluateSelectors = vi.fn(async (selectors: Selector[]) => ({
+      requestId: '1', errorMessage: '',
+      results: selectors.map((sel) => {
+        const name = sel.kind.type === 'role' ? sel.kind.value.name : sel.kind.type === 'text' ? sel.kind.value : '';
+        return { errorMessage: '', elements: [allow, dontAllow].filter((el) => el.text === name) };
+      }),
+    }));
+    const c = strictClient(evaluateSelectors);
+    const error = await scope(c).getByRole('button', { name: 'Allow' }).tap().then(() => undefined, (e: Error) => e);
+    expect(error?.message).toContain('aka device.systemAlert().getByRole("button", { name: "Don’t Allow", exact: true })');
+    for (const [selectors] of evaluateSelectors.mock.calls as [Selector[]][]) {
+      for (const sel of selectors) expect(sel.scope).toBe('systemAlert');
+    }
+  });
+
+  it('suggests them in the alert when the agent cannot check them', async () => {
+    const c = strictClient(vi.fn(async () => { throw new Error('unavailable'); }));
+    const error = await scope(c).getByRole('button', { name: 'Allow' }).tap().then(() => undefined, (e: Error) => e);
+    expect(error?.message).toContain('aka device.systemAlert().getByRole("button", { name: "Don’t Allow", exact: true })');
+    expect(error?.message).not.toMatch(/aka device\.getBy/);
+  });
+});
+
 describe('a system-alert locator in the trace viewer', () => {
   it('reads as the code that built it in the action list', () => {
     const sel = withScope(_role('button', { name: 'Allow', exact: true }), 'systemAlert');
