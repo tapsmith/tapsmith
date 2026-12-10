@@ -899,15 +899,31 @@ class CommandHandler {
         } else {
             elementId = try findSystemAlertElement(SelectorParser.parse(params), timeoutMs: actionTimeoutMs(params)).elementId
         }
-        let element = try systemAlertFinder.getElement(elementId)
-        var exists = false
-        _ = ObjCExceptionCatcher.catchException { exists = element.exists }
-        guard exists else {
-            throw AgentError.elementNotFound(
-                "The system alert's element has gone stale: the alert closed or changed before it was tapped"
-            )
+        let stale = AgentError.elementNotFound(
+            "The system alert's element has gone stale: the alert closed or changed before it was tapped"
+        )
+        let failure: Error?
+        if let element = try? systemAlertFinder.getElement(elementId) {
+            var exists = false
+            _ = ObjCExceptionCatcher.catchException { exists = element.exists }
+            guard exists else { throw stale }
+            failure = ObjCExceptionCatcher.catchException { element.tap() }
+        } else if let frame = systemAlertFinder.foundFrame(elementId), !frame.isEmpty {
+            // Found by its place (`first()`, `nth()`, a role with no name):
+            // no live element is bound to it, so the touch goes to the frame
+            // it was found at, as an app element's does, while the alert is up.
+            let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+            var up = false
+            _ = ObjCExceptionCatcher.catchException { up = alert.exists }
+            guard up else { throw stale }
+            failure = ObjCExceptionCatcher.catchException {
+                alert.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: frame.midX - alert.frame.minX, dy: frame.midY - alert.frame.minY))
+                    .tap()
+            }
+        } else {
+            throw stale
         }
-        let failure = ObjCExceptionCatcher.catchException { element.tap() }
         if let failure {
             throw AgentError.actionFailed("Tapping the system alert's element failed: \(failure.localizedDescription)")
         }
@@ -3808,6 +3824,7 @@ class CommandHandler {
                 // The device may have turned part-way: what is cached about
                 // the screen is no longer known to be right.
                 snapshotFinder.invalidateScreenSize()
+                systemAlertFinder.invalidateScreenSize()
                 actionExecutor.cachedScreenSize = nil
                 throw AgentError.actionFailed("Could not turn the device to \(orientation.lowercased()): \(turnError)")
             }
@@ -3829,6 +3846,7 @@ class CommandHandler {
                 }
             )
             snapshotFinder.invalidateScreenSize()
+            systemAlertFinder.invalidateScreenSize()
             // The action executor keeps its own copy (dropdown options are
             // judged against it): drop it too, so it reads the turned screen.
             actionExecutor.cachedScreenSize = nil

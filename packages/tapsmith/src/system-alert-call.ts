@@ -1,12 +1,12 @@
 /**
  * The code that answers a system alert by button name, for the messages
- * that name an alert (PILOT-1379): a locator miss under a covering alert,
+ * that name an alert: a locator miss under a covering alert,
  * and the notice for one a test left up.
  */
 
 /**
  * The `device.systemAlert()` call that presses one of an alert's `buttons`
- * by name (PILOT-1379): its first button that is not a denial ("Don’t
+ * by name: its first button that is not a denial ("Don’t
  * Allow"), as an example. Kept in step with the iOS agent's own
  * (`SystemAlert.answerCall`).
  */

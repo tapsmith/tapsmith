@@ -415,7 +415,7 @@ function describeAlert(alert: GetSystemAlertResponse): string {
 
 /**
  * What a `device.systemAlert()` locator's not-found message says after its
- * first sentence (PILOT-1379), instead of the app's locator hints: on iOS
+ * first sentence, instead of the app's locator hints: on iOS
  * which alert is up (asked of the agent within `budgetMs`), or that none is;
  * on Android, or when the device cannot say, what the scope searches.
  */

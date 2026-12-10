@@ -16,6 +16,7 @@ import {
   withParent,
   withScope,
   scopePrefix,
+  refuseXpathInScope,
   _id,
   _text,
   _textContains,
@@ -1271,6 +1272,7 @@ export class ElementHandle {
    */
   private _scoped(child: Selector): ElementHandle {
     // A child searches where its parent does (`device.systemAlert()`'s alert).
+    refuseXpathInScope(this._selector.scope, child, 'locator()');
     return new ElementHandle(this._client, withScope(child, this._selector.scope), this._timeoutMs, {
       scopeParent: this,
       traceCapture: this._options.traceCapture,
@@ -1332,6 +1334,8 @@ export class ElementHandle {
    * in Playwright — it does not become "the second matching row".
    */
   filter(criteria: FilterOptions): ElementHandle {
+    if (criteria.has) refuseXpathInScope(this._selector.scope, criteria.has._selector, 'filter({ has })');
+    if (criteria.hasNot) refuseXpathInScope(this._selector.scope, criteria.hasNot._selector, 'filter({ hasNot })');
     if (this._options.nthIndex !== undefined) {
       return new ElementHandle(this._client, this._selector, this._timeoutMs, {
         ...this._options,

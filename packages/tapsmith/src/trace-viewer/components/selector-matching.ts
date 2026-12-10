@@ -164,7 +164,7 @@ function getterOptions(
 export function locatorStringError(input: string): string | null {
   // device.systemAlert() (PILOT-1379) searches the system's alert, which a
   // recorded app hierarchy does not hold.
-  if (/^(?:device\.)?systemAlert\(\s*\)/.test(normalizeLocatorString(input))) {
+  if (/^device\.systemAlert\(\s*\)/.test(normalizeLocatorString(input))) {
     return 'device.systemAlert() locators search the system\'s alert over the app, which this hierarchy of the app does not hold';
   }
   const chain = parseChain(normalizeLocatorString(input));
@@ -264,7 +264,7 @@ function stripStatementEnd(input: string): string {
 // element has, and the playground showed "0 matches" for an element on screen
 // (PILOT-717). Only a getter or a native `locator({ … })` follows: a bare
 // `locator("css")` is a WebView locator without its receiver.
-const DEVICE_RECEIVER_RE = /^(?:(?:this\s*\.\s*)?(?:device|page)\s*\.\s*)?(?=getBy\w|locator\(\s*\{)/;
+const DEVICE_RECEIVER_RE = /^(?:(?:this\s*\.\s*)?(?:device|page)\s*\.\s*)?(?=getBy\w|locator\(\s*\{|systemAlert\()/;
 const WEBVIEW_RECEIVER_RE = /^(?:this\s*\.\s*)?webview\s*\.\s*/;
 
 /** A locator string as the patterns below read it: no statement end, and `device.`/`webview.` receivers. */

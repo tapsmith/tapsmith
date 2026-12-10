@@ -6,7 +6,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { ElementHandle } from '../element-handle.js';
 import { LocatorScope } from '../locator-scope.js';
-import { _role, _text, formatSelector, selectorToProto, withParent, withScope, type Selector } from '../selectors.js';
+import { _role, _text, _xpath, formatSelector, selectorToProto, withParent, withScope, type Selector } from '../selectors.js';
 import type { ElementInfo, FindElementsResponse, TapsmithGrpcClient } from '../grpc-client.js';
 import { parseSelectorParts, selectorPartsCode } from '../trace-viewer/components/selector-parts.js';
 import { locatorStringError } from '../trace-viewer/components/selector-matching.js';
@@ -76,6 +76,15 @@ describe('a system-alert scope', () => {
 
   it('refuses an xpath, which only the app\'s dump can answer', () => {
     expect(() => scope(client()).locator({ xpath: '//Button' })).toThrow(/does not take an xpath/);
+    // Nor chained under one of its locators, or as a filter's child: an xpath
+    // is matched against every window, the app's behind the alert included.
+    const c = client();
+    expect(() => scope(c).getByRole('alert').locator({ xpath: '//Button' })).toThrow(/does not take an xpath/);
+    const xpathChild = new ElementHandle(c, _xpath('//Button'), 2_000);
+    expect(() => scope(c).getByRole('alert').filter({ has: xpathChild })).toThrow(/does not take an xpath/);
+    expect(() => scope(c).getByRole('alert').filter({ hasNot: xpathChild })).toThrow(/does not take an xpath/);
+    // The app's own locators still take one.
+    expect(() => new ElementHandle(c, _role('list'), 2_000).locator({ xpath: '//Button' })).not.toThrow();
   });
 
   it('taps the alert\'s button through the agent with the scoped selector', async () => {
@@ -130,7 +139,9 @@ describe('a system-alert locator in the trace viewer', () => {
   });
 
   it('is not matched against the app\'s recorded hierarchy in the playground', () => {
-    expect(locatorStringError('device.systemAlert().getByText("Allow")')).toMatch(/system's alert/);
+    for (const spelling of ['device.', '', 'this.device.', 'page.']) {
+      expect(locatorStringError(`${spelling}systemAlert().getByText("Allow")`)).toMatch(/system's alert/);
+    }
     expect(locatorStringError('device.getByText("Allow")')).toBeNull();
   });
 });

@@ -34,7 +34,7 @@ export interface SelectorParts {
   parent?: SelectorParts;
   /**
    * Where the locator searched when not the app: `systemAlert` for
-   * `device.systemAlert()` (PILOT-1379), shown as the call that scoped it.
+   * `device.systemAlert()`, shown as the call that scoped it.
    */
   scope?: string;
 }

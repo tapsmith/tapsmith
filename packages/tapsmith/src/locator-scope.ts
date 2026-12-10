@@ -1,6 +1,6 @@
 /**
- * Locators that search somewhere other than the app under test
- * (PILOT-1379): `device.systemAlert()` returns one for the system's alert.
+ * Locators that search somewhere other than the app under test:
+ * `device.systemAlert()` returns one for the system's alert.
  *
  * Like Playwright's `frameLocator()`, a scope is not a locator itself: it
  * only builds them. Each getter builds the same ElementHandle the device's
@@ -12,6 +12,7 @@
 import { type ElementHandle, locatorOptionsToSelector, type LocatorOptions } from './element-handle.js';
 import type { Role } from './roles.js';
 import {
+  refuseXpathInScope,
   _contentDesc,
   _hint,
   _label,
@@ -79,12 +80,8 @@ export class LocatorScope {
 
   /** Locate an element by native id or class name, as `device.locator()` does. XPath is refused. */
   locator(options: LocatorOptions): ElementHandle {
-    if (options.xpath !== undefined) {
-      throw new Error(
-        `${this._scope}().locator() does not take an xpath: it is matched against the app's hierarchy dump, not the system alert. ` +
-          'Use a getBy* locator, such as getByRole("button", { name: "Allow", exact: true }).',
-      );
-    }
-    return this._handle(locatorOptionsToSelector(options));
+    const selector = locatorOptionsToSelector(options);
+    refuseXpathInScope(this._scope, selector, 'locator()');
+    return this._handle(selector);
   }
 }

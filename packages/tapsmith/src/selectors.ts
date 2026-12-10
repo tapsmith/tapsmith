@@ -73,7 +73,7 @@ export interface Selector {
   readonly kind: SelectorKind;
   readonly parent?: Selector;
   /**
-   * Where the agent searches (PILOT-1379): absent for the app under test,
+   * Where the agent searches: absent for the app under test,
    * `systemAlert` for the system's alert over it (`device.systemAlert()`).
    */
   readonly scope?: SelectorScope;
@@ -114,6 +114,19 @@ export function withScope(selector: Selector, scope: SelectorScope | undefined):
 /** @internal — The scope call a scoped locator's code starts with, e.g. `systemAlert().`. */
 export function scopePrefix(scope: SelectorScope | undefined): string {
   return scope === 'systemAlert' ? 'systemAlert().' : '';
+}
+
+/**
+ * @internal — Refuse an xpath inside a scope: it is matched against the
+ * hierarchy dump of every window, not the scope, so it would find the app's
+ * elements behind the system alert.
+ */
+export function refuseXpathInScope(scope: SelectorScope | undefined, child: Selector, where: string): void {
+  if (!scope || child.kind.type !== 'xpath') return;
+  throw new Error(
+    `${where} does not take an xpath inside ${scopePrefix(scope).slice(0, -1)}: it is matched against the app's hierarchy dump, not the system alert. ` +
+      'Use a getBy* locator, such as getByRole("button", { name: "Allow", exact: true }).',
+  );
 }
 
 // ─── Proto serialization ───

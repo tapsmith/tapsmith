@@ -84,7 +84,7 @@ const NATIVE_GETTERS: Record<string, Param[]> = {
   locator: [{ type: { options: { id: 'string', xpath: 'string', className: 'string' }, atLeastOne: true } }],
 };
 
-/** `device.systemAlert()`: the scope of the system's alert (PILOT-1379). */
+/** `device.systemAlert()`: the scope of the system's alert. */
 const SYSTEM_ALERT = 'systemAlert';
 
 /** What a locator may call on `device`: its getters, and the system alert's scope. */
@@ -154,7 +154,7 @@ function fail(ctx: Pick<Context, 'source' | 'noun'>, reason: string, at?: { star
 export type Built =
   | { kind: 'device' }
   | { kind: 'webviewRoot' }
-  /** `device.systemAlert()` (PILOT-1379): a scope whose getters build native locators. */
+  /** `device.systemAlert()`: a scope whose getters build native locators. */
   | { kind: 'systemAlertRoot'; scope: LocatorScope }
   | { kind: 'native'; handle: ElementHandle }
   | { kind: 'webview'; locator: WebViewLocator };
@@ -206,7 +206,7 @@ export function canonicalSourceOf(text: string, node: Node): string {
       if (text.slice(n.start, n.end) !== root) edits.push({ start: n.start, end: n.end, text: root });
       return;
     }
-    if (expr.type === 'CallExpression' && expr.callee.type === 'Identifier' && Object.hasOwn(NATIVE_GETTERS, expr.callee.name)) {
+    if (expr.type === 'CallExpression' && expr.callee.type === 'Identifier' && Object.hasOwn(DEVICE_METHODS, expr.callee.name)) {
       edits.push({ start: expr.callee.start, end: expr.callee.start, text: 'device.' });
     }
     for (const [key, value] of Object.entries(n)) {
@@ -305,9 +305,10 @@ export function build(node: Expr, ctx: Context): Built {
     if (root === 'webview') ctx.usesWebview = true;
     return root === 'device' ? { kind: 'device' } : { kind: 'webviewRoot' };
   }
-  // A getter written without a receiver (`getByText("x")`) is a device getter.
+  // A getter written without a receiver (`getByText("x")`) is a device getter,
+  // and `systemAlert()` the device's scope, as errors and traces print them.
   if (node.type === 'CallExpression' && node.callee.type === 'Identifier' && !node.optional
-    && Object.hasOwn(NATIVE_GETTERS, node.callee.name)) {
+    && Object.hasOwn(DEVICE_METHODS, node.callee.name)) {
     return call({ kind: 'device' }, node.callee.name, node, ctx);
   }
   if (node.type === 'MemberExpression') {

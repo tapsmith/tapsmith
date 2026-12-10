@@ -199,6 +199,13 @@ describe('device.systemAlert() locators (PILOT-1379)', () => {
     expect(selectorToProto(r.handle._selector).scope).toBe('systemAlert');
   });
 
+  it('takes the spelling errors and traces print, without `device.`', async () => {
+    expect(await native('systemAlert().getByRole("button", { name: "Allow", exact: true })'))
+      .toBe('systemAlert().getByRole("button", { name: "Allow", exact: true })');
+    expect(canonicalLocatorSource('systemAlert().getByText("Allow")')).toBe('device.systemAlert().getByText("Allow")');
+    expect(canonicalLocatorSource('this.device.systemAlert().getByText("Allow")')).toBe('device.systemAlert().getByText("Allow")');
+  });
+
   it('refuses the scope alone, and arguments to it', async () => {
     await expect(evaluateLocator('device.systemAlert()', { device, webview: () => Promise.reject(new Error('no webview')) }))
       .rejects.toThrow(/names no element/);
