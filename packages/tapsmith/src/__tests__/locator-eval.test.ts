@@ -213,3 +213,18 @@ describe('device.systemAlert() locators (PILOT-1379)', () => {
       .rejects.toThrow(/expects 0 argument/);
   });
 });
+
+describe('device.notifications() locators (PILOT-1632)', () => {
+  it('builds the scoped locator a test builds', async () => {
+    expect(await native('device.notifications().getByText("New message from Ada")'))
+      .toBe('notifications().getByText("New message from Ada")');
+    const r = await evaluateLocator('device.notifications().getByText("Ada")', { device, webview: () => Promise.reject(new Error('no webview')) });
+    if (r.kind !== 'native') throw new Error('not native');
+    expect(selectorToProto(r.handle._selector).scope).toBe('notifications');
+  });
+
+  it('takes the spelling errors and traces print, without `device.`', async () => {
+    expect(await native('notifications().getByText("Ada")')).toBe('notifications().getByText("Ada")');
+    expect(canonicalLocatorSource('this.device.notifications().getByText("Ada")')).toBe('device.notifications().getByText("Ada")');
+  });
+});

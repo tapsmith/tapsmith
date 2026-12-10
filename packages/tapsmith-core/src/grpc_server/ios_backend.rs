@@ -431,8 +431,21 @@ impl DeviceBackend for IosBackend<'_> {
     }
 
     async fn open_notifications(&self, request_id: String) -> ActionResult {
-        // iOS has no notification shade — success no-op
-        Ok(TapsmithServiceImpl::success_action_response(request_id))
+        // Notification Center: the agent swipes down from the top-left
+        // corner and waits for it to show (PILOT-1632).
+        let result = self
+            .svc
+            .send_agent_command(&AgentCommand::OpenNotifications {})
+            .await;
+        self.svc.make_action_response(request_id, result).await
+    }
+
+    async fn close_notifications(&self, request_id: String) -> ActionResult {
+        let result = self
+            .svc
+            .send_agent_command(&AgentCommand::CloseNotifications {})
+            .await;
+        self.svc.make_action_response(request_id, result).await
     }
 
     async fn open_quick_settings(&self, request_id: String) -> ActionResult {

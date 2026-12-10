@@ -5574,6 +5574,17 @@ impl proto::tapsmith_service_server::TapsmithService for TapsmithServiceImpl {
     }
 
     #[instrument(skip_all, fields(request_id))]
+    async fn close_notifications(
+        &self,
+        request: Request<proto::CloseNotificationsRequest>,
+    ) -> Result<Response<proto::ActionResponse>, Status> {
+        let req = request.into_inner();
+        let request_id = Self::request_id(&req.request_id);
+
+        self.backend().await?.close_notifications(request_id).await
+    }
+
+    #[instrument(skip_all, fields(request_id))]
     async fn open_quick_settings(
         &self,
         request: Request<proto::OpenQuickSettingsRequest>,

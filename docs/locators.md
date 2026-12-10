@@ -77,11 +77,12 @@ Some of what is on the screen, and in the hierarchy the trace viewer shows, is n
 - **The software keyboard.** Its keys, its return, globe, emoji and dictation buttons, and the bar of typing predictions above it, so a *Done* button beside an open keyboard is not ambiguous with the keyboard's *Done* key. A toolbar the app shows above the keyboard (an input accessory view) is the app's, and matches.
 - **The iOS application element**, whose label is the app's name. `getByText("App")` does not match it in an app called *My App*.
 - **Android's status and navigation bars**: their clock, icons and *Back* / *Home* buttons.
+- **Android's heads-up notifications**, the banners System UI pops up over the app. Find them with [`device.notifications()`](api-reference.md#devicenotifications-locatorscope).
 - **The `@tapsmith/react-native` hooks marker** ([warm reset](warm-reset.md)), which exists only for Tapsmith to read.
 
-Other windows on Android do match: a notification shade or quick settings panel you pull down (`device.openNotifications()`), a heads-up notification, the app's own overlay windows, system dialogs, and other apps' windows the app opens, such as a permission dialog.
+Other windows on Android do match: a notification shade or quick settings panel you pull down (`device.openNotifications()`), the app's own overlay windows, system dialogs, and other apps' windows the app opens, such as a permission dialog.
 
-On iOS, the device's locators see only the app. An alert the system draws over it (a permission prompt, an "Open in “App”?" confirmation) is SpringBoard's, so they do not find it. Use [`device.systemAlert()`](api-reference.md#devicesystemalert-locatorscope) for it: `device.systemAlert().getByRole("button", { name: "Allow", exact: true }).tap()` answers a permission prompt on iOS, and Android's permission dialog too.
+On iOS, the device's locators see only the app. An alert the system draws over it (a permission prompt, an "Open in “App”?" confirmation) is SpringBoard's, so they do not find it. Use [`device.systemAlert()`](api-reference.md#devicesystemalert-locatorscope) for it: `device.systemAlert().getByRole("button", { name: "Allow", exact: true }).tap()` answers a permission prompt on iOS, and Android's permission dialog too. Notification banners and Notification Center are SpringBoard's too: use [`device.notifications()`](api-reference.md#devicenotifications-locatorscope), as in `device.notifications().getByText("New message from Ada").tap()`.
 
 XPath (`locator({ xpath })`, Android only) is the exception: it evaluates the raw hierarchy dump.
 

@@ -168,6 +168,7 @@ pub(super) trait DeviceBackend: Send + Sync {
 
     // ─── System UI ───
     async fn open_notifications(&self, request_id: String) -> ActionResult;
+    async fn close_notifications(&self, request_id: String) -> ActionResult;
     async fn open_quick_settings(&self, request_id: String) -> ActionResult;
     async fn wake(&self, request_id: String) -> ActionResult;
     async fn unlock(&self, request_id: String) -> ActionResult;

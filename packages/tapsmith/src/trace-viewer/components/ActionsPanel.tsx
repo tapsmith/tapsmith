@@ -99,7 +99,7 @@ function parseSelectorString(sel: string | undefined): string {
 export function SelectorCall({ parts }: { parts: SelectorParts }) {
   return (
     <>
-      {parts.parent ? <><SelectorCall parts={parts.parent} />.</> : selectorScopeCode(parts) && <><span class="sel-fn">systemAlert</span>().</>}
+      {parts.parent ? <><SelectorCall parts={parts.parent} />.</> : selectorScopeCode(parts) && <><span class="sel-fn">{parts.scope}</span>().</>}
       <span class="sel-fn">{parts.fn}</span>(<SelectorCallArgs parts={parts} />)
     </>
   );

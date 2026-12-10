@@ -532,13 +532,12 @@ test("a push in the foreground updates the order", async ({ device }) => {
   await expect(device.getByText("Order 42: shipped")).toBeVisible();
 });
 
-test("a push in the background posts a notification", async ({ device }) => {
+test("tapping the notification opens the order", async ({ device }) => {
   await device.sendToBackground();
-  await device.sendPush({ title: "Order shipped", body: "Arrives Friday" });
-  if (device.platform === "android") {
-    await device.openNotifications();
-    await expect(device.getByText("Order shipped")).toBeVisible();
-  }
+  await device.sendPush({ title: "Order shipped", body: "Arrives Friday", data: { orderId: "42" } });
+  await device.openNotifications();
+  await device.notifications().getByText("Order shipped").tap();
+  await expect(device.getByText("Order 42")).toBeVisible();
 });
 ```
 
@@ -548,6 +547,7 @@ A few things to know:
 - **Data.** `data` values are strings, as FCM requires. On iOS they become keys beside `aps`. If your app reads data the way Expo's push service sends it (under `body`), send that shape with `ios: { body: { ... } }`.
 - **Android needs FCM and root.** The message goes to the app's Firebase receiver the way Google Play services delivers it, which needs a Google APIs (not Google Play) emulator image.
 - **Physical iPhones** can only receive real pushes from Apple's push service, so `sendPush()` throws there.
+- **Banners and the list.** [`device.notifications()`](api-reference.md#devicenotifications-locatorscope) finds a notification on screen, as a banner or in the list `device.openNotifications()` opens (Notification Center on iOS, the shade on Android). An iOS banner goes away after about 5 seconds, and Android shows a heads-up banner only for a channel of high importance, so the list is the sure place to look. A banner needs full notification permission on iOS: provisional authorization delivers to Notification Center quietly.
 
 ## Organizing large test suites
 

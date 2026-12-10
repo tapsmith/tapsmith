@@ -34,14 +34,18 @@ export interface SelectorParts {
   parent?: SelectorParts;
   /**
    * Where the locator searched when not the app: `systemAlert` for
-   * `device.systemAlert()`, shown as the call that scoped it.
+   * `device.systemAlert()`, `notifications` for `device.notifications()`,
+   * shown as the call that scoped it.
    */
   scope?: string;
 }
 
+/** The scopes a locator can search instead of the app, by their selector `scope` and device call. */
+const SELECTOR_SCOPES = new Set(['systemAlert', 'notifications']);
+
 /** The call a scoped locator starts with (`systemAlert().`), or ''. */
 export function selectorScopeCode(parts: SelectorParts): string {
-  return parts.scope === 'systemAlert' ? 'systemAlert().' : '';
+  return parts.scope && SELECTOR_SCOPES.has(parts.scope) ? `${parts.scope}().` : '';
 }
 
 /** A raw value as it is written in code: quoted and escaped, or as is when `literal`. */
@@ -77,7 +81,7 @@ export function parseSelectorParts(sel: string | undefined): SelectorParts | nul
 function protoParts(parsed: any): SelectorParts | null {
   const leaf = leafParts(parsed);
   if (!leaf) return null;
-  if (!parsed.parent) return parsed.scope === 'systemAlert' ? { ...leaf, scope: 'systemAlert' } : leaf;
+  if (!parsed.parent) return SELECTOR_SCOPES.has(parsed.scope) ? { ...leaf, scope: parsed.scope as string } : leaf;
   const parent = protoParts(parsed.parent);
   return parent ? { ...leaf, parent } : null;
 }

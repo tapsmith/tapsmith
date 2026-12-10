@@ -455,6 +455,20 @@ export async function systemAlertScopeMissHint(
   return `The system alert up now is ${describeAlert(alert)}.`;
 }
 
+/**
+ * What a `device.notifications()` locator's not-found message says after its
+ * first sentence, instead of the app's locator hints: what the scope
+ * searches, and that an iOS banner does not stay.
+ */
+export function notificationsScopeMissHint(platform: string | undefined): string {
+  const list = platform === 'ios' ? 'Notification Center' : platform === 'android' ? 'the notification shade' : 'the notification list';
+  const banner = platform === 'android' ? 'a heads-up notification' : 'a notification banner';
+  return `device.notifications() searches ${banner} on screen and, once device.openNotifications() has opened it, ${list}, and none matched.`
+    + (platform === 'android'
+      ? ' A notification pops up as a heads-up notification only on a channel of high importance; otherwise open the shade to find it.'
+      : ' An iOS banner goes away after about 5 seconds: tap it as soon as it shows, or open Notification Center to find it.');
+}
+
 /** Per device client: whether its session's build loads its JavaScript from Metro (see {@link watchForDevScreens}). */
 const devScreenChecks = new WeakMap<object, () => boolean>();
 

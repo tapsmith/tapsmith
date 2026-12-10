@@ -74,7 +74,8 @@ export interface Selector {
   readonly parent?: Selector;
   /**
    * Where the agent searches: absent for the app under test,
-   * `systemAlert` for the system's alert over it (`device.systemAlert()`).
+   * `systemAlert` for the system's alert over it (`device.systemAlert()`),
+   * `notifications` for the system's notifications (`device.notifications()`).
    */
   readonly scope?: SelectorScope;
 }
@@ -82,11 +83,20 @@ export interface Selector {
 /**
  * What a scoped locator searches instead of the app: `systemAlert` is the
  * system's alert over the app (iOS: SpringBoard's frontmost alert; Android:
- * another package's dialog window, such as the permission controller's).
+ * another package's dialog window, such as the permission controller's);
+ * `notifications` is the system's notification UI (iOS: SpringBoard's
+ * banners and Notification Center; Android: System UI's heads-up
+ * notifications and notification shade).
  *
  * @internal
  */
-export type SelectorScope = 'systemAlert';
+export type SelectorScope = 'systemAlert' | 'notifications';
+
+/** @internal — What each scope searches, as messages name it. */
+export const SCOPE_DESCRIPTIONS: Readonly<Record<SelectorScope, string>> = {
+  systemAlert: 'the system alert',
+  notifications: 'the system\'s notifications',
+};
 
 // ─── Internal helpers ───
 
@@ -115,7 +125,7 @@ export function withScope(selector: Selector, scope: SelectorScope | undefined):
 
 /** @internal — The scope call a scoped locator's code starts with, e.g. `systemAlert().`. */
 export function scopePrefix(scope: SelectorScope | undefined): string {
-  return scope === 'systemAlert' ? 'systemAlert().' : '';
+  return scope ? `${scope}().` : '';
 }
 
 /**
@@ -126,8 +136,10 @@ export function scopePrefix(scope: SelectorScope | undefined): string {
 export function refuseXpathInScope(scope: SelectorScope | undefined, child: Selector, where: string): void {
   if (!scope || child.kind.type !== 'xpath') return;
   throw new Error(
-    `${where} does not take an xpath inside ${scopePrefix(scope).slice(0, -1)}: it is matched against the app's hierarchy dump, not the system alert. ` +
-      'Use a getBy* locator, such as getByRole("button", { name: "Allow", exact: true }).',
+    `${where} does not take an xpath inside ${scopePrefix(scope).slice(0, -1)}: it is matched against the app's hierarchy dump, not ${SCOPE_DESCRIPTIONS[scope]}. ` +
+      (scope === 'notifications'
+        ? 'Use a getBy* locator, such as getByText("New message from Ada").'
+        : 'Use a getBy* locator, such as getByRole("button", { name: "Allow", exact: true }).'),
   );
 }
 

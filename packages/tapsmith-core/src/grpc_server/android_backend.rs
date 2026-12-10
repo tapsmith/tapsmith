@@ -309,6 +309,12 @@ impl DeviceBackend for AndroidBackend<'_> {
             .await
     }
 
+    async fn close_notifications(&self, request_id: String) -> ActionResult {
+        self.svc
+            .adb_action(request_id, "cmd statusbar collapse")
+            .await
+    }
+
     async fn open_quick_settings(&self, request_id: String) -> ActionResult {
         self.svc
             .adb_action(request_id, "cmd statusbar expand-settings")

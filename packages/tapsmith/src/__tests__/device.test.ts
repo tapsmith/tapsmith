@@ -61,6 +61,7 @@ function makeMockClient(overrides: Partial<TapsmithGrpcClient> = {}): TapsmithGr
     isKeyboardShown: vi.fn(async () => ({ requestId: '1', shown: false })),
     hideKeyboard: vi.fn(async () => successResponse()),
     openNotifications: vi.fn(async () => successResponse()),
+    closeNotifications: vi.fn(async () => successResponse()),
     sendPush: vi.fn(async () => successResponse()),
     openQuickSettings: vi.fn(async () => successResponse()),
     setColorScheme: vi.fn(async () => successResponse()),
@@ -1512,6 +1513,24 @@ describe('Device trace screenshots', () => {
   it('stays silent when the daemon could not be asked', async () => {
     const events = await pressHomeTraced(vi.fn(async () => { throw new Error('14 UNAVAILABLE'); }));
     expect(events).toHaveLength(0);
+  });
+});
+
+describe('Device.closeNotifications()', () => {
+  it('delegates to client.closeNotifications', async () => {
+    const closeNotifications = vi.fn(async () => successResponse());
+    const client = makeMockClient({ closeNotifications });
+    const device = new Device(client);
+    await device.closeNotifications();
+    expect(closeNotifications).toHaveBeenCalled();
+  });
+});
+
+describe('Device.notifications()', () => {
+  it('builds locators that search the notifications', () => {
+    const device = new Device(makeMockClient());
+    expect(device.notifications().getByText('Ada')._selector.scope).toBe('notifications');
+    expect(device.systemAlert().getByText('Ada')._selector.scope).toBe('systemAlert');
   });
 });
 
