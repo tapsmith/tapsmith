@@ -13,6 +13,7 @@ import {
   tagFailureKind,
   carryFailureKind,
   FAILURE_KINDS,
+  telemetryPlatformOf,
   isAllowedEndpoint,
   TELEMETRY_DOCS_URL,
   type TelemetryPayload,
@@ -1012,5 +1013,14 @@ describe('Telemetry.recordSetupFailed() (PILOT-1633)', () => {
     const t = make({ fetchFn: (async () => { throw new Error('offline'); }) as unknown as typeof fetch });
     expect(() => t.recordSetupFailed({}, { mode: 'test', failureKind: 'device' })).not.toThrow();
     await expect(t.flush()).resolves.toBeUndefined();
+  });
+});
+
+describe('telemetryPlatformOf() (PILOT-1633)', () => {
+  it('uses platform, else iOS for an iOS-only field, else Android', () => {
+    expect(telemetryPlatformOf({ platform: 'ios' })).toBe('ios');
+    expect(telemetryPlatformOf({ platform: 'android', app: 'x.app' })).toBe('android');
+    expect(telemetryPlatformOf({ simulator: 'iPhone 16' })).toBe('ios');
+    expect(telemetryPlatformOf({})).toBe('android');
   });
 });

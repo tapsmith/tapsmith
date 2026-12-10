@@ -47,11 +47,11 @@ prints every event to stderr, prefixed `[telemetry]`, and sends nothing. It is t
 
 ## What is collected
 
-One event is sent when a **test-file run finishes** (`tapsmith run`), plus a one-off `tapsmith install` event the first time a machine creates its anonymous id. When a file is retried after an infrastructure failure (agent disconnect, daemon unavailable) on the paths that retry — the CLI, parallel workers, and UI mode — only the final attempt is reported; the discarded attempt is not counted, so a recovered file still yields one event. Watch mode and the MCP server run a file once and report that single run even when it hit an infrastructure error. Treat the events as a sample of activity, not an exact file count. Events go to [PostHog](https://posthog.com), hosted in its EU region, as a standard PostHog capture envelope:
+One event is sent when a **test-file run finishes** (`tapsmith run`), one when a **run fails before its first test file** (`tapsmith setup failed`), plus a one-off `tapsmith install` event the first time a machine creates its anonymous id. When a file is retried after an infrastructure failure (agent disconnect, daemon unavailable) on the paths that retry — the CLI, parallel workers, and UI mode — only the final attempt is reported; the discarded attempt is not counted, so a recovered file still yields one event. Watch mode and the MCP server run a file once and report that single run even when it hit an infrastructure error. Treat the events as a sample of activity, not an exact file count. Events go to [PostHog](https://posthog.com), hosted in its EU region, as a standard PostHog capture envelope:
 
 | Field | Example | Why |
 |---|---|---|
-| `event` | `"tapsmith run"` or `"tapsmith install"` | Distinguish first installs from ongoing use. |
+| `event` | `"tapsmith run"`, `"tapsmith setup failed"` or `"tapsmith install"` | Distinguish first installs, ongoing use, and runs that never got going. |
 | `distinct_id` | `"7f3c…"` | A random UUID stored in `~/.tapsmith/telemetry.json`. Not derived from your machine, user, or project. Lets runs from one machine be counted once. |
 | `timestamp` | `"2026-09-10T14:03:11.412Z"` | When the event happened. |
 | `api_key` | `"phc_…"` | The Tapsmith PostHog project token. Public by design, like every PostHog client key; it can write events, never read them. |
@@ -80,6 +80,38 @@ Every event's `properties` carry:
 | `devices` | `1` | Size of the device group the file ran on (`use.devices`). |
 | `tests` / `passed` / `failed` / `skipped` | `12` / `11` / `1` / `0` | Counts only. |
 | `duration_ms` | `48211` | How long the file took. |
+| `failure_kind` | `"app_launch"` | The most common failure category (below) among the file's failed tests. Absent when nothing failed. |
+| `failure_kinds` | `["app_launch", "locator"]` | Every distinct failure category in the file, sorted. Absent when nothing failed. |
+| `hook_failed` | `true` | Whether a `beforeAll`, `beforeEach`, `afterEach` or `afterAll` hook of the file failed, which separates "the setup is broken" from "the tests are wrong". |
+
+A test stopped by the user (UI mode's or the MCP server's stop) counts as failed but has no category: a stop is not a failure of the test.
+
+`tapsmith setup failed` is sent at most once per invocation, when a run ends before its first test file: a config that will not load, no device, an emulator that will not boot, a daemon or agent that will not start. The CLI sends it for `tapsmith test` in every mode (including `--workers N`, `--ui` and `--watch`), and the MCP server sends it when a `tapsmith_run_tests` request could not get any file started in a session where none has run yet. It adds:
+
+| Property | Example | Why |
+|---|---|---|
+| `mode` | `"ui"` | The run path, as for `tapsmith run`. |
+| `platform` | `"ios"` | `android` or `ios`. Absent when the failure came before a platform was known (a config that would not load). |
+| `failure_kind` | `"device"` | The failure category (below). |
+
+When the config file itself fails to load, its `telemetry: false` cannot be read. The event is then sent only if the file does not mention `telemetry` anywhere; the environment variables and the machine-wide switch apply as always. If the run failed before the first-run notice was printed, the notice is printed first.
+
+### Failure categories
+
+A failure is reduced to one word from this closed list, decided by the kind of error (Tapsmith's own error types and its list of infrastructure-failure signatures), never by its text. The message, stack, locator and error class name never leave your machine; anything Tapsmith does not recognise, including your own error types, is `user_code`.
+
+| Category | Meaning |
+|---|---|
+| `config` | The config is invalid, will not load, or Tapsmith is not installed in the project. |
+| `device` | An emulator did not boot or exited, a device is in use by another session, or devices could not be listed. |
+| `app_launch` | The app could not be installed or launched (or is not installed), or a parallel run's workers could not start. |
+| `infrastructure` | The agent disconnected or could not start, or the daemon was unavailable. |
+| `dialog` | A system dialog kept coming back, or the app showed its own crash or ANR dialog. |
+| `locator` | An element was not found, stayed disabled or off-screen, or a locator string did not parse. |
+| `strict_mode` | A locator matched more than one element. |
+| `assertion` | An `expect()` assertion failed. |
+| `timeout` | The test or a hook ran out of time. |
+| `user_code` | Anything else. |
 
 That is the complete list. The payload is a closed set of fields, and Tapsmith's own unit tests assert exactly those key sets so they cannot widen by accident.
 
@@ -99,7 +131,7 @@ The first time Tapsmith runs tests on a machine it prints a short notice to stde
 
 ## How it is sent
 
-- One HTTPS `POST` per finished test file to PostHog's EU capture endpoint, `https://eu.i.posthog.com/i/v0/e/`, fire-and-forget, bounded by a 3-second timeout. No PostHog SDK is involved; it is a plain `fetch` of the JSON above.
+- One HTTPS `POST` per finished test file (and at most one for a run that fails to start) to PostHog's EU capture endpoint, `https://eu.i.posthog.com/i/v0/e/`, fire-and-forget, bounded by a 3-second timeout. No PostHog SDK is involved; it is a plain `fetch` of the JSON above.
 - The processor is PostHog Inc. under its cloud terms, with data held in its EU region. Tapsmith reads the data through PostHog's dashboards and nowhere else.
 - Failures are silent. Telemetry never slows a run down, never prints a warning, and never changes an exit code — an offline CI machine behaves identically.
 - After three consecutive failures Tapsmith stops trying for the rest of the process.

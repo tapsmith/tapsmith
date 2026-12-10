@@ -17,7 +17,7 @@ import { Device } from './device.js';
 import { runTestFile, loadFailureResult, collectResults, type RunDevice, type TestResult, type SuiteResult } from './runner.js';
 import { runFileWithSessionRecovery } from './file-recovery.js';
 import { runnerClaimsUnhandledRejection } from './unhandled-errors.js';
-import { telemetry, readSdkVersion, ensureSessionEnv, classifyFailure, type RunMode } from './telemetry.js';
+import { telemetry, readSdkVersion, ensureSessionEnv, classifyFailure, telemetryPlatformOf, type RunMode } from './telemetry.js';
 import { beginOutputRun } from './output-ledger.js';
 import { createReporters, ReporterDispatcher, ReporterLoadError, type FullResult } from './reporter.js';
 import { ensureSessionReady } from './session-preflight.js';
@@ -118,12 +118,6 @@ let runSetup: {
   platform?: 'android' | 'ios';
   started: boolean;
 } | undefined;
-
-/** The platform a config targets, as the runner's `platform` fixture resolves it (without its refusal). */
-function telemetryPlatformOf(config: TapsmithConfig): 'android' | 'ios' {
-  if (config.platform) return config.platform;
-  return config.app != null || config.simulator != null || config.iosXctestrun != null ? 'ios' : 'android';
-}
 
 /**
  * Report this run's setup failure, if it is one: the `test` command is

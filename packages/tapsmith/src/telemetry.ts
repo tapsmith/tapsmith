@@ -762,6 +762,19 @@ export function runEventFromResults(
   return event;
 }
 
+/**
+ * The platform a config targets, for a setup-failure event: its `platform`,
+ * else iOS when it names an iOS-only field, else Android — as the runner's
+ * `platform` fixture resolves it, without that fixture's refusal of the
+ * ambiguous case.
+ */
+export function telemetryPlatformOf(
+  config: Pick<TapsmithConfig, 'platform' | 'app' | 'simulator' | 'iosXctestrun'>,
+): 'android' | 'ios' {
+  if (config.platform) return config.platform;
+  return config.app != null || config.simulator != null || config.iosXctestrun != null ? 'ios' : 'android';
+}
+
 // ─── Failure categories ───
 
 /**
