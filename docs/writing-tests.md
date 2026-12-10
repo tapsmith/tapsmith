@@ -519,7 +519,9 @@ import { test, expect } from "tapsmith";
 
 test.beforeEach(async ({ device }) => {
   if (device.platform === "android") {
-    // Android 13+ asks before an app may post notifications.
+    // Android 13+ asks before an app may post notifications. Older versions
+    // have no such permission, and granting it fails there: leave this out
+    // if you test on Android 12 or older.
     await device.grantPermission("com.example.myapp", "android.permission.POST_NOTIFICATIONS");
   }
 });

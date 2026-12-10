@@ -198,7 +198,8 @@ impl DeviceBackend for IosBackend<'_> {
                 .await);
         }
         let serial = self.svc.active_serial().await?;
-        // An unreadable install state goes on to the push, whose own error says why.
+        // `is_app_installed` reads any failed lookup as not installed; only a
+        // lookup that could not run at all goes on to the push.
         if let Ok(false) = ios::device::is_app_installed(&serial, package).await {
             return Ok(self
                 .svc
