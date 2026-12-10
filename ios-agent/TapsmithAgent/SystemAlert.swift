@@ -68,8 +68,82 @@ struct SystemAlert: Equatable {
     var coveringSentence: String {
         "A system alert is covering the app: \(description). " +
             "Locators only see the app under test, so nothing behind the alert can be found, " +
-            "tapped or typed into until it is closed: close it on the device, or tap one of its " +
-            "buttons with device.tapXY()."
+            "tapped or typed into until it is closed: answer it with \(answerCall), " +
+            "or close it on the device."
+    }
+
+    /// The SDK call that presses one of this alert's buttons by name
+    /// (`device.systemAlert()`, PILOT-1379): its first button that is not a
+    /// denial, as an example — the reader picks the answer. Kept in step with
+    /// the SDK's own (`systemAlertHint`, locator-miss-hint.ts).
+    var answerCall: String {
+        let button = buttons.first { !Self.isDenial($0) } ?? buttons.first ?? "…"
+        return "device.systemAlert().getByRole(\"button\", { name: \(Self.jsString(button)), exact: true }).tap()"
+    }
+
+    /// "Don’t Allow" and its spellings: never suggested while another button is there.
+    private static func isDenial(_ label: String) -> Bool {
+        let lower = label.lowercased()
+        return lower.hasPrefix("don’t") || lower.hasPrefix("don't")
+    }
+
+    /// `text` as a double-quoted JavaScript string literal.
+    private static func jsString(_ text: String) -> String {
+        "\"" + text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
+    }
+}
+
+/// The locators of `device.systemAlert()` (PILOT-1379): selectors with scope
+/// `systemAlert` search SpringBoard's frontmost alert, through a finder of
+/// their own (CommandHandler.systemAlertFinder) whose element ids carry
+/// `idPrefix`, so a later command on one of its ids goes back to it.
+enum SystemAlertScope {
+    /// The selector's `scope` value.
+    static let name = "systemAlert"
+    /// What every id the alert's finder hands out starts with.
+    static let idPrefix = "system-alert:"
+
+    /// Whether a command's params address the system alert: a selector with
+    /// its scope, one of its finder's ids, or a nested selector with either.
+    static func isScoped(_ params: [String: Any]) -> Bool {
+        if (params["scope"] as? String) == name { return true }
+        if let id = params["elementId"] as? String, id.hasPrefix(idPrefix) { return true }
+        // A selector nested in a gesture's params (a scroll step's element,
+        // a scroll's container, a drag's ends): only the app's finders read
+        // those, so the command is the alert's, and refused.
+        return nestedSelectorKeys.contains { key in
+            (params[key] as? [String: Any]).map(isScoped) ?? false
+        }
+    }
+
+    /// The params of the agent's gestures that carry a selector of their own.
+    private static let nestedSelectorKeys = ["selector", "container", "scrollTo", "startElement", "source", "target"]
+
+    /// The not-found message when no system alert is up to search.
+    static let noAlertMessage = "No system alert is up (device.systemAlert() found no alert over the app)"
+
+    /// Whether `error` is the alert finder's "no system alert is up", which
+    /// a search reads as no match; any other error (a failed read, an
+    /// invalid selector) is the search's error.
+    static func isNoAlert(_ error: Error) -> Bool {
+        if case AgentError.elementNotFound(let message) = error { return message == noAlertMessage }
+        return false
+    }
+
+    /// The error for a command that does not work on a system alert's element.
+    /// The SDK call an agent command comes from, as the user wrote it.
+    static let sdkNames: [String: String] = [
+        "typeText": "type()", "clearText": "clear()", "elementScreenshot": "screenshot()",
+        "doubleTap": "doubleTap()", "longPress": "longPress()", "scroll": "scroll()",
+        "scrollStepFind": "scrollIntoView()", "scrollStepPoints": "scrollIntoView()",
+        "dragAndDrop": "dragTo()", "swipe": "swipe()", "pinchZoom": "pinchIn()/pinchOut()",
+        "focus": "focus()", "blur": "blur()", "selectOption": "selectOption()",
+        "highlight": "highlight()",
+    ]
+
+    static func refusal(method: String) -> String {
+        "\(sdkNames[method] ?? method) does not work on a system alert's elements (device.systemAlert()): " +
+            "they can be found, read and asserted on, and tapped with tap()."
     }
 }
 

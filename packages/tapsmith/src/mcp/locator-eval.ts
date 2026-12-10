@@ -19,6 +19,7 @@ import { parse } from 'acorn';
 import type { CallExpression, Expression, Node, ObjectExpression, Program, SpreadElement } from 'acorn';
 import type { Device } from '../device.js';
 import type { ElementHandle } from '../element-handle.js';
+import type { LocatorScope } from '../locator-scope.js';
 import type { Selector } from '../selectors.js';
 import type { WebViewHandle } from '../webview-handle.js';
 import type { WebViewLocator } from '../webview-locator.js';
@@ -83,6 +84,12 @@ const NATIVE_GETTERS: Record<string, Param[]> = {
   locator: [{ type: { options: { id: 'string', xpath: 'string', className: 'string' }, atLeastOne: true } }],
 };
 
+/** `device.systemAlert()`: the scope of the system's alert. */
+const SYSTEM_ALERT = 'systemAlert';
+
+/** What a locator may call on `device`: its getters, and the system alert's scope. */
+const DEVICE_METHODS: Record<string, Param[]> = { ...NATIVE_GETTERS, [SYSTEM_ALERT]: [] };
+
 const POSITIONS: Record<string, Param[]> = {
   first: [],
   last: [],
@@ -117,6 +124,7 @@ const ACTIONS = new Set([
 
 const EXAMPLE = 'Write a locator as in a test: device.getByRole("button", { name: "Login" }), '
   + 'device.getByText(), getByDescription(), getByPlaceholder(), getByLabel(), getByTestId(), '
+  + 'device.systemAlert().getByRole("button", { name: "Allow", exact: true }) for a system alert, '
   + 'or webview.getByText() and friends, chained as in a test';
 
 class LocatorError extends Error {
@@ -146,6 +154,8 @@ function fail(ctx: Pick<Context, 'source' | 'noun'>, reason: string, at?: { star
 export type Built =
   | { kind: 'device' }
   | { kind: 'webviewRoot' }
+  /** `device.systemAlert()`: a scope whose getters build native locators. */
+  | { kind: 'systemAlertRoot'; scope: LocatorScope }
   | { kind: 'native'; handle: ElementHandle }
   | { kind: 'webview'; locator: WebViewLocator };
 
@@ -196,7 +206,7 @@ export function canonicalSourceOf(text: string, node: Node): string {
       if (text.slice(n.start, n.end) !== root) edits.push({ start: n.start, end: n.end, text: root });
       return;
     }
-    if (expr.type === 'CallExpression' && expr.callee.type === 'Identifier' && Object.hasOwn(NATIVE_GETTERS, expr.callee.name)) {
+    if (expr.type === 'CallExpression' && expr.callee.type === 'Identifier' && Object.hasOwn(DEVICE_METHODS, expr.callee.name)) {
       edits.push({ start: expr.callee.start, end: expr.callee.start, text: 'device.' });
     }
     for (const [key, value] of Object.entries(n)) {
@@ -228,7 +238,7 @@ export function nativeSelectorOf(source: string, device: Device): Selector | nul
 
 /** @internal — `built` as a locator, refusing a bare root. */
 export function located(built: Built, source: string, at?: { start: number }, noun?: 'locator' | 'statement'): EvaluatedLocator {
-  if (built.kind === 'device' || built.kind === 'webviewRoot') {
+  if (built.kind === 'device' || built.kind === 'webviewRoot' || built.kind === 'systemAlertRoot') {
     refuse(source, 'it names no element — add a getter such as .getByText("…")', at, noun);
   }
   return built;
@@ -295,9 +305,10 @@ export function build(node: Expr, ctx: Context): Built {
     if (root === 'webview') ctx.usesWebview = true;
     return root === 'device' ? { kind: 'device' } : { kind: 'webviewRoot' };
   }
-  // A getter written without a receiver (`getByText("x")`) is a device getter.
+  // A getter written without a receiver (`getByText("x")`) is a device getter,
+  // and `systemAlert()` the device's scope, as errors and traces print them.
   if (node.type === 'CallExpression' && node.callee.type === 'Identifier' && !node.optional
-    && Object.hasOwn(NATIVE_GETTERS, node.callee.name)) {
+    && Object.hasOwn(DEVICE_METHODS, node.callee.name)) {
     return call({ kind: 'device' }, node.callee.name, node, ctx);
   }
   if (node.type === 'MemberExpression') {
@@ -335,8 +346,13 @@ function call(target: Built, method: string, node: CallExpression, ctx: Context)
   }
 
   const args = buildArgs(node.arguments, params, method, ctx, node);
+  if (target.kind === 'device' && method === SYSTEM_ALERT) {
+    if (ctx.dry) return { kind: 'systemAlertRoot', scope: undefined as unknown as LocatorScope };
+    if (!ctx.device) throw new Error('internal: a locator was built with no device');
+    return { kind: 'systemAlertRoot', scope: ctx.device.systemAlert() };
+  }
   if (ctx.dry) {
-    const kind = target.kind === 'device' || target.kind === 'native' ? 'native' : 'webview';
+    const kind = target.kind === 'device' || target.kind === 'native' || target.kind === 'systemAlertRoot' ? 'native' : 'webview';
     return kind === 'native'
       ? { kind, handle: undefined as unknown as ElementHandle }
       : { kind, locator: undefined as unknown as WebViewLocator };
@@ -347,6 +363,8 @@ function call(target: Built, method: string, node: CallExpression, ctx: Context)
       return { kind: 'native', handle: invoke(ctx.device, method, args) as ElementHandle };
     case 'native':
       return { kind: 'native', handle: invoke(target.handle, method, args) as ElementHandle };
+    case 'systemAlertRoot':
+      return { kind: 'native', handle: invoke(target.scope, method, args) as ElementHandle };
     case 'webviewRoot':
       if (!ctx.webview) throw new Error('internal: the WebView was not connected for a webview locator');
       return { kind: 'webview', locator: invoke(ctx.webview, method, args) as WebViewLocator };
@@ -357,7 +375,8 @@ function call(target: Built, method: string, node: CallExpression, ctx: Context)
 
 function methodsOf(target: Built): Record<string, Param[]> {
   switch (target.kind) {
-    case 'device': return NATIVE_GETTERS;
+    case 'device': return DEVICE_METHODS;
+    case 'systemAlertRoot': return NATIVE_GETTERS;
     case 'native': return NATIVE_LOCATOR_METHODS;
     case 'webviewRoot': return WEBVIEW_GETTERS;
     case 'webview': return POSITIONS;

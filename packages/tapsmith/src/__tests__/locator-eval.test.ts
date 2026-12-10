@@ -189,3 +189,27 @@ describe('canonicalLocatorSource — the locator as a test line spells it (PILOT
     expect(() => canonicalLocatorSource('device.getByText(')).toThrow(/Invalid locator/);
   });
 });
+
+describe('device.systemAlert() locators (PILOT-1379)', () => {
+  it('builds the scoped locator a test builds', async () => {
+    expect(await native('device.systemAlert().getByRole("button", { name: "Allow", exact: true })'))
+      .toBe('systemAlert().getByRole("button", { name: "Allow", exact: true })');
+    const r = await evaluateLocator('device.systemAlert().getByText("Allow")', { device, webview: () => Promise.reject(new Error('no webview')) });
+    if (r.kind !== 'native') throw new Error('not native');
+    expect(selectorToProto(r.handle._selector).scope).toBe('systemAlert');
+  });
+
+  it('takes the spelling errors and traces print, without `device.`', async () => {
+    expect(await native('systemAlert().getByRole("button", { name: "Allow", exact: true })'))
+      .toBe('systemAlert().getByRole("button", { name: "Allow", exact: true })');
+    expect(canonicalLocatorSource('systemAlert().getByText("Allow")')).toBe('device.systemAlert().getByText("Allow")');
+    expect(canonicalLocatorSource('this.device.systemAlert().getByText("Allow")')).toBe('device.systemAlert().getByText("Allow")');
+  });
+
+  it('refuses the scope alone, and arguments to it', async () => {
+    await expect(evaluateLocator('device.systemAlert()', { device, webview: () => Promise.reject(new Error('no webview')) }))
+      .rejects.toThrow(/names no element/);
+    await expect(evaluateLocator('device.systemAlert("x").getByText("Allow")', { device, webview: () => Promise.reject(new Error('no webview')) }))
+      .rejects.toThrow(/expects 0 argument/);
+  });
+});

@@ -119,8 +119,33 @@ class SnapshotElementFinder {
         weak var element: XCUIElement?
     }
 
+    /// The element this finder searches instead of the whole `app`, read
+    /// afresh for every snapshot: SpringBoard's frontmost alert for
+    /// `device.systemAlert()` (PILOT-1379). nil searches `app`.
+    private let scopedRoot: ((XCUIApplication) -> XCUIElement)?
+    /// What every element id this finder hands out starts with, so a command
+    /// on one goes back to this finder (SystemAlertScope.idPrefix).
+    private let idPrefix: String
+
     init(app: XCUIApplication) {
         self.app = app
+        self.scopedRoot = nil
+        self.idPrefix = ""
+    }
+
+    /// A finder that searches `root(app)` instead of the whole app, with
+    /// element ids starting with `idPrefix`. A snapshot is that element's: one
+    /// try, and "not found" when it is not there (no alert is up), rather
+    /// than the app's retries.
+    init(app: XCUIApplication, root: @escaping (XCUIApplication) -> XCUIElement, idPrefix: String) {
+        self.app = app
+        self.scopedRoot = root
+        self.idPrefix = idPrefix
+    }
+
+    /// A new element id.
+    private func newElementId() -> String {
+        idPrefix + UUID().uuidString
     }
 
     // MARK: - Snapshot-based finding
@@ -276,7 +301,8 @@ class SnapshotElementFinder {
         // queries also return its covered screen, which the tree leaves out,
         // so matches are found again from the browser's root, whose
         // descendants are what the tree's indices count.
-        let queryRoot: XCUIElement = InAppBrowser.coversApp(snapshotDict) ? InAppBrowser.root(in: app) : app
+        let queryRoot: XCUIElement = scopedRoot.map { $0(app) }
+            ?? (InAppBrowser.coversApp(snapshotDict) ? InAppBrowser.root(in: app) : app)
 
         // Number the app's descendants in pre-order (XCUIElementQuery order)
         // so a role+name, RegExp or substring-text match can be re-resolved
@@ -462,7 +488,7 @@ class SnapshotElementFinder {
                 bottom: Int(frame.origin.y + frame.height)
             )
 
-            let elementId = register ? UUID().uuidString : ""
+            let elementId = register ? newElementId() : ""
             let label = nodeDict["label"] as? String ?? ""
             let title = nodeDict["title"] as? String ?? ""
             let identifier = nodeDict["identifier"] as? String ?? ""
@@ -633,6 +659,7 @@ class SnapshotElementFinder {
     /// start, a request that timed out in a transition) while a new try can
     /// still finish before the command's deadline (SnapshotRetry).
     func takeSnapshot() throws -> XCUIElementSnapshot {
+        if let scopedRoot { return try takeScopedSnapshot(scopedRoot(app)) }
         let retry = SnapshotRetry(
             deadline: commandDeadline,
             attemptCost: AccessibilityTimeout.seconds + 0.5
@@ -663,6 +690,47 @@ class SnapshotElementFinder {
             ?? "Snapshot returned empty tree after retries"
         NSLog("[TapsmithSnapshot] \(msg)")
         throw AgentError.elementNotFound(msg)
+    }
+
+    /// The snapshot of a scoped finder's root. A root that is not there (no
+    /// system alert is up) is "not found" at once, not retried; a snapshot of
+    /// a root that is there but fails or comes back empty is tried again as
+    /// the app's is (SnapshotRetry), and its failure is an error, never "no
+    /// alert": an alert that is up must not read as gone.
+    private func takeScopedSnapshot(_ root: XCUIElement) throws -> XCUIElementSnapshot {
+        let retry = SnapshotRetry(
+            deadline: commandDeadline,
+            attemptCost: AccessibilityTimeout.seconds + 0.5
+        )
+        var failedAttempts = 0
+        var lastProblem = "an empty snapshot"
+        repeat {
+            var present = false
+            var snapshot: XCUIElementSnapshot?
+            var failure: Error?
+            let exception = ObjCExceptionCatcher.catchException {
+                present = root.exists
+                guard present else { return }
+                do { snapshot = try root.snapshot() } catch { failure = error }
+            }
+            if exception == nil, !present {
+                throw AgentError.elementNotFound(SystemAlertScope.noAlertMessage)
+            }
+            if let snapshot, !snapshot.dictionaryRepresentation.isEmpty {
+                lock.lock()
+                lastSnapshot = snapshot
+                lastSnapshotPredatesTurn = false
+                lock.unlock()
+                return snapshot
+            }
+            if let exception { lastProblem = exception.localizedDescription }
+            else if let failure { lastProblem = "\(failure)" }
+            NSLog("[TapsmithSnapshot] scoped snapshot failed: \(lastProblem)")
+            failedAttempts += 1
+            guard retry.shouldRetry(failedAttempts: failedAttempts, now: Date()) else { break }
+            Thread.sleep(forTimeInterval: SnapshotRetry.pause)
+        } while true
+        throw AgentError.internalError("Reading the system alert failed after retries: \(lastProblem)")
     }
 
     /// The last snapshot taken, for a scroll step's "did the list move"
@@ -815,6 +883,14 @@ class SnapshotElementFinder {
     /// Must be called while `lock` is held.
     private func touchLocked(_ elementId: String) {
         promoteToMostRecentlyUsed(&cacheOrder, elementId)
+    }
+
+    /// The frame `elementId`'s element was found at, if this finder handed it
+    /// out: where a touch goes when no live element was bound to it.
+    func foundFrame(_ elementId: String) -> CGRect? {
+        lock.lock()
+        defer { lock.unlock() }
+        return boundsCache[elementId]
     }
 
     /// Get a cached XCUIElement by its stable ID (for actions like tap).
@@ -1100,7 +1176,7 @@ class SnapshotElementFinder {
     func cachePart(
         _ element: XCUIElement, of info: ElementInfo, frame: CGRect, elementType: XCUIElement.ElementType
     ) -> ElementInfo {
-        let elementId = UUID().uuidString
+        let elementId = newElementId()
         let bounds = ElementBounds(
             left: Int(frame.origin.x), top: Int(frame.origin.y),
             right: Int(frame.origin.x + frame.width), bottom: Int(frame.origin.y + frame.height)
@@ -1136,7 +1212,7 @@ class SnapshotElementFinder {
 
     /// Cache an XCUIElement and return its ElementInfo.
     func cacheElement(_ element: XCUIElement) -> ElementInfo {
-        let elementId = UUID().uuidString
+        let elementId = newElementId()
         lock.lock()
         elementCache[elementId] = element
         cacheOrder.append(elementId)

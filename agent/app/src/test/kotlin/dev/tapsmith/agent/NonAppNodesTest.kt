@@ -82,4 +82,57 @@ class NonAppNodesTest {
         assertEquals(false, NonAppNodes.isHooksMarker("see tapsmith-hooks:1", null))
         assertEquals(false, NonAppNodes.isHooksMarker(null, null))
     }
+
+    // device.systemAlert() (PILOT-1379): which windows its locators search.
+    private fun alertWindow(
+        type: Int,
+        packageName: String?,
+        excluded: Boolean = false,
+        target: String? = "com.example.app",
+    ) = NonAppNodes.isSystemAlertWindow(type, excluded, target) { packageName }
+
+    @Test
+    fun `the permission controller's dialog is the system alert`() {
+        assertEquals(true, alertWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "com.google.android.permissioncontroller"))
+        assertEquals(true, alertWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "com.android.permissioncontroller"))
+        // A system error dialog (owned by `android`) too.
+        assertEquals(true, alertWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "android"))
+    }
+
+    @Test
+    fun `the app's own windows, System UI's and the excluded ones are not`() {
+        assertEquals(false, alertWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "com.example.app"))
+        assertEquals(false, alertWindow(AccessibilityWindowInfo.TYPE_SYSTEM, systemUi))
+        assertEquals(false, alertWindow(AccessibilityWindowInfo.TYPE_INPUT_METHOD, "com.google.android.inputmethod.latin"))
+        assertEquals(false, alertWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "com.other", excluded = true))
+        assertEquals(false, alertWindow(AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY, "com.other"))
+        assertEquals(false, alertWindow(AccessibilityWindowInfo.TYPE_APPLICATION, null))
+    }
+
+    @Test
+    fun `a large screen's taskbar, the launcher's system window, is not`() {
+        assertEquals(false, alertWindow(AccessibilityWindowInfo.TYPE_SYSTEM, "com.google.android.apps.nexuslauncher"))
+        assertEquals(false, alertWindow(AccessibilityWindowInfo.TYPE_SYSTEM, "com.android.launcher3"))
+        // The system's own error dialog still is.
+        assertEquals(true, alertWindow(AccessibilityWindowInfo.TYPE_SYSTEM, "android"))
+    }
+
+    @Test
+    fun `without a known app, only the system's own dialogs are`() {
+        assertEquals(true, alertWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "com.google.android.permissioncontroller", target = null))
+        assertEquals(true, alertWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "android", target = null))
+        // The app on screen, whichever it is, is not.
+        assertEquals(false, alertWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "com.example.app", target = null))
+        assertEquals(false, alertWindow(AccessibilityWindowInfo.TYPE_APPLICATION, "com.example.app", target = ""))
+    }
+
+    @Test
+    fun `a scoped find searches only the windows read as the alert's`() {
+        val search = ElementFinder.searchOnly(setOf(7))
+        assertEquals(false, 7 in search)
+        // Any other window is not searched, one read before the walk's included.
+        assertEquals(true, 3 in search)
+        assertEquals(true, 42 in search)
+        assertEquals(true, 1 in ElementFinder.searchOnly(emptySet()))
+    }
 }

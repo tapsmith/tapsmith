@@ -3358,7 +3358,8 @@ describe('collectAnsweredSystemDialogs (PILOT-977)', () => {
         await collectAnsweredSystemDialogs(ctx, 'test-end');
         const message = 'A system alert was still up when the test ended: "“Example” Would Like to Send You Notifications". '
           + 'Tapsmith pressed Allow, so it does not cover the app in the next test. '
-          + 'A test that raises an alert should answer it before it ends (device.tapXY() on its button).';
+          + 'A test that raises an alert should answer it before it ends, with '
+          + 'device.systemAlert().getByRole("button", { name: "Allow", exact: true }).tap().';
         expect(ctx.notices).toEqual([{
           kind: 'foreign-dialog',
           title: '“Example” Would Like to Send You Notifications',

@@ -11,6 +11,7 @@ import { withActionProgress, type ActionProgressHandle } from './action-progress
 import { appDependsOn, appDependsOnTapsmithHooks } from './init-detect.js';
 import { devClientLaunchUrl, devClientScheme, devServerPorts, devServerRouteHint, devServerUrlForDevice, findDevServer, inspectDevBuild, reverseDevServerPort, type DevServerFetch, type HostAdb } from './dev-client.js';
 import { devClientScreen, METRO_DEV_CLIENT_DOCS, type DevClientScreen } from './dev-screen.js';
+import { systemAlertAnswerCall } from './system-alert-call.js';
 
 type SessionDevice = Pick<Device, '_sessionLaunches' | 'startAgent' | 'terminateApp' | 'launchApp' | 'restartApp' | 'waitForIdle' | 'currentPackage' | 'getByText' | 'locator' | 'pressBack' | 'clearAppData' | 'restoreAppState' | 'openDeepLink' | 'getAppState' | '_resetApp'>
 type SessionClient = Pick<TapsmithGrpcClient, 'ping' | 'getUiHierarchy' | 'takeSystemDialogEvents' | 'waitForAppReady'>
@@ -173,7 +174,8 @@ export async function collectAnsweredSystemDialogs(ctx: SessionPreflightContext,
       const message = boundary === 'test-end'
         ? `A system alert was still up when the test ended: "${title}". `
           + `Tapsmith pressed ${event.button}, so it does not cover the app in the next test. `
-          + 'A test that raises an alert should answer it before it ends (device.tapXY() on its button).'
+          + 'A test that raises an alert should answer it before it ends, with '
+          + `${systemAlertAnswerCall([event.button])}.`
         : `A system alert left on the device, "${title}", was covering the app; `
           + `Tapsmith pressed ${event.button} before resetting the app. An earlier test or run raised it and never answered it.`;
       ctx.notices.push({ kind: 'foreign-dialog', title, owner, message, timestamp });

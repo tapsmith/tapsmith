@@ -79,6 +79,43 @@ internal object NonAppNodes {
             else -> false
         }
 
+    /** The selector scope of `device.systemAlert()`'s locators (PILOT-1379). */
+    const val SYSTEM_ALERT_SCOPE = "systemAlert"
+
+    /**
+     * The packages whose windows are the system's own dialogs: the permission
+     * controller's runtime permission dialog (AOSP's and Google's), and the
+     * framework's (`android`: an app-not-responding or crash dialog).
+     */
+    val SYSTEM_DIALOG_PACKAGES: Set<String> =
+        setOf("com.google.android.permissioncontroller", "com.android.permissioncontroller", "android")
+
+    /**
+     * Whether `device.systemAlert()`'s locators search a window of [type]
+     * whose root belongs to [packageName] (read only when it decides): a
+     * window over the app that is neither the app's, System UI's, nor one no
+     * locator searches ([excluded]) — the permission controller's runtime
+     * permission dialog, a system error dialog. With no known app under test
+     * ([targetPackage] null) "not the app's" can't be told, so only the
+     * system's own dialogs ([SYSTEM_DIALOG_PACKAGES]) are; of system-type
+     * windows, only theirs ever are.
+     */
+    fun isSystemAlertWindow(
+        type: Int,
+        excluded: Boolean,
+        targetPackage: String?,
+        packageName: () -> CharSequence?,
+    ): Boolean {
+        if (excluded) return false
+        if (type != AccessibilityWindowInfo.TYPE_APPLICATION && type != AccessibilityWindowInfo.TYPE_SYSTEM) return false
+        val pkg = packageName()?.toString() ?: return false
+        // A system-type window is a dialog only when the system's own (a
+        // crash or not-responding dialog): a large screen's taskbar is the
+        // launcher's system window, and holds app icons and Back/Home.
+        if (type == AccessibilityWindowInfo.TYPE_SYSTEM || targetPackage.isNullOrEmpty()) return pkg in SYSTEM_DIALOG_PACKAGES
+        return pkg != SYSTEM_UI_PACKAGE && pkg != targetPackage
+    }
+
     /** Whether [b] spans the display's full width and is thin (a top or bottom bar), or its full height and is narrow (a side bar). */
     fun isBar(
         b: HierarchyAttributes.Box,

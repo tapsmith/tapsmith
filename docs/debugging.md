@@ -461,7 +461,7 @@ The owner comes from the dialog's window title in `dumpsys window`, as in the pr
 ### A system alert is covering the app (iOS)
 
 ```
-Element getByRole("button", { name: "Sign in" }) was not found after waiting 5000ms. A system alert is covering the app: "Open in “my-app”?" (buttons: Cancel, Open). Locators only see the app under test, so nothing behind the alert can be found, tapped or typed into until it is closed: close it on the device, or tap one of its buttons with device.tapXY(). …
+Element getByRole("button", { name: "Sign in" }) was not found after waiting 5000ms. A system alert is covering the app: "Open in “my-app”?" (buttons: Cancel, Open). Locators only see the app under test, so nothing behind the alert can be found, tapped or typed into until it is closed: answer it with device.systemAlert().getByRole("button", { name: "Cancel", exact: true }).tap(), or close it on the device. …
 ```
 
 **What happened:** iOS draws some alerts outside your app, in SpringBoard (the home screen process): "Open in “App”?" confirmations for links, and permission prompts. Locators only see the app under test, so while such an alert is up they cannot find anything behind it, and `type()` cannot focus a field (its error names the alert the same way). The failure screenshot shows the alert.
@@ -477,7 +477,7 @@ The trace also shows it, as a `systemDialog` step on the test that was running w
 **Leftover permission prompts and other alerts.** A permission prompt ("“my-app” Would Like to Send You Notifications") that a test raised and never answered would otherwise stay up for every later test and run, even after the app is uninstalled. So Tapsmith answers any system alert still up **when a test ends** and **before every app reset** (which is also the first thing each test file, and so each run, does), and says so:
 
 ```
-[tapsmith] A system alert was still up when the test ended: "“my-app” Would Like to Send You Notifications". Tapsmith pressed Allow, so it does not cover the app in the next test. A test that raises an alert should answer it before it ends (device.tapXY() on its button).
+[tapsmith] A system alert was still up when the test ended: "“my-app” Would Like to Send You Notifications". Tapsmith pressed Allow, so it does not cover the app in the next test. A test that raises an alert should answer it before it ends, with device.systemAlert().getByRole("button", { name: "Allow", exact: true }).tap().
 [tapsmith] A system alert left on the device, "“my-app” Would Like to Send You Notifications", was covering the app; Tapsmith pressed Allow before resetting the app. An earlier test or run raised it and never answered it.
 ```
 
@@ -485,7 +485,7 @@ Each is also a `systemDialog` step in the trace (on the test that ended, or in i
 
 **Fixes**, for an alert that the error names:
 
-- If your test raises it on purpose, tap one of its buttons with `device.tapXY()` at the button's position on the failure screenshot
+- If your test raises it on purpose, answer it by its button's name with [`device.systemAlert()`](api-reference.md#devicesystemalert-locatorscope), for example `await device.systemAlert().getByRole("button", { name: "Allow", exact: true }).tap()`. The same line answers Android's permission dialog
 - If no button can be pressed safely (only **Don’t Allow**, or buttons Tapsmith does not know), close it on the simulator (or device), then run again
 
 ### "SpringBoard quit unexpectedly" (iOS simulator)

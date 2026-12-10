@@ -8,11 +8,15 @@
 
 import {
   type Selector,
+  type SelectorScope,
   type RoleLocatorOptions,
   selectorToProto,
   formatSelector,
   makeSelector,
   withParent,
+  withScope,
+  scopePrefix,
+  refuseXpathInScope,
   _id,
   _text,
   _textContains,
@@ -48,6 +52,8 @@ import {
   devScreenHint,
   SYSTEM_ALERT_BUDGET_MS,
   systemAlertHint,
+  systemAlertScopeMissHint,
+  systemAlertApostropheNote,
   withinBudget,
 } from './locator-miss-hint.js';
 import { ANDROID_EDIT_TEXT_CLASSES, elementAccessibleName } from './accessible-name.js';
@@ -620,8 +626,17 @@ interface StrictCandidate {
  * The locators that may single out one resolved element, best first. Which of
  * them really resolves to it alone is for the agent to say
  * ({@link verifiedStrictSuggestions}); unchecked, the first is listed.
+ * Inside a scope (`device.systemAlert()`), each is built in that scope: the
+ * same locator on the device would search the app, not the alert.
  */
-function strictCandidatesFor(el: ElementInfo): StrictCandidate[] {
+function strictCandidatesFor(el: ElementInfo, scope?: SelectorScope): StrictCandidate[] {
+  const candidates = deviceCandidatesFor(el);
+  if (!scope) return candidates;
+  const prefix = `device.${scopePrefix(scope)}`;
+  return candidates.map((c) => ({ ...c, code: prefix + c.code.slice('device.'.length), selector: withScope(c.selector, scope) }));
+}
+
+function deviceCandidatesFor(el: ElementInfo): StrictCandidate[] {
   const candidates: StrictCandidate[] = [];
   // getByTestId matches the whole resource-id — an RN testID. A native
   // package-qualified id ("com.pkg:id/foo") is often shared by every row of a
@@ -738,10 +753,11 @@ export async function verifiedStrictSuggestions(
   elements: ElementInfo[],
   signal?: AbortSignal,
   budgetMs = NEAR_MISS_BUDGET_MS,
+  scope?: SelectorScope,
 ): Promise<((el: ElementInfo) => string | undefined) | undefined> {
   if (typeof client.evaluateSelectors !== 'function' || budgetMs <= 0) return undefined;
   const shown = elements.slice(0, STRICT_ERROR_MAX_ELEMENTS);
-  const perElement = new Map(shown.map((el) => [el, strictCandidatesFor(el)]));
+  const perElement = new Map(shown.map((el) => [el, strictCandidatesFor(el, scope)]));
   const codes: string[] = [];
   const selectorOf = new Map<string, Selector>();
   for (const candidates of perElement.values()) {
@@ -761,7 +777,7 @@ export async function verifiedStrictSuggestions(
     matchesOf.set(code, result.errorMessage ? undefined : collapseSameTargetDuplicates(result.elements ?? []));
   });
   return (el) => {
-    for (const c of perElement.get(el) ?? strictCandidatesFor(el)) {
+    for (const c of perElement.get(el) ?? strictCandidatesFor(el, scope)) {
       let matches = matchesOf.get(c.code);
       if (!matches) continue;
       if (c.hasText) matches = matches.filter((m) => c.hasText!.test(m.text));
@@ -1256,7 +1272,9 @@ export class ElementHandle {
    * silently ignored and the child matched across the whole screen.
    */
   private _scoped(child: Selector): ElementHandle {
-    return new ElementHandle(this._client, child, this._timeoutMs, {
+    // A child searches where its parent does (`device.systemAlert()`'s alert).
+    refuseXpathInScope(this._selector.scope, child, 'locator()');
+    return new ElementHandle(this._client, withScope(child, this._selector.scope), this._timeoutMs, {
       scopeParent: this,
       traceCapture: this._options.traceCapture,
       platform: this._options.platform,
@@ -1317,6 +1335,8 @@ export class ElementHandle {
    * in Playwright — it does not become "the second matching row".
    */
   filter(criteria: FilterOptions): ElementHandle {
+    if (criteria.has) refuseXpathInScope(this._selector.scope, criteria.has._selector, 'filter({ has })');
+    if (criteria.hasNot) refuseXpathInScope(this._selector.scope, criteria.hasNot._selector, 'filter({ hasNot })');
     if (this._options.nthIndex !== undefined) {
       return new ElementHandle(this._client, this._selector, this._timeoutMs, {
         ...this._options,
@@ -1802,9 +1822,10 @@ export class ElementHandle {
    */
   async _strictModeViolation(elements: ElementInfo[]): Promise<StrictModeViolationError> {
     const signal = this._client._getAbortSignal?.();
+    const scope = this._selector.scope;
     const verified = this._options.uncheckedStrictAka
       ? undefined
-      : await verifiedStrictSuggestions(this._client, elements, signal);
+      : await verifiedStrictSuggestions(this._client, elements, signal, undefined, scope);
     // A stop during the check is the run's stop, not this locator's error.
     throwIfAborted(signal);
     const description = this._describe();
@@ -1812,8 +1833,22 @@ export class ElementHandle {
     const failing = `device.${description}`;
     const suggest = verified
       ? (el: ElementInfo) => { const aka = verified(el); return aka === failing ? undefined : aka; }
-      : (el: ElementInfo) => strictCandidatesFor(el).find((c) => c.code !== failing)?.code;
+      : (el: ElementInfo) => strictCandidatesFor(el, scope).find((c) => c.code !== failing)?.code;
     return buildStrictModeViolationError(description, elements, { suggest, alreadyExact: this._alreadyExact() });
+  }
+
+  /**
+   * @internal — Refuse a scroll or drag on an iOS system alert's element:
+   * the alert does not scroll, and these gestures plan against the app's
+   * screen, so they would move the app behind it. Android's dialogs are
+   * windows like any other and keep them.
+   */
+  _refuseOnIosSystemAlert(method: string): void {
+    if (this._selector.scope !== 'systemAlert' || this._options.platform !== 'ios') return;
+    throw new Error(
+      `${method} does not work on a system alert's elements (device.systemAlert()) on iOS: ` +
+        'they can be found, read and asserted on, and tapped with tap().',
+    );
   }
 
   /** @internal — Which exact match this locator already asks for, for the strict-mode hint. */
@@ -1851,6 +1886,11 @@ export class ElementHandle {
     const hints = options.hints ?? this._missHintSentence(positionalDetail);
     const budgetMs = Math.min(NEAR_MISS_BUDGET_MS, options.waitedMs);
     const signal = this._client._getAbortSignal?.();
+    // A device.systemAlert() locator searched the alert, not the app: the
+    // app's hints (near misses, the picker, an alert covering it) do not apply.
+    if (this._selector.scope === 'systemAlert' && !this._options.andHandle && !this._options.orHandle) {
+      return `. ${await systemAlertScopeMissHint(this._client, this._options.platform, signal, Math.min(SYSTEM_ALERT_BUDGET_MS, budgetMs))}${systemAlertApostropheNote(this._selector)}`;
+    }
     // On iOS a SpringBoard alert hides the whole app from locators, so the
     // miss may be the alert's, whatever the locator. One call after the
     // other, each in its own window: the daemon and the agent answer one
@@ -1897,7 +1937,8 @@ export class ElementHandle {
 
   /** @internal — The locator as the code that built it, for error and assertion messages. */
   _describe(): string {
-    const sel = formatSelector(this._selector);
+    // A scoped child's `systemAlert().` is already in its parent's code.
+    const sel = formatSelector(this._selector, this._options.scopeParent ? { scope: false } : undefined);
     if (this._options.andHandle) {
       const left = this._options.andSelf?._describe() ?? sel;
       const right = this._options.andHandle._describe();
@@ -3336,6 +3377,7 @@ export class ElementHandle {
    *   auto-wait included. Defaults to the device timeout.
    */
   async scroll(direction: SwipeDirection | (string & {}), options?: TimeoutOptions & { distance?: number }): Promise<void> {
+    this._refuseOnIosSystemAlert('scroll()');
     const call = this._forCall('scroll()', options, ['distance', 'timeout']);
     if (call !== this) return call.scroll(direction, { distance: options?.distance });
     const { target, remainingMs } = await this._tracedResolve('scroll', 'scroll', async () => {
@@ -3388,6 +3430,8 @@ export class ElementHandle {
    *   locator's timeout.
    */
   async dragTo(target: ElementHandle, options?: TimeoutOptions): Promise<void> {
+    this._refuseOnIosSystemAlert('dragTo()');
+    target._refuseOnIosSystemAlert('dragTo()');
     const timeout = checkTimeout('dragTo()', checkOptions('dragTo()', options, ['timeout'])?.timeout);
     if (timeout !== undefined) return this._withTimeout(timeout)._dragTo(target, true);
     return this._dragTo(target, false);
@@ -4180,6 +4224,7 @@ export class ElementHandle {
     speed?: number;
     timeout?: number;
   }): Promise<void> {
+    this._refuseOnIosSystemAlert('scrollIntoView()');
     const checked = checkOptions('scrollIntoView()', options, ['direction', 'maxScrolls', 'speed', 'timeout']);
     const timeoutMs = checkTimeout('scrollIntoView()', checked?.timeout) ?? this._timeoutMs;
     const explicitDirection = scrollDirectionOption(options?.direction);

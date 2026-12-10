@@ -28,6 +28,12 @@ struct ElementSelector {
     var focused: Bool?
     var selected: Bool?
     var expanded: Bool?
+    /// Where the selector searches: nil for the app, `SystemAlertScope.name`
+    /// for SpringBoard's frontmost alert (`device.systemAlert()`, PILOT-1379).
+    var scope: String?
+
+    /// Whether the selector searches the system alert rather than the app.
+    var searchesSystemAlert: Bool { scope == SystemAlertScope.name }
 
     /// Whether a role selector filters by name, as a string or a RegExp.
     var hasNameFilter: Bool { name != nil || nameRegex != nil }

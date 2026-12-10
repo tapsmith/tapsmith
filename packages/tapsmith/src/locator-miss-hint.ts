@@ -21,6 +21,7 @@ import type { ElementInfo, EvaluateSelectorsResponse, GetSystemAlertResponse } f
 import { collapseSameTargetDuplicates } from './element-handle.js';
 import { isIosTextInput } from './ios-text-content.js';
 import { normalizeRole } from './roles.js';
+import { systemAlertAnswerCall } from './system-alert-call.js';
 import { formatSelector, makeSelector, type RoleSelectorValue, type Selector } from './selectors.js';
 
 /** The sentence every native locator miss ends with. MCP tools replace it with their own. */
@@ -400,11 +401,58 @@ export async function systemAlertHint(
   const read = client.getSystemAlert.bind(client);
   const alert = await withinBudget(() => read(budgetMs), signal, budgetMs);
   if (!alert?.present) return '';
+  return `A system alert is covering the app: ${describeAlert(alert)}. `
+    + 'Locators only see the app under test, so nothing behind the alert can be found, tapped or typed into '
+    + `until it is closed: answer it with ${systemAlertAnswerCall(alert.buttons ?? [])}, or close it on the device.`;
+}
+
+/** `"Title" (buttons: A, B)`, as the iOS agent describes an alert. */
+function describeAlert(alert: GetSystemAlertResponse): string {
   const name = alert.title ? `"${alert.title}"` : 'an untitled alert';
   const buttons = alert.buttons?.length ? `buttons: ${alert.buttons.join(', ')}` : 'no buttons';
-  return `A system alert is covering the app: ${name} (${buttons}). `
-    + 'Locators only see the app under test, so nothing behind the alert can be found, tapped or typed into '
-    + 'until it is closed: close it on the device, or tap one of its buttons with device.tapXY().';
+  return `${name} (${buttons})`;
+}
+
+/**
+ * What a `device.systemAlert()` locator's not-found message says after its
+ * first sentence, instead of the app's locator hints: on iOS
+ * which alert is up (asked of the agent within `budgetMs`), or that none is;
+ * on Android, or when the device cannot say, what the scope searches.
+ */
+/**
+ * The system spells apostrophes in its dialogs' labels as ’ (U+2019, as in
+ * "Don’t Allow"), which a straight ' never matches. Said only when the
+ * locator's strings hold a straight apostrophe.
+ */
+export function systemAlertApostropheNote(selector: unknown): string {
+  const strings: string[] = [];
+  const walk = (v: unknown): void => {
+    if (typeof v === 'string') strings.push(v);
+    // A RegExp's source is a pattern, not a literal: it already decides which apostrophes it takes.
+    else if (v && typeof v === 'object' && !('flags' in v && 'source' in v)) for (const x of Object.values(v)) walk(x);
+  };
+  walk(selector);
+  if (!strings.some((v) => v.includes("'"))) return '';
+  return ' The system writes apostrophes in its labels as \u2019 (as in "Don\u2019t Allow"), which a straight \' does not match:'
+    + ' type \u2019, or use a RegExp such as /^don.t allow$/i.';
+}
+
+export async function systemAlertScopeMissHint(
+  client: SystemAlertReader,
+  platform: string | undefined,
+  signal?: AbortSignal,
+  budgetMs = SYSTEM_ALERT_BUDGET_MS,
+): Promise<string> {
+  const generic = 'device.systemAlert() searches only a dialog of another app or of the system over the app, '
+    + 'such as a permission dialog, and none matched.';
+  if (platform !== 'ios' || budgetMs <= 0 || typeof client.getSystemAlert !== 'function') return generic;
+  const read = client.getSystemAlert.bind(client);
+  const alert = await withinBudget(() => read(budgetMs), signal, budgetMs);
+  if (!alert) return generic;
+  if (!alert.present) {
+    return 'No system alert is up: device.systemAlert() searches only an alert the system shows over the app, such as a permission prompt.';
+  }
+  return `The system alert up now is ${describeAlert(alert)}.`;
 }
 
 /** Per device client: whether its session's build loads its JavaScript from Metro (see {@link watchForDevScreens}). */

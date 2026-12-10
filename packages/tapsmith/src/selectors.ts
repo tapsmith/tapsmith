@@ -72,7 +72,21 @@ export type SelectorKind =
 export interface Selector {
   readonly kind: SelectorKind;
   readonly parent?: Selector;
+  /**
+   * Where the agent searches: absent for the app under test,
+   * `systemAlert` for the system's alert over it (`device.systemAlert()`).
+   */
+  readonly scope?: SelectorScope;
 }
+
+/**
+ * What a scoped locator searches instead of the app: `systemAlert` is the
+ * system's alert over the app (iOS: SpringBoard's frontmost alert; Android:
+ * another package's dialog window, such as the permission controller's).
+ *
+ * @internal
+ */
+export type SelectorScope = 'systemAlert';
 
 // ─── Internal helpers ───
 
@@ -81,9 +95,40 @@ export function makeSelector(kind: SelectorKind, parent?: Selector): Selector {
   return { kind, parent };
 }
 
-/** @internal — Return a new selector scoped within `parent`. */
+/** @internal — Return a new selector scoped within `parent`, searching where `parent` does. */
 export function withParent(child: Selector, parent: Selector): Selector {
-  return { kind: child.kind, parent };
+  return withScope({ kind: child.kind, parent }, parent.scope ?? child.scope);
+}
+
+/**
+ * @internal — `selector` searching `scope` (the app when undefined). A
+ * locator built inside a scope keeps it: chained getters and
+ * `filter({ has })` search where their root does. Each operand of
+ * `and()`/`or()` keeps its own scope (mixing scopes is not refused, unlike
+ * Playwright's frames; nothing documents it).
+ */
+export function withScope(selector: Selector, scope: SelectorScope | undefined): Selector {
+  if (selector.scope === scope) return selector;
+  const { scope: _drop, ...rest } = selector;
+  return scope ? { ...rest, scope } : rest;
+}
+
+/** @internal — The scope call a scoped locator's code starts with, e.g. `systemAlert().`. */
+export function scopePrefix(scope: SelectorScope | undefined): string {
+  return scope === 'systemAlert' ? 'systemAlert().' : '';
+}
+
+/**
+ * @internal — Refuse an xpath inside a scope: it is matched against the
+ * hierarchy dump of every window, not the scope, so it would find the app's
+ * elements behind the system alert.
+ */
+export function refuseXpathInScope(scope: SelectorScope | undefined, child: Selector, where: string): void {
+  if (!scope || child.kind.type !== 'xpath') return;
+  throw new Error(
+    `${where} does not take an xpath inside ${scopePrefix(scope).slice(0, -1)}: it is matched against the app's hierarchy dump, not the system alert. ` +
+      'Use a getBy* locator, such as getByRole("button", { name: "Allow", exact: true }).',
+  );
 }
 
 // ─── Proto serialization ───
@@ -156,6 +201,7 @@ export function selectorToProto(selector: Selector): Record<string, unknown> {
   if (selector.parent) {
     proto.parent = selectorToProto(selector.parent);
   }
+  if (selector.scope) proto.scope = selector.scope;
 
   return proto;
 }
@@ -174,7 +220,7 @@ function regexToProto(v: TextRegexValue): Record<string, unknown> {
  *
  * @internal
  */
-export function formatSelector(sel: Selector): string {
+export function formatSelector(sel: Selector, options?: { scope?: boolean }): string {
   let base: string;
   switch (sel.kind.type) {
     case 'role': {
@@ -206,8 +252,10 @@ export function formatSelector(sel: Selector): string {
     default: base = JSON.stringify(selectorToProto(sel)); break;
   }
   // Scoped locators chain getBy* calls: getByRole("list").getByText("Row")
-  if (sel.parent) return `${formatSelector(sel.parent)}.${base}`;
-  return base;
+  if (sel.parent) return `${formatSelector(sel.parent, options)}.${base}`;
+  // A system-alert locator starts with the call that scoped it, unless the
+  // caller renders that itself (a chained child, after its parent).
+  return (options?.scope === false ? '' : scopePrefix(sel.scope)) + base;
 }
 
 // ─── Internal builders (used by Device/ElementHandle getBy* methods) ───

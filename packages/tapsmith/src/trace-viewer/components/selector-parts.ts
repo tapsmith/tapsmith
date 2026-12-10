@@ -32,6 +32,16 @@ export interface SelectorParts {
    * Shown, so a copy keeps the scope instead of matching every "x" on screen.
    */
   parent?: SelectorParts;
+  /**
+   * Where the locator searched when not the app: `systemAlert` for
+   * `device.systemAlert()`, shown as the call that scoped it.
+   */
+  scope?: string;
+}
+
+/** The call a scoped locator starts with (`systemAlert().`), or ''. */
+export function selectorScopeCode(parts: SelectorParts): string {
+  return parts.scope === 'systemAlert' ? 'systemAlert().' : '';
 }
 
 /** A raw value as it is written in code: quoted and escaped, or as is when `literal`. */
@@ -66,7 +76,8 @@ export function parseSelectorParts(sel: string | undefined): SelectorParts | nul
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the trace's untyped selector JSON
 function protoParts(parsed: any): SelectorParts | null {
   const leaf = leafParts(parsed);
-  if (!leaf || !parsed.parent) return leaf;
+  if (!leaf) return null;
+  if (!parsed.parent) return parsed.scope === 'systemAlert' ? { ...leaf, scope: 'systemAlert' } : leaf;
   const parent = protoParts(parsed.parent);
   return parent ? { ...leaf, parent } : null;
 }
@@ -94,7 +105,7 @@ function leafParts(parsed: any): SelectorParts | null {
 /** The parts as one line of locator code, e.g. `getByRole("button", { name: "Save" })`. */
 export function selectorPartsCode(parts: SelectorParts): string {
   const leaf = leafCode(parts);
-  return parts.parent ? `${selectorPartsCode(parts.parent)}.${leaf}` : leaf;
+  return parts.parent ? `${selectorPartsCode(parts.parent)}.${leaf}` : selectorScopeCode(parts) + leaf;
 }
 
 function leafCode(parts: SelectorParts): string {

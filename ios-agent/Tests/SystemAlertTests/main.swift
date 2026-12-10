@@ -55,12 +55,59 @@ expect(
     SystemAlert(title: "Updating", buttons: []).description == "\"Updating\" (no buttons)"
 )
 expect(
-    "the covering sentence names the alert and why locators miss",
+    "the covering sentence names the alert, why locators miss, and the call that answers it",
     openIn.coveringSentence == "A system alert is covering the app: \"Open in “priya-app”?\" " +
         "(buttons: Cancel, Open). Locators only see the app under test, so nothing behind the alert " +
-        "can be found, tapped or typed into until it is closed: close it on the device, or tap one " +
-        "of its buttons with device.tapXY()."
+        "can be found, tapped or typed into until it is closed: answer it with " +
+        "device.systemAlert().getByRole(\"button\", { name: \"Cancel\", exact: true }).tap(), " +
+        "or close it on the device."
 )
+
+let notifications = SystemAlert(
+    title: "“Example” Would Like to Send You Notifications",
+    buttons: ["Don’t Allow", "Allow"]
+)
+expect("the suggested call names a button that is not a denial",
+       notifications.answerCall == "device.systemAlert().getByRole(\"button\", { name: \"Allow\", exact: true }).tap()")
+expect("the first button that is not a denial, in the alert's order",
+       SystemAlert(title: "loc", buttons: ["Allow Once", "Allow While Using App", "Don’t Allow"]).answerCall
+           .contains("name: \"Allow Once\""))
+expect("a denial-only alert suggests its only button",
+       SystemAlert(title: "x", buttons: ["Don't Allow"]).answerCall.contains("name: \"Don't Allow\""))
+expect("a label with quotes is escaped as a JavaScript string",
+       SystemAlert(title: "x", buttons: ["Say \"hi\""]).answerCall.contains("name: \"Say \\\"hi\\\"\""))
+expect("an alert without buttons suggests the shape of the call",
+       SystemAlert(title: "x", buttons: []).answerCall
+           == "device.systemAlert().getByRole(\"button\", { name: \"…\", exact: true }).tap()")
+
+// The locators of `device.systemAlert()` (PILOT-1379).
+expect("a selector scoped to the system alert is recognised",
+       SystemAlertScope.isScoped(["scope": "systemAlert", "text": "Allow"]))
+expect("so is an element id the alert's finder handed out",
+       SystemAlertScope.isScoped(["elementId": SystemAlertScope.idPrefix + "abc"]))
+expect("so is a gesture whose nested selector is the alert's",
+       SystemAlertScope.isScoped(["selector": ["scope": "systemAlert", "text": "Allow"], "direction": "up"])
+           && SystemAlertScope.isScoped(["container": ["scope": "systemAlert", "role": "list"]])
+           && SystemAlertScope.isScoped(["source": ["elementId": SystemAlertScope.idPrefix + "abc"], "target": ["text": "x"]]))
+expect("a gesture's nested app selectors are not",
+       !SystemAlertScope.isScoped(["selector": ["text": "Allow"], "region": ["left": 0]])
+           && !SystemAlertScope.isScoped(["source": ["text": "a"], "target": ["text": "b"]]))
+expect("the app's selectors and ids are not",
+       !SystemAlertScope.isScoped(["text": "Allow"]) && !SystemAlertScope.isScoped(["elementId": "abc"])
+           && !SystemAlertScope.isScoped(["scope": "", "text": "Allow"]))
+expect("no alert up reads as no match",
+       SystemAlertScope.isNoAlert(AgentError.elementNotFound(SystemAlertScope.noAlertMessage)))
+expect("a failed read of an alert that is up, or a bad selector, is an error, not \"no alert\"",
+       !SystemAlertScope.isNoAlert(AgentError.internalError("Reading the system alert failed after retries: timeout"))
+           && !SystemAlertScope.isNoAlert(AgentError.invalidSelector("bad pattern"))
+           && !SystemAlertScope.isNoAlert(AgentError.elementNotFound("No element matched")))
+expect("the refusal names the SDK call and what does work",
+       SystemAlertScope.refusal(method: "typeText").hasPrefix("type() does not work")
+           && SystemAlertScope.refusal(method: "typeText").contains("tap()"))
+expect("the refusal names screenshot() for an element screenshot",
+       SystemAlertScope.refusal(method: "elementScreenshot").hasPrefix("screenshot() does not work"))
+expect("a command with no SDK name keeps its own",
+       SystemAlertScope.refusal(method: "touchDown").hasPrefix("touchDown does not work"))
 
 do {
     var queue = SystemAlertEvents(capacity: 3)
