@@ -121,26 +121,37 @@ class SnapshotElementFinder {
 
     /// The element this finder searches instead of the whole `app`, read
     /// afresh for every snapshot: SpringBoard's frontmost alert for
-    /// `device.systemAlert()` (PILOT-1379). nil searches `app`.
+    /// `device.systemAlert()` (PILOT-1379), its notifications for
+    /// `device.notifications()` (PILOT-1632). nil searches `app`.
     private let scopedRoot: ((XCUIApplication) -> XCUIElement)?
+    /// The SpringBoard place a scoped finder searches; nil for the app's.
+    let scope: SpringBoardScope?
     /// What every element id this finder hands out starts with, so a command
-    /// on one goes back to this finder (SystemAlertScope.idPrefix).
+    /// on one goes back to this finder (SpringBoardScope.idPrefix).
     private let idPrefix: String
 
     init(app: XCUIApplication) {
         self.app = app
         self.scopedRoot = nil
+        self.scope = nil
         self.idPrefix = ""
     }
 
     /// A finder that searches `root(app)` instead of the whole app, with
-    /// element ids starting with `idPrefix`. A snapshot is that element's: one
-    /// try, and "not found" when it is not there (no alert is up), rather
-    /// than the app's retries.
-    init(app: XCUIApplication, root: @escaping (XCUIApplication) -> XCUIElement, idPrefix: String) {
+    /// element ids starting with `scope.idPrefix`. A snapshot is that
+    /// element's: one try, and "not found" (`scope.noneMessage`) when it is
+    /// not there (no alert is up), rather than the app's retries.
+    init(app: XCUIApplication, root: @escaping (XCUIApplication) -> XCUIElement, scope: SpringBoardScope) {
         self.app = app
         self.scopedRoot = root
-        self.idPrefix = idPrefix
+        self.scope = scope
+        self.idPrefix = scope.idPrefix
+    }
+
+    /// A scoped finder's root element now (the alert, the notifications),
+    /// for a touch at a frame it found; nil for the app's finder.
+    func scopedRootElement() -> XCUIElement? {
+        scopedRoot.map { $0(app) }
     }
 
     /// A new element id.
@@ -714,7 +725,7 @@ class SnapshotElementFinder {
                 do { snapshot = try root.snapshot() } catch { failure = error }
             }
             if exception == nil, !present {
-                throw AgentError.elementNotFound(SystemAlertScope.noAlertMessage)
+                throw AgentError.elementNotFound((scope ?? .systemAlert).noneMessage)
             }
             if let snapshot, !snapshot.dictionaryRepresentation.isEmpty {
                 lock.lock()
@@ -730,7 +741,7 @@ class SnapshotElementFinder {
             guard retry.shouldRetry(failedAttempts: failedAttempts, now: Date()) else { break }
             Thread.sleep(forTimeInterval: SnapshotRetry.pause)
         } while true
-        throw AgentError.internalError("Reading the system alert failed after retries: \(lastProblem)")
+        throw AgentError.internalError("Reading \((scope ?? .systemAlert).what) failed after retries: \(lastProblem)")
     }
 
     /// The last snapshot taken, for a scroll step's "did the list move"

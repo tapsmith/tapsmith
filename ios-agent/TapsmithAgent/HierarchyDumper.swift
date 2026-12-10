@@ -46,6 +46,27 @@ class HierarchyDumper {
         return xml
     }
 
+    /// `appXml` (a `<hierarchy>` dump of the app) with the nodes of
+    /// `treeXml` (another dump: a SpringBoard place a scoped locator
+    /// searched) added after the app's, their root marked
+    /// `tapsmith-non-app="true"` so the trace viewer's app locators leave it
+    /// out. `appXml` unchanged when either is not a dump.
+    static func appendingNonAppTree(_ treeXml: String, to appXml: String) -> String {
+        guard let open = treeXml.range(of: "<hierarchy>\n"),
+              let close = treeXml.range(of: "</hierarchy>", options: .backwards),
+              let appClose = appXml.range(of: "</hierarchy>", options: .backwards),
+              open.upperBound <= close.lowerBound
+        else { return appXml }
+        var nodes = String(treeXml[open.upperBound..<close.lowerBound])
+        // The root's opening tag is the first line; every node writes ` label=` first.
+        let rootTag = nodes.prefix { $0 != "\n" }
+        if !rootTag.contains("tapsmith-non-app=\"true\""),
+           let firstAttr = nodes.range(of: " label=\"") {
+            nodes.replaceSubrange(firstAttr, with: " tapsmith-non-app=\"true\" label=\"")
+        }
+        return String(appXml[..<appClose.lowerBound]) + nodes + String(appXml[appClose.lowerBound...])
+    }
+
     /// Dump the UI hierarchy from a pre-taken snapshot (avoids an extra IPC).
     func dump(from snapshot: XCUIElementSnapshot) -> String {
         var xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"

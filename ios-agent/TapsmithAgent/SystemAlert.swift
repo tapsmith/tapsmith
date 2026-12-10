@@ -93,25 +93,64 @@ struct SystemAlert: Equatable {
     }
 }
 
-/// The locators of `device.systemAlert()` (PILOT-1379): selectors with scope
-/// `systemAlert` search SpringBoard's frontmost alert, through a finder of
-/// their own (CommandHandler.systemAlertFinder) whose element ids carry
-/// `idPrefix`, so a later command on one of its ids goes back to it.
-enum SystemAlertScope {
+/// A place in SpringBoard locators can search instead of the app: the
+/// frontmost alert (`device.systemAlert()`, PILOT-1379), or the
+/// notifications (`device.notifications()`, PILOT-1632). Selectors with its
+/// `name` as their scope search it, through a finder of its own
+/// (CommandHandler.springBoardFinder) whose element ids carry `idPrefix`, so
+/// a later command on one of its ids goes back to it.
+struct SpringBoardScope: Equatable {
     /// The selector's `scope` value.
-    static let name = "systemAlert"
-    /// What every id the alert's finder hands out starts with.
-    static let idPrefix = "system-alert:"
+    let name: String
+    /// What every id its finder hands out starts with.
+    let idPrefix: String
+    /// The not-found message when what it searches is not on screen (no
+    /// alert is up; no banner, and Notification Center is closed), which a
+    /// search reads as no match.
+    let noneMessage: String
+    /// Its elements, as refusals name them.
+    let elements: String
+    /// What it searches, as a failed read names it.
+    let what: String
 
-    /// Whether a command's params address the system alert: a selector with
-    /// its scope, one of its finder's ids, or a nested selector with either.
-    static func isScoped(_ params: [String: Any]) -> Bool {
+    static let systemAlert = SpringBoardScope(
+        name: "systemAlert",
+        idPrefix: "system-alert:",
+        noneMessage: "No system alert is up (device.systemAlert() found no alert over the app)",
+        elements: "a system alert's elements (device.systemAlert())",
+        what: "the system alert"
+    )
+
+    static let notifications = SpringBoardScope(
+        name: "notifications",
+        idPrefix: "notifications:",
+        noneMessage: "No notification is on screen (device.notifications() found no notification banner, "
+            + "and Notification Center is not open)",
+        elements: "a notification's elements (device.notifications())",
+        what: "the notifications"
+    )
+
+    static let all = [systemAlert, notifications]
+
+    /// The scope a command's params address, if any.
+    static func of(_ params: [String: Any]) -> SpringBoardScope? {
+        all.first { $0.isScoped(params) }
+    }
+
+    /// The scope of a selector's `scope` value.
+    static func named(_ name: String?) -> SpringBoardScope? {
+        all.first { $0.name == name }
+    }
+
+    /// Whether a command's params address this scope: a selector with its
+    /// name, one of its finder's ids, or a nested selector with either.
+    func isScoped(_ params: [String: Any]) -> Bool {
         if (params["scope"] as? String) == name { return true }
         if let id = params["elementId"] as? String, id.hasPrefix(idPrefix) { return true }
         // A selector nested in a gesture's params (a scroll step's element,
         // a scroll's container, a drag's ends): only the app's finders read
-        // those, so the command is the alert's, and refused.
-        return nestedSelectorKeys.contains { key in
+        // those, so the command is the scope's, and refused.
+        return Self.nestedSelectorKeys.contains { key in
             (params[key] as? [String: Any]).map(isScoped) ?? false
         }
     }
@@ -119,18 +158,36 @@ enum SystemAlertScope {
     /// The params of the agent's gestures that carry a selector of their own.
     private static let nestedSelectorKeys = ["selector", "container", "scrollTo", "startElement", "source", "target"]
 
-    /// The not-found message when no system alert is up to search.
-    static let noAlertMessage = "No system alert is up (device.systemAlert() found no alert over the app)"
-
-    /// Whether `error` is the alert finder's "no system alert is up", which
-    /// a search reads as no match; any other error (a failed read, an
-    /// invalid selector) is the search's error.
-    static func isNoAlert(_ error: Error) -> Bool {
-        if case AgentError.elementNotFound(let message) = error { return message == noAlertMessage }
+    /// Whether `error` is this scope's "nothing on screen", which a search
+    /// reads as no match; any other error (a failed read, an invalid
+    /// selector) is the search's error.
+    func isNone(_ error: Error) -> Bool {
+        if case AgentError.elementNotFound(let message) = error { return message == noneMessage }
         return false
     }
 
-    /// The error for a command that does not work on a system alert's element.
+    /// The error for a command that does not work on this scope's elements.
+    func refusal(method: String) -> String {
+        "\(SystemAlertScope.sdkNames[method] ?? method) does not work on \(elements): " +
+            "they can be found, read and asserted on, and tapped with tap()."
+    }
+}
+
+/// The locators of `device.systemAlert()` (PILOT-1379): selectors with scope
+/// `systemAlert` search SpringBoard's frontmost alert (SpringBoardScope.systemAlert).
+enum SystemAlertScope {
+    static let scope = SpringBoardScope.systemAlert
+    /// The selector's `scope` value.
+    static var name: String { scope.name }
+    /// What every id the alert's finder hands out starts with.
+    static var idPrefix: String { scope.idPrefix }
+    /// The not-found message when no system alert is up to search.
+    static var noAlertMessage: String { scope.noneMessage }
+
+    static func isScoped(_ params: [String: Any]) -> Bool { scope.isScoped(params) }
+    static func isNoAlert(_ error: Error) -> Bool { scope.isNone(error) }
+    static func refusal(method: String) -> String { scope.refusal(method: method) }
+
     /// The SDK call an agent command comes from, as the user wrote it.
     static let sdkNames: [String: String] = [
         "typeText": "type()", "clearText": "clear()", "elementScreenshot": "screenshot()",
@@ -140,11 +197,6 @@ enum SystemAlertScope {
         "focus": "focus()", "blur": "blur()", "selectOption": "selectOption()",
         "highlight": "highlight()",
     ]
-
-    static func refusal(method: String) -> String {
-        "\(sdkNames[method] ?? method) does not work on a system alert's elements (device.systemAlert()): " +
-            "they can be found, read and asserted on, and tapped with tap()."
-    }
 }
 
 /// The alerts the agent answered on its own, oldest first, until the daemon

@@ -24,8 +24,21 @@ class CommandHandler {
     private let systemAlertFinder = SnapshotElementFinder(
         app: XCUIApplication(bundleIdentifier: "com.apple.springboard"),
         root: { $0.alerts.firstMatch },
-        idPrefix: SystemAlertScope.idPrefix
+        scope: .systemAlert
     )
+    /// The finder of `device.notifications()`'s locators (PILOT-1632): it
+    /// searches SpringBoard's notification banners and Notification Center
+    /// (SpringBoardNotifications.root), and its ids carry its scope's idPrefix.
+    private let notificationsFinder = SnapshotElementFinder(
+        app: XCUIApplication(bundleIdentifier: "com.apple.springboard"),
+        root: { SpringBoardNotifications.root(in: $0) },
+        scope: .notifications
+    )
+
+    /// The finder of a SpringBoard scope's locators.
+    private func springBoardFinder(_ scope: SpringBoardScope) -> SnapshotElementFinder {
+        scope == .notifications ? notificationsFinder : systemAlertFinder
+    }
 
     /// Cache of last clipboard text set via setClipboard.
     private var lastClipboardText = ""
@@ -738,6 +751,7 @@ class CommandHandler {
             .map { Date(timeIntervalSinceNow: $0.doubleValue / 1000) }
         snapshotFinder.commandDeadline = commandReadDeadline
         systemAlertFinder.commandDeadline = commandReadDeadline
+        notificationsFinder.commandDeadline = commandReadDeadline
 
         do {
             var result: [String: Any]?
@@ -821,54 +835,151 @@ class CommandHandler {
         }
     }
 
-    // MARK: - System alert (device.systemAlert())
+    // MARK: - The app out of the front
 
-    /// A command whose selector or element id addresses SpringBoard's
-    /// frontmost alert (SystemAlertScope). Finding (every reader and
-    /// assertion) and tapping work; anything else is refused, as the agent's
-    /// other gestures plan against the app's own tree.
-    private func dispatchSystemAlert(method: String, params: [String: Any]) throws -> [String: Any] {
+    /// Whether the app under test is in front. One that is not (sent to the
+    /// background, to read a notification on the home screen) is not read:
+    /// a snapshot of a suspended app waits out the accessibility timeout,
+    /// past the daemon's deadline, and holds up every command after it
+    /// (seen on iOS 18.5 and 26.4, PILOT-1632). The home key waits for
+    /// XCTest to report the app out of the front (ActionExecutor.pressKey).
+    private func appIsInFront() -> Bool {
+        var state = XCUIApplication.State.runningForeground
+        _ = ObjCExceptionCatcher.catchException { state = self.app.state }
+        return state == .runningForeground || state == .unknown
+    }
+
+    /// The hierarchy when the app is not in front: empty. SpringBoard's
+    /// own tree is not read in its place: on iOS 26's home screen a
+    /// snapshot of it takes seconds.
+    private func springBoardHierarchy() -> String {
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<hierarchy>\n</hierarchy>\n"
+    }
+
+    // MARK: - Notification Center (device.openNotifications(), PILOT-1632)
+
+    /// Open Notification Center: a swipe down from the screen's top edge,
+    /// on its left side (the right side opens Control Center), then wait
+    /// for it to show. Nothing to do when it is already open.
+    private func openNotificationCenter() throws {
+        if SpringBoardNotifications.isListOpen() { return }
+        // SpringBoard now and then lets an edge swipe pass (one coming
+        // straight after the app left the front): try it again.
+        var opened = false
+        for _ in 0..<3 where !opened {
+            try swipeScreen(from: CGPoint(x: 0.15, y: 0), to: CGPoint(x: 0.15, y: 0.6), what: "Opening Notification Center")
+            opened = SpringBoardNotifications.waitForList(open: true, timeout: SpringBoardNotifications.settleTimeout)
+        }
+        guard opened else {
+            throw AgentError.actionFailed(
+                "Notification Center did not open after a swipe down from the top-left of the screen. " +
+                    "It opens only when SpringBoard takes the swipe: is the screen asleep, or a full-screen system view in front?"
+            )
+        }
+    }
+
+    /// Close Notification Center: a swipe up from the screen's bottom edge,
+    /// then wait for it to go. Nothing to do when it is not open.
+    private func closeNotificationCenter() throws {
+        guard SpringBoardNotifications.isListOpen() else { return }
+        try swipeScreen(from: CGPoint(x: 0.5, y: 1), to: CGPoint(x: 0.5, y: 0.4), what: "Closing Notification Center")
+        guard SpringBoardNotifications.waitForList(open: false, timeout: SpringBoardNotifications.settleTimeout) else {
+            throw AgentError.actionFailed("Notification Center did not close after a swipe up from the bottom of the screen.")
+        }
+    }
+
+    /// Touch a point of the screen as SpringBoard lays it out (its own
+    /// interface space), through the agent's synthesized touch, held as a
+    /// finger's tap is.
+    private func touchScreen(at point: CGPoint, what: String) throws {
+        let screen = try springBoardScreen(what: what)
+        let native = HidTouch.nativePoint(point, screen: screen, device: ActionExecutor.currentDeviceTurn()) ?? point
+        guard EventSynthesizer.tap(at: native, hold: 0.1) else {
+            throw AgentError.actionFailed("\(what) failed: the agent could not synthesize the touch")
+        }
+    }
+
+    /// The screen's size as SpringBoard lays it out: the app may not be running.
+    private func springBoardScreen(what: String) throws -> CGSize {
+        var screen = actionExecutor.cachedScreenSize ?? .zero
+        if screen.width <= 0 || screen.height <= 0 {
+            _ = ObjCExceptionCatcher.catchException {
+                screen = (try? XCUIApplication(bundleIdentifier: "com.apple.springboard").snapshot().frame.size) ?? .zero
+            }
+        }
+        guard screen.width > 0, screen.height > 0 else {
+            throw AgentError.actionFailed("\(what) failed: the screen's size could not be read")
+        }
+        return screen
+    }
+
+    /// A swipe from one point of the screen to another, given as fractions
+    /// of the screen as the user sees it (0 and 1 are its edges, which a
+    /// system edge gesture starts from), through the agent's synthesized
+    /// touch, which does not wait for SpringBoard to go idle.
+    private func swipeScreen(from: CGPoint, to: CGPoint, what: String) throws {
+        let screen = try springBoardScreen(what: what)
+        let turn = ActionExecutor.currentDeviceTurn()
+        let point = { (f: CGPoint) in
+            CGPoint(x: min(max(f.x * screen.width, 1), screen.width - 1), y: min(max(f.y * screen.height, 1), screen.height - 1))
+        }
+        let start = HidTouch.nativePoint(point(from), screen: screen, device: turn) ?? point(from)
+        let end = HidTouch.nativePoint(point(to), screen: screen, device: turn) ?? point(to)
+        guard EventSynthesizer.drag(from: start, to: end, holdDuration: 0.05) else {
+            throw AgentError.actionFailed("\(what) failed: the agent could not synthesize the swipe")
+        }
+    }
+
+    // MARK: - SpringBoard scopes (device.systemAlert(), device.notifications())
+
+    /// A command whose selector or element id addresses a place in
+    /// SpringBoard (SpringBoardScope): the frontmost alert, or the
+    /// notifications. Finding (every reader and assertion) and tapping work;
+    /// anything else is refused, as the agent's other gestures plan against
+    /// the app's own tree.
+    private func dispatchSpringBoardScope(_ scope: SpringBoardScope, method: String, params: [String: Any]) throws -> [String: Any] {
+        let finder = springBoardFinder(scope)
         switch method {
         case "findElement", "waitForElement":
             let timeout = (params["timeout"] as? NSNumber)?.int64Value ?? 10000
-            return try findSystemAlertElement(SelectorParser.parse(params), timeoutMs: timeout).toDict()
+            return try findSpringBoardElement(finder, SelectorParser.parse(params), timeoutMs: timeout).toDict()
         case "findElements":
-            // No alert up: nothing matches. A failed read is an error, so
-            // an alert that is up never reads as gone.
+            // Nothing on screen: nothing matches. A failed read is an error,
+            // so an alert that is up never reads as gone.
             let elements: [ElementInfo]
             do {
-                elements = try systemAlertFinder.findElements(SelectorParser.parse(params))
-            } catch where SystemAlertScope.isNoAlert(error) {
+                elements = try finder.findElements(SelectorParser.parse(params))
+            } catch where scope.isNone(error) {
                 elements = []
             }
             return ["elements": elements.map { $0.toDict() }]
         case "tap":
-            try tapSystemAlertElement(params)
+            try tapSpringBoardElement(finder, params)
             return ["success": true]
         case "resolveActionPoint":
             // The daemon's HID gestures ask here first. A tap is made here,
-            // through XCTest, which touches SpringBoard's button wherever the
-            // alert is drawn; the daemon's other gestures are refused.
+            // through XCTest, which touches SpringBoard's element wherever it
+            // is drawn; the daemon's other gestures are refused.
             guard (params["forTap"] as? Bool) == true else {
-                throw AgentError.actionFailed(SystemAlertScope.refusal(method: "A double tap or long press"))
+                throw AgentError.actionFailed(scope.refusal(method: "A double tap or long press"))
             }
-            try tapSystemAlertElement(params)
+            try tapSpringBoardElement(finder, params)
             return ["tapped": true]
         default:
-            throw AgentError.actionFailed(SystemAlertScope.refusal(method: method))
+            throw AgentError.actionFailed(scope.refusal(method: method))
         }
     }
 
-    /// The first element of the system alert `selector` matches, looked for
-    /// until `timeoutMs` has passed (and never past the daemon's read
-    /// deadline), as an alert can come up a moment after the action that
+    /// The first element of the scope `selector` matches, looked for until
+    /// `timeoutMs` has passed (and never past the daemon's read deadline),
+    /// as an alert or a banner can come up a moment after the action that
     /// raises it.
-    private func findSystemAlertElement(_ selector: ElementSelector, timeoutMs: Int64) throws -> ElementInfo {
+    private func findSpringBoardElement(_ finder: SnapshotElementFinder, _ selector: ElementSelector, timeoutMs: Int64) throws -> ElementInfo {
         var deadline = Date(timeIntervalSinceNow: Double(max(0, timeoutMs)) / 1000)
         if let read = commandReadDeadline { deadline = min(deadline, read.addingTimeInterval(-0.5)) }
         while true {
             do {
-                return try systemAlertFinder.findElement(selector)
+                return try finder.findElement(selector)
             } catch let error as AgentError {
                 // Only "not there yet" is waited out: an invalid selector or
                 // a failed read is the answer now.
@@ -878,42 +989,57 @@ class CommandHandler {
         }
     }
 
-    /// Tap a system alert's element, by its id or its selector, through
-    /// XCTest: SpringBoard's button, not a point in the app.
-    private func tapSystemAlertElement(_ params: [String: Any]) throws {
+    /// Tap a scope's element, by its id or its selector, through XCTest:
+    /// SpringBoard's element, not a point in the app.
+    private func tapSpringBoardElement(_ finder: SnapshotElementFinder, _ params: [String: Any]) throws {
+        let scope = finder.scope ?? .systemAlert
         let elementId: String
         if let id = params["elementId"] as? String, !id.isEmpty {
             elementId = id
         } else {
-            elementId = try findSystemAlertElement(SelectorParser.parse(params), timeoutMs: actionTimeoutMs(params)).elementId
+            elementId = try findSpringBoardElement(finder, SelectorParser.parse(params), timeoutMs: actionTimeoutMs(params)).elementId
         }
         let stale = AgentError.elementNotFound(
-            "The system alert's element has gone stale: the alert closed before it was tapped"
+            scope == .notifications
+                ? "The notification's element has gone stale: it left the screen before it was tapped"
+                : "The system alert's element has gone stale: the alert closed before it was tapped"
         )
         let failure: Error?
-        if let element = try? systemAlertFinder.getElement(elementId) {
+        if scope == .notifications {
+            // A notification is touched where it was found, through the
+            // agent's synthesized touch with a hold: on iOS 26 XCTest's own
+            // tap on Notification Center's notification does not open it.
+            guard let frame = finder.foundFrame(elementId), !frame.isEmpty,
+                  let root = finder.scopedRootElement()
+            else { throw stale }
+            var up = false
+            _ = ObjCExceptionCatcher.catchException { up = root.exists }
+            guard up else { throw stale }
+            try touchScreen(at: CGPoint(x: frame.midX, y: frame.midY), what: "Tapping the notification")
+            touchBarrier()
+            return
+        } else if let element = try? finder.getElement(elementId) {
             var exists = false
             _ = ObjCExceptionCatcher.catchException { exists = element.exists }
             guard exists else { throw stale }
             failure = ObjCExceptionCatcher.catchException { element.tap() }
-        } else if let frame = systemAlertFinder.foundFrame(elementId), !frame.isEmpty {
+        } else if let frame = finder.foundFrame(elementId), !frame.isEmpty, let root = finder.scopedRootElement() {
             // Found by its place (`first()`, `nth()`, a role with no name):
             // no live element is bound to it, so the touch goes to the frame
-            // it was found at, as an app element's does, while the alert is up.
-            let alert = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
+            // it was found at, as an app element's does, while its root is up.
             var up = false
-            _ = ObjCExceptionCatcher.catchException { up = alert.exists }
+            _ = ObjCExceptionCatcher.catchException { up = root.exists }
             guard up else { throw stale }
             failure = ObjCExceptionCatcher.catchException {
-                alert.coordinate(withNormalizedOffset: .zero)
-                    .withOffset(CGVector(dx: frame.midX - alert.frame.minX, dy: frame.midY - alert.frame.minY))
+                root.coordinate(withNormalizedOffset: .zero)
+                    .withOffset(CGVector(dx: frame.midX - root.frame.minX, dy: frame.midY - root.frame.minY))
                     .tap()
             }
         } else {
             throw stale
         }
         if let failure {
-            throw AgentError.actionFailed("Tapping the system alert's element failed: \(failure.localizedDescription)")
+            throw AgentError.actionFailed("Tapping \(scope.elements.replacingOccurrences(of: "elements", with: "element")) failed: \(failure.localizedDescription)")
         }
         touchBarrier()
     }
@@ -2525,10 +2651,11 @@ class CommandHandler {
     // MARK: - Dispatch
 
     private func dispatch(method: String, params: [String: Any]) throws -> [String: Any] {
-        // `device.systemAlert()`'s locators search SpringBoard, not the app.
-        // A trace capture's element lookup is scoped below.
-        if SystemAlertScope.isScoped(params) && method != "captureTraceState" {
-            return try dispatchSystemAlert(method: method, params: params)
+        // `device.systemAlert()`'s and `device.notifications()`'s locators
+        // search SpringBoard, not the app. A trace capture's element lookup
+        // is scoped below.
+        if method != "captureTraceState", let scope = SpringBoardScope.of(params) {
+            return try dispatchSpringBoardScope(scope, method: method, params: params)
         }
         switch method {
 
@@ -2655,26 +2782,28 @@ class CommandHandler {
             // findElements uses; a failing selector fails only its entry.
             let raw = params["selectors"] as? [[String: Any]] ?? []
             let selectors = raw.map { SelectorParser.parse($0) }
-            let appSelectors = selectors.filter { !$0.searchesSystemAlert }
-            var results = appSelectors.isEmpty ? [] : try snapshotFinder.evaluateSelectors(appSelectors)
-            // `device.systemAlert()` locators, in their places: against the
-            // alert's own snapshot, none matching when no alert is up, and
-            // each failing with the read when it fails.
-            if selectors.contains(where: \.searchesSystemAlert) {
-                let alertSelectors = selectors.filter(\.searchesSystemAlert)
-                let alertResults: [Result<[ElementInfo], Error>]
+            var results = [Result<[ElementInfo], Error>](repeating: .success([]), count: selectors.count)
+            let appIndices = selectors.indices.filter { selectors[$0].springBoardScope == nil }
+            if !appIndices.isEmpty {
+                let appResults = try snapshotFinder.evaluateSelectors(appIndices.map { selectors[$0] })
+                for (i, result) in zip(appIndices, appResults) { results[i] = result }
+            }
+            // `device.systemAlert()` and `device.notifications()` locators, in
+            // their places: against their scope's own snapshot, none matching
+            // when nothing of it is on screen, and each failing with the read
+            // when it fails.
+            for scope in SpringBoardScope.all {
+                let indices = selectors.indices.filter { selectors[$0].springBoardScope == scope }
+                guard !indices.isEmpty else { continue }
+                let scoped: [Result<[ElementInfo], Error>]
                 do {
-                    alertResults = try systemAlertFinder.evaluateSelectors(alertSelectors)
-                } catch where SystemAlertScope.isNoAlert(error) {
-                    alertResults = alertSelectors.map { _ in .success([]) }
+                    scoped = try springBoardFinder(scope).evaluateSelectors(indices.map { selectors[$0] })
+                } catch where scope.isNone(error) {
+                    scoped = indices.map { _ in .success([]) }
                 } catch {
-                    alertResults = alertSelectors.map { _ in .failure(error) }
+                    scoped = indices.map { _ in .failure(error) }
                 }
-                var app = results.makeIterator()
-                var alert = alertResults.makeIterator()
-                results = selectors.map { selector in
-                    selector.searchesSystemAlert ? (alert.next() ?? .success([])) : (app.next() ?? .success([]))
-                }
+                for (i, result) in zip(indices, scoped) { results[i] = result }
             }
             return ["results": results.map { result -> [String: Any] in
                 switch result {
@@ -3336,7 +3465,17 @@ class CommandHandler {
 
         // ─── UI Hierarchy ───
 
+        case "openNotifications":
+            try openNotificationCenter()
+            return ["success": true]
+
+        case "closeNotifications":
+            try closeNotificationCenter()
+            return ["success": true]
+
         case "getUiHierarchy":
+            // Not the app's when it is not in front (see `appIsInFront`).
+            if !appIsInFront() { return ["hierarchy": springBoardHierarchy()] }
             let xml = try hierarchyDumper.dump()
             return ["hierarchy": xml]
 
@@ -3344,16 +3483,23 @@ class CommandHandler {
             var result: [String: Any] = ["success": true]
             let wantScreenshot = params["screenshot"] as? Bool ?? false
             let wantHierarchy = params["hierarchy"] as? Bool ?? false
-            // A device.systemAlert() locator's element is in SpringBoard's
-            // alert, looked up on its own below; the app's snapshot is only
-            // for the hierarchy then.
-            let alertSelector = SystemAlertScope.isScoped(params) ? SelectorParser.parse(params) : nil
-            let hasSelector = alertSelector == nil && SelectorParser.hasSelector(params)
+            // A device.systemAlert() or device.notifications() locator's
+            // element is in SpringBoard, looked up on its own below; the
+            // app's snapshot is only for the hierarchy then.
+            let springBoardScope = SpringBoardScope.of(params)
+            let scopedSelector = springBoardScope != nil ? SelectorParser.parse(params) : nil
+            let hasSelector = scopedSelector == nil && SelectorParser.hasSelector(params)
+            // An app that is not in front (sent to the background, to read a
+            // notification on the home screen) is not read: a snapshot of a
+            // suspended app waits out the accessibility timeout, past the
+            // daemon's deadline, and holds up the commands after it
+            // (PILOT-1632, seen on iOS 18.5 and 26.4).
+            let appInFront = (wantHierarchy || hasSelector) ? appIsInFront() : true
 
             // Take one shared snapshot for hierarchy + element lookup.
             var snapshot: XCUIElementSnapshot?
             var snapshotError: Error?
-            if wantHierarchy || hasSelector {
+            if appInFront && (wantHierarchy || hasSelector) {
                 do {
                     snapshot = try snapshotFinder.takeSnapshot()
                 } catch {
@@ -3369,7 +3515,9 @@ class CommandHandler {
                 result["screenshotData"] = Self.uprightPNG(XCUIScreen.main.screenshot()).png.base64EncodedString()
             }
             if wantHierarchy {
-                if let snapshot = snapshot {
+                if !appInFront {
+                    result["hierarchyXml"] = springBoardHierarchy()
+                } else if let snapshot = snapshot {
                     result["hierarchyXml"] = hierarchyDumper.dump(from: snapshot)
                 } else if snapshotError != nil {
                     result["hierarchyXml"] = hierarchyDumper.dumpFallback()
@@ -3377,7 +3525,9 @@ class CommandHandler {
                     result["hierarchyXml"] = try hierarchyDumper.dump()
                 }
             }
-            if hasSelector {
+            if hasSelector && !appInFront {
+                result["elementFound"] = false
+            } else if hasSelector {
                 let selector = SelectorParser.parse(params)
                 if let snapshot = snapshot,
                    let element = try? snapshotFinder.findElement(selector, fromSnapshot: snapshot) {
@@ -3387,12 +3537,22 @@ class CommandHandler {
                     result["elementFound"] = false
                 }
             }
-            if let alertSelector {
-                if let element = try? systemAlertFinder.findElement(alertSelector) {
+            if let springBoardScope, let scopedSelector {
+                let finder = springBoardFinder(springBoardScope)
+                if let element = try? finder.findElement(scopedSelector) {
                     result["elementFound"] = true
                     result["element"] = element.toDict()
                 } else {
                     result["elementFound"] = false
+                }
+                // What the scoped locator searched, after the app's own
+                // nodes, so a trace shows the notification or alert it acted
+                // on (PILOT-1632). Marked non-app: the app's locators never
+                // match it. (With the app not in front, SpringBoard's whole
+                // tree is shown already.)
+                if wantHierarchy, appInFront, let xml = result["hierarchyXml"] as? String,
+                   let snapshot = try? finder.takeSnapshot() {
+                    result["hierarchyXml"] = HierarchyDumper.appendingNonAppTree(hierarchyDumper.dump(from: snapshot), to: xml)
                 }
             }
             return result
@@ -3825,6 +3985,7 @@ class CommandHandler {
                 // the screen is no longer known to be right.
                 snapshotFinder.invalidateScreenSize()
                 systemAlertFinder.invalidateScreenSize()
+                notificationsFinder.invalidateScreenSize()
                 actionExecutor.cachedScreenSize = nil
                 throw AgentError.actionFailed("Could not turn the device to \(orientation.lowercased()): \(turnError)")
             }
@@ -3847,6 +4008,7 @@ class CommandHandler {
             )
             snapshotFinder.invalidateScreenSize()
             systemAlertFinder.invalidateScreenSize()
+            notificationsFinder.invalidateScreenSize()
             // The action executor keeps its own copy (dropdown options are
             // judged against it): drop it too, so it reads the turned screen.
             actionExecutor.cachedScreenSize = nil
@@ -4407,4 +4569,51 @@ private struct ReadinessSnapshot: AppReadiness.Node {
     var identifier: String { snapshot.identifier }
     var frame: CGRect { snapshot.frame }
     var childNodes: [AppReadiness.Node] { snapshot.children.map { ReadinessSnapshot(snapshot: $0) } }
+}
+
+// MARK: - Notifications (device.notifications(), PILOT-1632)
+
+/// SpringBoard's notification UI: a banner's window, and Notification
+/// Center (the cover sheet, which is also the lock screen). Both show each
+/// notification as a `NotificationShortLookView` (measured on iOS 18.5).
+enum SpringBoardNotifications {
+    /// The cover sheet's window: Notification Center, or the lock screen.
+    static let listWindowId = "SBCoverSheetWindow"
+    /// The view each notification is drawn in, in a banner and in the list.
+    static let notificationViewId = "NotificationShortLookView"
+    /// How long Notification Center may take to open or close after a swipe.
+    static let settleTimeout: TimeInterval = 3
+
+    private static var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
+
+    /// What `device.notifications()` searches: Notification Center when it
+    /// is open, else the window of the banner on screen. When neither is up
+    /// the element does not exist, which the finder reads as "nothing on
+    /// screen" (SpringBoardScope.notifications.noneMessage).
+    static func root(in springboard: XCUIApplication) -> XCUIElement {
+        let list = springboard.windows.matching(identifier: listWindowId).firstMatch
+        var open = false
+        _ = ObjCExceptionCatcher.catchException { open = list.exists }
+        if open { return list }
+        return springboard.windows.containing(.any, identifier: notificationViewId).firstMatch
+    }
+
+    /// Whether Notification Center (or the lock screen) is showing.
+    static func isListOpen() -> Bool {
+        var open = false
+        _ = ObjCExceptionCatcher.catchException {
+            open = springboard.windows.matching(identifier: listWindowId).firstMatch.exists
+        }
+        return open
+    }
+
+    /// Wait up to `timeout` for Notification Center to be `open` or not.
+    static func waitForList(open: Bool, timeout: TimeInterval) -> Bool {
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        repeat {
+            if isListOpen() == open { return true }
+            Thread.sleep(forTimeInterval: 0.1)
+        } while Date() < deadline
+        return isListOpen() == open
+    }
 }
