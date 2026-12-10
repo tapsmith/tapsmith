@@ -4,6 +4,7 @@ import * as Linking from "expo-linking"
 import { Stack } from "expo-router"
 import type { ReactNode } from "react"
 import { StyleSheet, View } from "react-native"
+import { useNotificationRouting } from "../components/notifications"
 import { AuthProvider, useAuth } from "./auth-context"
 
 /**
@@ -44,6 +45,8 @@ function TapsmithHooks({ children }: { children: ReactNode }) {
 const TRACKED_STORES = [AsyncStorage]
 
 export default function RootLayout() {
+  // A tapped notification opens the screen its data names (e2e notifications tests).
+  useNotificationRouting()
   return (
     <AuthProvider>
       <View style={styles.container}>

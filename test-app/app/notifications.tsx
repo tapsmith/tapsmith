@@ -1,41 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native"
 import * as Notifications from "expo-notifications"
-
-// A push that arrives while the app is in front is shown as a banner too, as
-// most apps configure it.
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: false,
-    shouldSetBadge: false,
-  }),
-})
-
-/**
- * The push's custom data. On Android it is the FCM message's data map (which
- * leaves out the message's `google.*` / `gcm.*` keys). On iOS
- * it is the APNs payload's own keys, everything but `aps` (expo-notifications'
- * `content.data` reads only the `body` key that Expo's push service nests its
- * data under, so a push from another backend would show nothing there).
- */
-function pushData(notification: Notifications.Notification): Record<string, unknown> {
-  const { trigger } = notification.request
-  if (trigger && typeof trigger === "object" && "type" in trigger && trigger.type === "push") {
-    if (trigger.payload) {
-      const { aps: _aps, ...rest } = trigger.payload
-      return rest
-    }
-    if (trigger.remoteMessage) {
-      // `dataString` is expo-notifications' copy of the `body` key, not the
-      // message's own data.
-      const { dataString: _dataString, ...rest } = trigger.remoteMessage.data ?? {}
-      return rest
-    }
-  }
-  return notification.request.content.data ?? {}
-}
+import { ALERTS_CHANNEL, pushData } from "../components/notifications"
 
 function describeData(data: Record<string, unknown>): string {
   const keys = Object.keys(data).sort()
@@ -96,6 +62,15 @@ export default function NotificationsScreen() {
     }
   }, [])
 
+  // Posted by the app itself, so it needs no push service: it works on a
+  // physical iPhone too. Tapping it opens the Toggles screen.
+  const postLocal = useCallback(async () => {
+    await Notifications.scheduleNotificationAsync({
+      content: { title: "Reminder from the test app", body: "Tap to open Toggles", data: { url: "/toggles" } },
+      trigger: Platform.OS === "android" ? { channelId: ALERTS_CHANNEL } : null,
+    })
+  }, [])
+
   const clearDelivered = useCallback(async () => {
     await Notifications.dismissAllNotificationsAsync()
     setDelivered([])
@@ -120,6 +95,15 @@ export default function NotificationsScreen() {
         accessibilityLabel="Allow notifications"
       >
         <Text style={styles.buttonText}>Allow notifications</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        style={styles.button}
+        onPress={postLocal}
+        accessibilityRole="button"
+        accessibilityLabel="Post a local notification"
+      >
+        <Text style={styles.buttonText}>Post a local notification</Text>
       </TouchableOpacity>
 
       <Text style={styles.section}>Received in the foreground</Text>
