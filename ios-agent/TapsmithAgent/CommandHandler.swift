@@ -852,11 +852,15 @@ class CommandHandler {
         return state != .runningBackground && state != .runningBackgroundSuspended
     }
 
-    /// The hierarchy when the app is not in front: empty. SpringBoard's
-    /// own tree is not read in its place: on iOS 26's home screen a
-    /// snapshot of it takes seconds.
+    /// The hierarchy when the app is not in front: the notifications on
+    /// screen, if any, else empty. SpringBoard's whole tree is not read in
+    /// its place: on iOS 26's home screen a snapshot of it takes seconds.
     private func springBoardHierarchy() -> String {
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<hierarchy>\n</hierarchy>\n"
+        let empty = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<hierarchy>\n</hierarchy>\n"
+        // What is on screen of the notifications, when anything is (a banner,
+        // Notification Center): a snapshot of that window only, which is quick.
+        guard let snapshot = try? notificationsFinder.takeSnapshot() else { return empty }
+        return HierarchyDumper.appendingNonAppTree(hierarchyDumper.dump(from: snapshot), to: empty)
     }
 
     // MARK: - Notification Center (device.openNotifications(), PILOT-1632)
@@ -870,9 +874,15 @@ class CommandHandler {
         // straight after the app left the front): try it again.
         var opened = false
         for _ in 0..<3 where !opened {
+            // A banner at the top takes the edge swipe (QA on iOS 26.4): it
+            // goes by itself within seconds, so let it, first.
+            SpringBoardNotifications.waitForBannerGone(timeout: SpringBoardNotifications.bannerLife)
             try swipeScreen(from: CGPoint(x: 0.15, y: 0), to: CGPoint(x: 0.15, y: 0.6), what: "Opening Notification Center")
             opened = SpringBoardNotifications.waitForList(open: true, timeout: SpringBoardNotifications.settleTimeout)
         }
+        // The cover sheet's window exists from the start of its slide: let
+        // it come to rest, so the rows are found, and touched, where they stay.
+        if opened { Thread.sleep(forTimeInterval: SpringBoardNotifications.slideSettle) }
         guard opened else {
             throw AgentError.actionFailed(
                 "Notification Center did not open after a swipe down from the top-left of the screen. " +
@@ -899,6 +909,20 @@ class CommandHandler {
         let native = HidTouch.nativePoint(point, screen: screen, device: ActionExecutor.currentDeviceTurn()) ?? point
         guard EventSynthesizer.tap(at: native, hold: 0.1) else {
             throw AgentError.actionFailed("\(what) failed: the agent could not synthesize the touch")
+        }
+    }
+
+    /// Swipe right across `frame` (SpringBoard's interface space), through
+    /// the agent's synthesized touch.
+    private func swipeAcross(_ frame: CGRect, what: String) throws {
+        let screen = try springBoardScreen(what: what)
+        let turn = ActionExecutor.currentDeviceTurn()
+        let from = CGPoint(x: frame.minX + frame.width * 0.15, y: frame.midY)
+        let to = CGPoint(x: min(frame.maxX - 4, screen.width - 2), y: frame.midY)
+        let start = HidTouch.nativePoint(from, screen: screen, device: turn) ?? from
+        let end = HidTouch.nativePoint(to, screen: screen, device: turn) ?? to
+        guard EventSynthesizer.drag(from: start, to: end, holdDuration: 0.05) else {
+            throw AgentError.actionFailed("\(what) failed: the agent could not synthesize the swipe")
         }
     }
 
@@ -966,6 +990,14 @@ class CommandHandler {
             guard (params["forTap"] as? Bool) == true else {
                 throw AgentError.actionFailed(scope.refusal(method: "A double tap or long press"))
             }
+            // A banner is touched by the daemon's HID tap where it can (a
+            // simulator): a real finger's touch. A notification in
+            // Notification Center is opened by the agent instead, with a
+            // swipe (tapSpringBoardElement).
+            if scope == .notifications, !SpringBoardNotifications.isListOpen(),
+               let point = try notificationTouchPoint(finder, params) {
+                return ["x": Double(point.x), "y": Double(point.y), "holdMs": 60, "tap": true]
+            }
             try tapSpringBoardElement(finder, params)
             return ["tapped": true]
         default:
@@ -990,6 +1022,23 @@ class CommandHandler {
                 Thread.sleep(forTimeInterval: 0.2)
             }
         }
+    }
+
+    /// The native-portrait point at the centre of the notification `params`
+    /// name (its id, or its selector), for the daemon's HID tap; nil when it
+    /// cannot be mapped (then the agent taps it itself).
+    private func notificationTouchPoint(_ finder: SnapshotElementFinder, _ params: [String: Any]) throws -> CGPoint? {
+        let elementId: String
+        if let id = params["elementId"] as? String, !id.isEmpty {
+            elementId = id
+        } else {
+            elementId = try findSpringBoardElement(finder, SelectorParser.parse(params), timeoutMs: actionTimeoutMs(params)).elementId
+        }
+        guard let frame = finder.foundFrame(elementId), !frame.isEmpty else {
+            throw AgentError.elementNotFound("The notification's element has gone stale: it left the screen before it was tapped")
+        }
+        let screen = try springBoardScreen(what: "Tapping the notification")
+        return HidTouch.nativePoint(CGPoint(x: frame.midX, y: frame.midY), screen: screen, device: ActionExecutor.currentDeviceTurn())
     }
 
     /// Tap a scope's element, by its id or its selector, through XCTest:
@@ -1018,7 +1067,15 @@ class CommandHandler {
             var up = false
             _ = ObjCExceptionCatcher.catchException { up = root.exists }
             guard up else { throw stale }
-            try touchScreen(at: CGPoint(x: frame.midX, y: frame.midY), what: "Tapping the notification")
+            if SpringBoardNotifications.isListOpen() {
+                // Notification Center is the cover sheet, which takes a tap
+                // on a notification only as a hint to swipe it ("Open"
+                // slides in; measured on iOS 26.4, and nothing on 18.5): a
+                // swipe to the right across it opens it, as a user's does.
+                try swipeAcross(frame, what: "Opening the notification")
+            } else {
+                try touchScreen(at: CGPoint(x: frame.midX, y: frame.midY), what: "Tapping the notification")
+            }
             touchBarrier()
             return
         } else if let element = try? finder.getElement(elementId) {
@@ -3542,18 +3599,22 @@ class CommandHandler {
             }
             if let springBoardScope, let scopedSelector {
                 let finder = springBoardFinder(springBoardScope)
-                if let element = try? finder.findElement(scopedSelector) {
+                // One snapshot of the scope for the lookup and the dump: the
+                // capture has a few seconds in all.
+                let snapshot = try? finder.takeSnapshot()
+                if let snapshot, let element = try? finder.findElement(scopedSelector, fromSnapshot: snapshot) {
                     result["elementFound"] = true
                     result["element"] = element.toDict()
                 } else {
                     result["elementFound"] = false
                 }
                 // What the scoped locator searched, after the app's own
-                // nodes (none when the app is not in front), so a trace
-                // shows the notification or alert it acted on (PILOT-1632).
-                // Marked non-app: the app's locators never match it.
-                if wantHierarchy, let xml = result["hierarchyXml"] as? String,
-                   let snapshot = try? finder.takeSnapshot() {
+                // nodes, so a trace shows the notification or alert it acted
+                // on (PILOT-1632). Marked non-app: the app's locators never
+                // match it. With the app not in front, the notifications are
+                // in the hierarchy already (springBoardHierarchy).
+                let shown = !appInFront && springBoardScope == .notifications
+                if wantHierarchy, !shown, let snapshot, let xml = result["hierarchyXml"] as? String {
                     result["hierarchyXml"] = HierarchyDumper.appendingNonAppTree(hierarchyDumper.dump(from: snapshot), to: xml)
                 }
             }
@@ -3922,6 +3983,10 @@ class CommandHandler {
             // alert still up: it is a leftover.
             if params["answerLeftoverAlerts"] as? Bool == true {
                 answerLeftoverSystemAlerts()
+                // Notification Center a test left open covers the app, and
+                // the next reset's link is refused while it is up
+                // (LSApplicationWorkspace error 115, PILOT-1632): close it.
+                if SpringBoardNotifications.isListOpen() { try? closeNotificationCenter() }
             }
             return ["events": systemAlertEvents.take()]
 
@@ -4585,6 +4650,8 @@ enum SpringBoardNotifications {
     static let notificationViewId = "NotificationShortLookView"
     /// How long Notification Center may take to open or close after a swipe.
     static let settleTimeout: TimeInterval = 3
+    /// How long Notification Center's slide takes to come to rest once its window is up.
+    static let slideSettle: TimeInterval = 0.6
 
     private static var springboard: XCUIApplication { XCUIApplication(bundleIdentifier: "com.apple.springboard") }
 
@@ -4598,6 +4665,23 @@ enum SpringBoardNotifications {
         _ = ObjCExceptionCatcher.catchException { open = list.exists }
         if open { return list }
         return springboard.windows.containing(.any, identifier: notificationViewId).firstMatch
+    }
+
+    /// How long a banner stays up at most, by itself.
+    static let bannerLife: TimeInterval = 7
+
+    /// Wait up to `timeout` while a banner is on screen (and Notification
+    /// Center is not open).
+    static func waitForBannerGone(timeout: TimeInterval) {
+        let deadline = Date(timeIntervalSinceNow: timeout)
+        while Date() < deadline {
+            var up = false
+            _ = ObjCExceptionCatcher.catchException {
+                up = springboard.windows.containing(.any, identifier: notificationViewId).firstMatch.exists
+            }
+            guard up, !isListOpen() else { return }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
     }
 
     /// Whether Notification Center (or the lock screen) is showing.
