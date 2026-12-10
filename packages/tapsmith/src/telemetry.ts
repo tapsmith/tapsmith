@@ -29,6 +29,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { builtinModules } from 'node:module';
 import type { TapsmithConfig } from './config.js';
 import { isRecoverableInfrastructureError } from './worker-protocol.js';
 
@@ -322,6 +323,8 @@ export class Telemetry {
   private _consecutiveFailures = 0;
   /** True once this process has reported a setup failure: one per invocation. */
   private _setupFailedReported = false;
+  /** True once this process has printed the notice, whether or not the flag could be persisted. */
+  private _noticePrinted = false;
 
   constructor(opts: TelemetryOptions = {}) {
     this._env = opts.env ?? process.env;
@@ -406,9 +409,10 @@ export class Telemetry {
    */
   printNoticeIfFirstRun(config: Pick<TapsmithConfig, 'telemetry'> | undefined): boolean {
     try {
-      if (!this.isEnabled(config)) return false;
+      if (!this.isEnabled(config) || this._noticePrinted) return false;
       const state = this._peekState() ?? { createdAt: new Date().toISOString(), noticeShown: false };
       if (state.noticeShown) return false;
+      this._noticePrinted = true;
       this._writeNotice(telemetryNoticeText());
       // Only burn the once-per-machine flag when the notice actually reached a
       // person. An MCP server whose stderr is the host's log leaves it unset,
@@ -874,19 +878,62 @@ export function classifyFailure(err: unknown): FailureKind {
   return fallback ?? 'user_code';
 }
 
+/** How many files {@link configFileLeavesTelemetryOn} reads before giving up (and treating the config as opted out). */
+const MAX_CONFIG_FILES_SCANNED = 50;
+const CONFIG_EXTENSIONS = ['', '.ts', '.mts', '.cts', '.js', '.mjs', '.cjs', '/index.ts', '/index.js'];
+/** `import … from '…'`, `export … from '…'`, `import('…')`, `require('…')`. */
+const MODULE_SPECIFIER = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)['"]([^'"]+)['"]/g;
+
 /**
  * Whether a config file that could not be loaded can be assumed not to opt
- * out: it must be readable and not mention `telemetry` anywhere. A config
- * that does (`telemetry: false`, or anything else) is treated as opted out,
- * since what it says cannot be evaluated.
+ * out, read as text since it cannot be evaluated: neither it nor any local
+ * file it imports may mention `telemetry`, and it may import no package but
+ * `tapsmith` and Node's own modules (a shared config package could hold the
+ * opt-out). Anything unreadable or unresolvable counts as opted out.
  */
 function configFileLeavesTelemetryOn(configPath: string | undefined): boolean {
   if (!configPath) return false;
+  const pending = [path.resolve(configPath)];
+  const seen = new Set<string>();
   try {
-    return !/telemetry/i.test(fs.readFileSync(configPath, 'utf-8'));
+    while (pending.length > 0) {
+      const file = pending.pop()!;
+      if (seen.has(file)) continue;
+      if (seen.size >= MAX_CONFIG_FILES_SCANNED) return false;
+      seen.add(file);
+      const text = fs.readFileSync(file, 'utf-8');
+      if (/telemetry/i.test(text)) return false;
+      for (const match of text.matchAll(MODULE_SPECIFIER)) {
+        const specifier = match[1]!;
+        if (specifier.startsWith('.') || path.isAbsolute(specifier)) {
+          const resolved = resolveLocalModule(path.resolve(path.dirname(file), specifier));
+          if (!resolved) return false;
+          pending.push(resolved);
+        } else if (!isTapsmithOrBuiltin(specifier)) {
+          return false;
+        }
+      }
+    }
+    return true;
   } catch {
     return false;
   }
+}
+
+function resolveLocalModule(base: string): string | undefined {
+  // `./base.js` in TypeScript source names `./base.ts`.
+  const stem = base.replace(/\.(?:[mc]?js)$/, '');
+  for (const candidate of [base, ...CONFIG_EXTENSIONS.map((ext) => stem + ext)]) {
+    try {
+      if (fs.statSync(candidate).isFile()) return candidate;
+    } catch { /* try the next */ }
+  }
+  return undefined;
+}
+
+function isTapsmithOrBuiltin(specifier: string): boolean {
+  if (specifier === 'tapsmith' || specifier.startsWith('tapsmith/')) return true;
+  return specifier.startsWith('node:') || builtinModules.includes(specifier.split('/')[0]!);
 }
 
 // ─── Process-wide client ───

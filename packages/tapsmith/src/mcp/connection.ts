@@ -29,6 +29,7 @@ import {
   releaseDeviceClaim,
   withoutHeldDevices,
 } from '../device-claims.js';
+import { tagFailureKind } from '../telemetry.js';
 
 const DEFAULT_ADDRESS = 'localhost:50051';
 
@@ -1454,7 +1455,7 @@ async function ensurePrimaryTarget(
     discardDaemon(conn);
     await refreshDeviceIndex();
     const targetMiss = target && configTargetMissMessageFor(target, platform ?? target.platform, { visible, all, unusable }, exclude);
-    throw new Error(targetMiss || noDeviceMessageWithClaims(all, platform, wanted, visible, uiHeldDevices(), pinSource, unusable));
+    throw tagFailureKind(new Error(targetMiss || noDeviceMessageWithClaims(all, platform, wanted, visible, uiHeldDevices(), pinSource, unusable)), 'device');
   }
 
   conn.claimedBy = key;
@@ -2531,7 +2532,7 @@ async function startAgentFromConfig(
 
   const fail = (what: string, msg: string): void => {
     log(`Warning: ${what} (${describeGrpcStatus(msg)}). Device tools may not work.`);
-    if (options?.required) throw new Error(`Failed to start the agent on ${options.serial ?? 'this device'}: ${msg}`);
+    if (options?.required) throw tagFailureKind(new Error(`Failed to start the agent on ${options.serial ?? 'this device'}: ${msg}`), 'infrastructure');
   };
 
   const rootDir = config?.rootDir ?? process.cwd();

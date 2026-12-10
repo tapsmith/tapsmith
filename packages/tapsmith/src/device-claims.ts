@@ -655,6 +655,7 @@ export class DaemonClaimedError extends Error {
       + 'Use a different daemon address, or stop that session.',
     );
     this.name = 'DaemonClaimedError';
+    tagFailureKind(this, 'device');
   }
 }
 

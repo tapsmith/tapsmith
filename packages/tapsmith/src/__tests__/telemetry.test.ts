@@ -23,7 +23,7 @@ import { ConfigValidationError, TapsmithNotInstalledError } from '../config.js';
 import { EmulatorBootTimeoutError, EmulatorExitedError } from '../emulator.js';
 import { DeviceClaimedError, type DeviceClaim } from '../device-claims.js';
 import { ListDevicesError } from '../list-devices.js';
-import { LaunchSetupError } from '../dispatcher.js';
+import { LaunchSetupError, pinnedWorkerDevices } from '../dispatcher.js';
 import { BlockingDialogError, AppUnderTestDialogError } from '../session-preflight.js';
 import { StrictModeViolationError } from '../element-handle.js';
 import { expect as tapsmithExpect } from '../expect.js';
@@ -724,6 +724,16 @@ describe('first-run notice visibility (PILOT-330 review)', () => {
     expect(notices).toHaveLength(2);
   });
 
+  it('prints it at most once per process even when "shown" cannot be persisted (PILOT-1633)', () => {
+    const notices: string[] = [];
+    const hidden = make({ notices, noticeVisible: false });
+    expect(hidden.printNoticeIfFirstRun({})).toBe(true);
+    // A setup failure after the CLI's own notice must not print it again.
+    hidden.recordSetupFailed({}, { mode: 'test', failureKind: 'device' });
+    expect(hidden.printNoticeIfFirstRun({})).toBe(false);
+    expect(notices).toHaveLength(1);
+  });
+
   it('never throws when the notice sink is broken', () => {
     const t = new Telemetry({
       stateFile,
@@ -779,6 +789,14 @@ describe('classifyFailure()', () => {
     expect(classifyFailure(new LaunchSetupError('No worker could start'))).toBe('app_launch');
     expect(classifyFailure(new LaunchSetupError('Could not list devices', { cause: new ListDevicesError('X', 'm', 'f') }))).toBe('device');
     expect(classifyFailure(tagFailureKind(new Error('Failed to launch app: x'), 'app_launch'))).toBe('app_launch');
+  });
+
+  it('a parallel run\'s start failure says what failed rather than falling back to app_launch', async () => {
+    const pinMissing = await caught(() => pinnedWorkerDevices([{ name: 'a', device: 'emulator-5556' }], [], false, []));
+    expect(classifyFailure(pinMissing)).toBe('device');
+    // A worker's start error crosses IPC as text plus its category; "No worker could start" keeps it as the cause.
+    const workerError = tagFailureKind(new Error('Failed to start agent: x'), 'infrastructure');
+    expect(classifyFailure(new LaunchSetupError('No worker could start: x', { cause: workerError }))).toBe('infrastructure');
   });
 
   it('infrastructure: the runner\'s recoverable infrastructure signatures', () => {
@@ -1005,6 +1023,24 @@ describe('Telemetry.recordSetupFailed() (PILOT-1633)', () => {
     };
     expect(await sent({ unloadedConfigPath: plain })).toBe(true);
     expect(await sent({ unloadedConfigPath: optedOut })).toBe(false);
+
+    // An opt-out in a base config the failing one imports (TypeScript's `.js` naming a `.ts`).
+    fs.writeFileSync(path.join(tempDir, 'base.config.ts'), 'export default { telemetry: false };\n');
+    const spreadsBase = path.join(tempDir, 'spreads-base.config.ts');
+    fs.writeFileSync(spreadsBase, "import base from './base.config.js';\nexport default { ...base, worker: 2 };\n");
+    expect(await sent({ unloadedConfigPath: spreadsBase })).toBe(false);
+    // A local import without an opt-out, tapsmith and Node's modules: still sent.
+    fs.writeFileSync(path.join(tempDir, 'devices.ts'), 'export const devices = 2;\n');
+    const localImports = path.join(tempDir, 'local-imports.config.ts');
+    fs.writeFileSync(localImports, "import { defineConfig } from 'tapsmith';\nimport * as path from 'node:path';\nimport fs from 'fs';\nimport { devices } from './devices';\nexport default defineConfig({ workers: 'two', rootDir: path.resolve('.'), devices });\n");
+    expect(await sent({ unloadedConfigPath: localImports })).toBe(true);
+    // A shared config package could hold the opt-out; an import that does not resolve could too.
+    const sharedPackage = path.join(tempDir, 'shared.config.ts');
+    fs.writeFileSync(sharedPackage, "import shared from '@acme/tapsmith-config';\nexport default { ...shared, workers: 'two' };\n");
+    expect(await sent({ unloadedConfigPath: sharedPackage })).toBe(false);
+    const missingImport = path.join(tempDir, 'missing-import.config.ts');
+    fs.writeFileSync(missingImport, "import base from './nowhere';\nexport default { ...base };\n");
+    expect(await sent({ unloadedConfigPath: missingImport })).toBe(false);
     expect(await sent({ unloadedConfigPath: path.join(tempDir, 'missing.config.ts') })).toBe(false);
     expect(await sent({})).toBe(false);
   });

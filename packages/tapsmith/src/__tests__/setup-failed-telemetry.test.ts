@@ -52,6 +52,27 @@ function runTest(config: string, args: string[] = [], env: NodeJS.ProcessEnv = {
 
 const INVALID = 'export default { workers: "two" };\n';
 
+/**
+ * An Android project with no device: a fake `adb` on PATH that lists none and
+ * an empty SDK, so the run fails at device setup without touching a real one.
+ * Two test files (with no tests, which device setup never gets far enough to
+ * notice), so `--workers 2` really runs in parallel.
+ */
+function noDeviceEnv(): NodeJS.ProcessEnv {
+  const bin = path.join(tmpDir, 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'adb'), '#!/bin/sh\nif [ "$1" = "devices" ]; then echo "List of devices attached"; echo; fi\nexit 0\n');
+  fs.chmodSync(path.join(bin, 'adb'), 0o755);
+  fs.mkdirSync(path.join(tmpDir, 'sdk'), { recursive: true });
+  for (const name of ['a', 'b']) fs.writeFileSync(path.join(tmpDir, 'tests', `${name}.test.ts`), 'export {};\n');
+  return {
+    PATH: `${bin}${path.delimiter}${process.env.PATH ?? ''}`,
+    ANDROID_HOME: path.join(tmpDir, 'sdk'),
+    ANDROID_SDK_ROOT: path.join(tmpDir, 'sdk'),
+  };
+}
+const ANDROID = "export default { platform: 'android', package: 'com.example.app' };\n";
+
 describe('tapsmith test reports a setup failure (PILOT-1633)', () => {
   it('sends one "tapsmith setup failed" event with the config category, after the first-run notice', () => {
     const { events, status, stderr } = runTest(INVALID);
@@ -81,5 +102,33 @@ describe('tapsmith test reports a setup failure (PILOT-1633)', () => {
     const { events, status } = runTest(INVALID, [], { TAPSMITH_TELEMETRY: '0' });
     expect(status).toBe(1);
     expect(events).toEqual([]);
+  }, 90_000);
+
+  it('reports no device as a device failure, with its platform, sequentially and in parallel', () => {
+    if (process.platform === 'win32') return;
+    const env = noDeviceEnv();
+    for (const [args, mode] of [[['--workers', '1'], 'test'], [['--workers', '2'], 'test-parallel']] as const) {
+      const { events, status } = runTest(ANDROID, [...args], env);
+      expect(status).toBe(1);
+      const failed = events.filter((e) => e.event === 'tapsmith setup failed');
+      expect(failed).toHaveLength(1);
+      expect(failed[0].properties).toMatchObject({ mode, platform: 'android', failure_kind: 'device' });
+    }
+  }, 120_000);
+
+  it('reports a project with no config file as a config failure, printing the notice once', () => {
+    fs.rmSync(path.join(tmpDir, 'tapsmith.config.mjs'), { force: true });
+    const base: NodeJS.ProcessEnv = { ...process.env };
+    for (const key of ['TAPSMITH_TELEMETRY', 'DO_NOT_TRACK', 'CI']) delete base[key];
+    const child = spawnSync(process.execPath, ['--import', TSX_LOADER, CLI, 'test'], {
+      cwd: tmpDir,
+      encoding: 'utf-8',
+      timeout: 60_000,
+      env: { ...base, HOME: path.join(tmpDir, 'home'), TAPSMITH_TELEMETRY_DEBUG: '1', NO_COLOR: '1' },
+    });
+    expect(child.status).toBe(1);
+    const events = child.stderr.split('\n').filter((l) => l.startsWith('[telemetry] ')).map((l) => JSON.parse(l.slice(12)) as TelemetryPayload);
+    expect(events.filter((e) => e.event === 'tapsmith setup failed').map((e) => e.properties.failure_kind)).toEqual(['config']);
+    expect(child.stderr.split('Tapsmith collects anonymous usage data')).toHaveLength(2);
   }, 90_000);
 });

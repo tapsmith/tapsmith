@@ -1111,7 +1111,7 @@ function isNotHittableRefusal(message: string | undefined): boolean {
 /**
  * An error saying a locator did not resolve to an element that could be acted
  * on in time — not found, off-screen, disabled, gone mid-action. Marked so
- * telemetry counts it as a `locator` failure (PILOT-1633).
+ * telemetry counts it as a `locator` failure.
  */
 function locatorError(message: string): Error {
   return tagFailureKind(new Error(message), 'locator');

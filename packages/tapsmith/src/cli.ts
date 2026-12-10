@@ -17,7 +17,7 @@ import { Device } from './device.js';
 import { runTestFile, loadFailureResult, collectResults, type RunDevice, type TestResult, type SuiteResult } from './runner.js';
 import { runFileWithSessionRecovery } from './file-recovery.js';
 import { runnerClaimsUnhandledRejection } from './unhandled-errors.js';
-import { telemetry, readSdkVersion, ensureSessionEnv, classifyFailure, telemetryPlatformOf, type RunMode } from './telemetry.js';
+import { telemetry, readSdkVersion, ensureSessionEnv, classifyFailure, tagFailureKind, telemetryPlatformOf, type RunMode } from './telemetry.js';
 import { beginOutputRun } from './output-ledger.js';
 import { createReporters, ReporterDispatcher, ReporterLoadError, type FullResult } from './reporter.js';
 import { ensureSessionReady } from './session-preflight.js';
@@ -533,7 +533,7 @@ async function ensureDaemonRunning(
     }
     progress?.fail('daemon', started.cause);
     // Thrown, not exited: a multi-target run goes on without this target.
-    throw new Error(started.message);
+    throw tagFailureKind(new Error(started.message), 'infrastructure');
   }
 
   const version = (await newClient.ping()).version;
@@ -690,7 +690,7 @@ async function setupSequentialDeviceClaimed(
     progress?.fail('primary-device', 'no online device found');
     // Devices that are there but held by other sessions are named: the user
     // stops one, rather than looking for a device problem they do not have.
-    throw new Error(noOnlineDeviceMessage({ ...cfg, avdMissingOnCi: target.avdMissingOnCi }, listAdbDevices(), androidToolchainBlocker()) + heldDevicesNote(withoutHeldDevices(listConnectedDeviceSerials()).held));
+    throw tagFailureKind(new Error(noOnlineDeviceMessage({ ...cfg, avdMissingOnCi: target.avdMissingOnCi }, listAdbDevices(), androidToolchainBlocker()) + heldDevicesNote(withoutHeldDevices(listConnectedDeviceSerials()).held)), 'device');
   }
 
   cfg.device = target.selectedSerial;
@@ -739,7 +739,7 @@ async function setupSequentialDeviceClaimed(
       async () => {
         // requireXctestrun throws the "build the agent" error when there is no build.
         const { iosXctestrunPath } = await resolveAgentArtifacts(cfg, deviceSerial, undefined, { requireXctestrun: true });
-        if (!iosXctestrunPath) throw new Error(`No iOS agent build found for ${deviceSerial}. Run \`tapsmith ios build-agent\` first.`);
+        if (!iosXctestrunPath) throw tagFailureKind(new Error(`No iOS agent build found for ${deviceSerial}. Run \`tapsmith ios build-agent\` first.`), 'infrastructure');
         return iosXctestrunPath;
       },
       undefined,
@@ -755,7 +755,7 @@ async function setupSequentialDeviceClaimed(
       console.error(`\x1b[31m✗ ${failure.lines[0]}\x1b[0m`);
       for (const line of failure.lines.slice(1)) console.error(`  ${line}`);
       console.error();
-      throw new Error(failure.error);
+      throw tagFailureKind(new Error(failure.error), 'device');
     }
     if (trust.outcome === 'ok' && trust.replaced) {
       const note = 'Replaced a Tapsmith runner on the device that could not launch with the local build.';
@@ -2161,6 +2161,10 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
   // the run looking for (PILOT-784). A missing --config file already threw.
   if (configPath === undefined) {
     console.error(red(noConfigFoundMessage(config.rootDir, await tapsmithExecCommand(config.rootDir))));
+    // A setup failure (PILOT-1633): with no config file there is no config
+    // opt-out to honour, only the environment and the machine switch.
+    reportSetupFailure(tagFailureKind(new Error('no config file'), 'config'));
+    await telemetry.flush();
     process.exit(1);
   }
   applyCliConfigOverrides(config, args);
@@ -2554,6 +2558,9 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
       suites: loadFailures.map((result) => ({ name: '', tests: [result], suites: [], durationMs: 0 })),
     });
     console.error(red(`No tests ran: ${fileCount} test file${fileCount === 1 ? '' : 's'} failed to load.`));
+    // Nothing ran: a setup failure, categorised by the first file's error.
+    reportSetupFailure(loadFailures[0]!.error, telemetryPlatformOf(config));
+    await telemetry.flush();
     process.exit(1);
   }
 

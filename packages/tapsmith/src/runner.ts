@@ -1789,7 +1789,7 @@ interface HookBound {
 
 /**
  * Whether a hook of the file running in this async context has failed, for
- * the file's telemetry event (`hook_failed`, PILOT-1633). Set by
+ * the file's telemetry event (`hook_failed`). Set by
  * {@link invokeHook} for any hook kind, including an after-hook whose error
  * is only logged; a skip or a stop is not a failure.
  */

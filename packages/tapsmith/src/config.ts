@@ -249,8 +249,9 @@ export interface TapsmithConfig {
 
   /**
    * Anonymous usage telemetry (default true). Tapsmith reports one event per
-   * test-file run — run mode, platform, pass/fail counts, SDK/Node/OS
-   * versions — under a random per-machine id. It never sends test names,
+   * test-file run — run mode, platform, pass/fail counts, failure categories,
+   * SDK/Node/OS versions — and one when a run fails before its first test
+   * file, under a random per-machine id. It never sends test names,
    * locators, app identifiers, or file paths. Set `false` to opt out; the
    * `TAPSMITH_TELEMETRY=0` environment variable does the same without a
    * config change. See `docs/telemetry.md`.

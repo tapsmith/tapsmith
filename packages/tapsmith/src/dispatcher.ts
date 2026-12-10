@@ -70,6 +70,7 @@ import {
   type LaunchProgressSink,
   type LaunchStepId,
 } from './launch-progress.js';
+import { tagFailureKind } from './telemetry.js';
 
 const DIM = '\x1b[2m';
 const YELLOW = '\x1b[33m';
@@ -298,7 +299,7 @@ export function pinnedWorkerDevices(
   if (missing.length > 0) {
     const attached = missing.flatMap((p) => unusable.filter((d) => d.serial === p && !isUsableAndroidState(d.state)).slice(0, 1));
     const absent = missing.filter((p) => !attached.some((d) => d.serial === p));
-    throw new LaunchSetupError([
+    throw tagFailureKind(new LaunchSetupError([
       ...attached.map((d) => `Pinned device ${describeUnusableAndroidDevice(d)}`),
       ...(absent.length > 0
         ? [`Pinned device${absent.length === 1 ? '' : 's'} ${absent.join(', ')} ${absent.length === 1 ? 'is' : 'are'} not connected.`]
@@ -307,7 +308,7 @@ export function pinnedWorkerDevices(
       ...(onlineSerials.length > 0
         ? [`Connected: ${onlineSerials.join(', ')}.`]
         : absent.length > 0 ? ['No Android devices are connected.'] : []),
-    ].join(' '));
+    ].join(' ')), 'device');
   }
   return pins;
 }
@@ -439,7 +440,7 @@ export function isDispatcherShuttingDown(): boolean {
 /**
  * Whether a parallel run in this process got as far as running a test file.
  * The CLI reads it when an error ends the run: one that ends it before any
- * file ran is a setup failure for telemetry (PILOT-1633).
+ * file ran is a setup failure for telemetry.
  */
 export function dispatcherHasStartedAFile(): boolean {
   return dispatcherStartedFile;
@@ -1254,11 +1255,11 @@ export async function runParallel(opts: DispatcherOptions, _portOffset = 0): Pro
 
   if (firstDaemonPort === undefined || firstAgentPort === undefined) {
     failStep('daemon', `no daemon port available near ${baseDaemonPort + 1 + _portOffset}`);
-    throw new LaunchSetupError(
+    throw tagFailureKind(new LaunchSetupError(
       `No daemon port available for worker startup.\n` +
       `Checked ${maxFirstDaemonPortAttempts} port(s) starting at ${baseDaemonPort + 1 + _portOffset}.\n` +
       `Run: lsof -nP -iTCP -sTCP:LISTEN | grep tapsmith-core`,
-    );
+    ), 'infrastructure');
   }
 
   updateLaunchPhaseProgress('daemon', `Worker ${displayWorkerId(0)}: starting daemon on localhost:${firstDaemonPort}`);
@@ -1278,7 +1279,7 @@ export async function runParallel(opts: DispatcherOptions, _portOffset = 0): Pro
         : [],
     });
     firstDaemonOutput.dispose();
-    return new LaunchSetupError(message);
+    return tagFailureKind(new LaunchSetupError(message), 'infrastructure');
   };
   if (!firstDaemonSpawn.ok) throw await firstDaemonFailure(firstDaemonSpawn);
   const firstDaemon = firstDaemonSpawn.child;
@@ -1567,7 +1568,7 @@ export async function runParallel(opts: DispatcherOptions, _portOffset = 0): Pro
         const adbBlocker = androidToolchainBlocker();
         if (adbBlocker) {
           failStep('worker-devices', 'adb is not on PATH');
-          throw new LaunchSetupError(`${adbBlocker}.`);
+          throw tagFailureKind(new LaunchSetupError(`${adbBlocker}.`), 'device');
         }
         const provision = await provisionEmulators({
           existingSerials: installedOnline.selectedSerials,
@@ -1604,7 +1605,7 @@ export async function runParallel(opts: DispatcherOptions, _portOffset = 0): Pro
     if (deviceSerials.length === 0) {
       failStep('worker-devices', 'no worker-ready devices found');
       const iosBlocker = isIos ? iosToolchainBlocker() : undefined;
-      throw new LaunchSetupError(
+      throw tagFailureKind(new LaunchSetupError(
         isIos
           ? `No booted iOS simulators found.${iosBlocker ? ` ${iosBlocker}.` : config.simulator ? ` Boot a simulator matching '${config.simulator}', or add more simulators for parallel execution.` : ' Set `simulator` in your config and boot at least one.'}`
             // Booted ones other sessions hold are named, not reported missing.
@@ -1614,7 +1615,7 @@ export async function runParallel(opts: DispatcherOptions, _portOffset = 0): Pro
           // adb's state now, not at discovery: provisioning may have changed it.
           : noOnlineDeviceMessage({ ...config, avdMissingOnCi }, listAdbDevices(), androidToolchainBlocker())
             + heldDevicesNote(withoutHeldDevices(listAdbDevices().filter((d) => d.state === 'device').map((d) => d.serial)).held),
-      );
+      ), 'device');
     }
 
     if (pinnedGroup) {
@@ -1629,10 +1630,10 @@ export async function runParallel(opts: DispatcherOptions, _portOffset = 0): Pro
       const primary = deviceGroup[0].device ?? deviceSerials.find((s) => !pinnedMemberSerials.includes(s));
       if (!primary) {
         failStep('worker-devices', 'no device left for the group primary');
-        throw new LaunchSetupError(
+        throw tagFailureKind(new LaunchSetupError(
           `use.devices pins ${pinnedMemberSerials.join(', ')} but no other device is available for "${deviceGroup[0].name}". `
           + 'Pin it too with `device`, or boot another device.',
-        );
+        ), 'device');
       }
       const members = assignGroupMemberDevices(deviceGroup, primary, deviceSerials);
       // Short of devices: keep what there is so the check below reports the
@@ -1648,11 +1649,11 @@ export async function runParallel(opts: DispatcherOptions, _portOffset = 0): Pro
     deviceSerials = claimUpTo(deviceSerials, maxUsefulWorkers * groupSize).claimed;
     if (deviceSerials.length < groupSize) {
       failStep('worker-devices', `device group needs ${groupSize} device(s); ${deviceSerials.length} available`);
-      throw new LaunchSetupError(
+      throw tagFailureKind(new LaunchSetupError(
         `use.devices asks for ${groupSize} device(s) per test but only ${deviceSerials.length} could be provisioned `
         + `(${deviceSerials.join(', ')}). `
         + moreDevicesAdvice(config, toolchainBlocker(config.platform)),
-      );
+      ), 'device');
     }
 
     if (launchProgress && !opts.bucketLabel) {
@@ -1749,6 +1750,8 @@ export async function runParallel(opts: DispatcherOptions, _portOffset = 0): Pro
     // device(s), and agent(s) so there are no shared resources during init.
     const initPromises: Promise<WorkerHandle>[] = [];
     const failedWorkerMessages: string[] = [];
+    /** The first worker's start error, as the cause of a "No worker could start" (its telemetry category). */
+    let firstWorkerFailure: unknown;
     const slotSerials = (workerId: number): string[] => deviceSerials.slice(workerId * groupSize, (workerId + 1) * groupSize);
     const isFreshSerial = (serial: string): boolean => launchedSerials.has(serial) || freshIosUdids.has(serial);
 
@@ -1817,6 +1820,7 @@ export async function runParallel(opts: DispatcherOptions, _portOffset = 0): Pro
       } else {
         const serial = slotSerials(i).join('+');
         const reasonText = messageFromUnknown(result.reason);
+        firstWorkerFailure ??= result.reason;
         // The progress row is one line; the whole reason is in the error.
         const reasonSummary = reasonText.split('\n')[0];
         const workerLabel = `Worker ${displayWorkerId(i)} (${serial})`;
@@ -1857,7 +1861,7 @@ export async function runParallel(opts: DispatcherOptions, _portOffset = 0): Pro
       throw new LaunchSetupError(withDetail(
         `No worker could start${firstFailure ? `: ${firstFailure}` : ''}`,
         [...failedWorkerMessages.flatMap((m) => m.split('\n')), workerStartAdvice()],
-      ));
+      ), { cause: firstWorkerFailure });
     }
 
     if (workerCount < maxUsefulWorkers) {
@@ -2570,7 +2574,8 @@ async function initializeWorker(opts: InitializeWorkerOptions): Promise<WorkerHa
         } else if (msg.type === 'error' && msg.workerId === worker.id) {
           clearTimeout(timeout);
           cleanup();
-          reject(new Error(msg.error.message));
+          const startError = new Error(msg.error.message);
+          reject(msg.error.failureKind ? tagFailureKind(startError, msg.error.failureKind) : startError);
         }
       };
 

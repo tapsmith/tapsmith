@@ -94,7 +94,7 @@ A test stopped by the user (UI mode's or the MCP server's stop) counts as failed
 | `platform` | `"ios"` | `android` or `ios`. Absent when the failure came before a platform was known (a config that would not load). |
 | `failure_kind` | `"device"` | The failure category (below). |
 
-When the config file itself fails to load, its `telemetry: false` cannot be read. The event is then sent only if the file does not mention `telemetry` anywhere; the environment variables and the machine-wide switch apply as always. If the run failed before the first-run notice was printed, the notice is printed first.
+When the config file itself fails to load, its `telemetry: false` cannot be read. The event is then sent only if neither the file nor any local file it imports mentions `telemetry` anywhere, and it imports no package other than `tapsmith` and Node's own modules (a shared config package could hold the opt-out); anything Tapsmith cannot read counts as opted out. The environment variables and the machine-wide switch apply as always. A project with no config file at all has no config opt-out to read. If the run failed before the first-run notice was printed, the notice is printed first.
 
 ### Failure categories
 

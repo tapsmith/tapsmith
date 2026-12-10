@@ -2,8 +2,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { HeadlessTestDispatcher } from '../mcp/headless-dispatcher.js';
-import { telemetry } from '../telemetry.js';
+import { HeadlessTestDispatcher, selectPlatformTarget } from '../mcp/headless-dispatcher.js';
+import { telemetry, classifyFailure } from '../telemetry.js';
 import { ConfigValidationError } from '../config.js';
 
 // `tapsmith mcp-server` reports a run request that never got a file to a run
@@ -81,5 +81,23 @@ describe('MCP setup-failure telemetry (PILOT-1633)', () => {
     expect(record.mock.calls[0][0]).toBeUndefined();
     expect(record.mock.calls[0][1]).toEqual({ mode: 'mcp', platform: undefined, failureKind: 'config' });
     expect(record.mock.calls[0][2]).toEqual({ unloadedConfigPath: configPath });
+  });
+
+  it('classifies the real target-selection errors, not only kinds seeded by hand', () => {
+    let thrown: unknown;
+    try { selectPlatformTarget('ios', new Map(), new Map()); } catch (err) { thrown = err; }
+    expect(classifyFailure(thrown)).toBe('device');
+  });
+
+  it('uses another target\'s category when a session-wide request fails on that target\'s error', async () => {
+    const record = vi.spyOn(telemetry, 'recordSetupFailed').mockImplementation(() => undefined);
+    const d = dispatcher((i) => {
+      i._config = {};
+      i._serializedConfig = {};
+      i._targetErrorKinds.set('android', 'infrastructure');
+      i._ensureTargetForProject = async () => { throw new Error('Failed to start the agent on emulator-5554: boom'); };
+    });
+    await d.runAll();
+    expect(record.mock.calls[0][1]).toMatchObject({ mode: 'mcp', platform: 'android', failureKind: 'infrastructure' });
   });
 });

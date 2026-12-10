@@ -23,7 +23,7 @@ import { knownInstalledBuilds, rememberInstalledBuilds } from '../installed-buil
 import { knownCaptureFailures, rememberCaptureFailures } from '../capture-warnings.js';
 import { knownStaleBuildWarnings, rememberStaleBuildWarnings } from '../stale-build-warnings.js';
 import { foldBackCapabilities } from '../app-reset.js';
-import { telemetry, classifyFailure, telemetryPlatformOf, type FailureKind } from '../telemetry.js';
+import { telemetry, classifyFailure, tagFailureKind, telemetryPlatformOf, type FailureKind } from '../telemetry.js';
 import { ensurePlatformTarget, platformTargetIsLive, type PlatformTarget } from './connection.js';
 import { beginOutputRun } from '../output-ledger.js';
 import { configLoadFailureOf, deviceGroupNames, deviceGroupSize, pinnedDeviceSerials, primaryDevicePin, resolveDeviceGroup, type TapsmithConfig } from '../config.js';
@@ -170,7 +170,7 @@ export class HeadlessTestDispatcher implements TestDispatcher {
   private _targets = new Map<string, PlatformTarget>();
   /** Why a platform has no target, kept so a run for it can say so. */
   private _targetErrors = new Map<string, string>();
-  /** The {@link FailureKind} of each `_targetErrors` entry, for telemetry (PILOT-1633). */
+  /** The {@link FailureKind} of each `_targetErrors` entry, for telemetry. */
   private _targetErrorKinds = new Map<string, FailureKind>();
   /** Why the config failed to load, for telemetry's category and opt-out check. */
   private _configLoadError: unknown = null;
@@ -1521,7 +1521,8 @@ export class HeadlessTestDispatcher implements TestDispatcher {
       const key = platformKeyForProject(this._projects, projectName, this._config?.platform);
       const effective = runProject?.effectiveConfig ?? this._config;
       this._noteSetupFailure(
-        this._targetErrorKinds.get(key) ?? classifyFailure(err),
+        // A session-wide request may fail on another key's error (selectPlatformTarget).
+        this._targetErrorKinds.get(key) ?? [...this._targetErrorKinds.values()][0] ?? classifyFailure(err),
         effective ? telemetryPlatformOf(effective) : undefined,
       );
       throw err;
@@ -1900,7 +1901,7 @@ export function selectPlatformTarget(
     if (anyReason) throw new Error(anyReason);
   }
 
-  throw new Error(`No device is configured for ${key === DEFAULT_PLATFORM_KEY ? 'this session' : key}.`);
+  throw tagFailureKind(new Error(`No device is configured for ${key === DEFAULT_PLATFORM_KEY ? 'this session' : key}.`), 'device');
 }
 
 /**
