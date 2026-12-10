@@ -56,6 +56,8 @@ import { httpsPassthroughRouteWarning, routeMayMatchHttps } from './https-passth
 import { hierarchyShowsAppWebView } from './trace-viewer/components/hierarchy-utils.js';
 import type { WebKitInspectorClient } from './webkit-inspector.js';
 import type { Platform } from './config.js';
+import { apnsPayload, fcmExtras, pushDetail, validatePush, type PushNotification } from './push.js';
+import { randomUUID } from 'node:crypto';
 
 type CaptureTraceStateOptions = {
   screenshot?: boolean;
@@ -1303,6 +1305,33 @@ export class Device {
   /** Press the home button. */
   async pressHome(): Promise<void> {
     return this.pressKey('HOME');
+  }
+
+  /**
+   * Deliver a push notification to the config's app, the way the platform's
+   * push service would: to the app's handler while it is in front, as a
+   * system notification while it is in the background. With neither `title`
+   * nor `body` it is a background (data-only) push. Resolves once the device
+   * has accepted it; the app handles it asynchronously, so assert its effect
+   * with an auto-waiting `expect`. iOS simulators and Android emulators (an
+   * FCM app, on an image with root); not physical iOS devices.
+   */
+  async sendPush(notification: PushNotification): Promise<void>;
+  /** Deliver a push notification to the app `packageName` (see the overload above). */
+  async sendPush(packageName: string, notification: PushNotification): Promise<void>;
+  async sendPush(
+    packageOrNotification: string | PushNotification,
+    maybeNotification?: PushNotification,
+  ): Promise<void> {
+    const explicit = typeof packageOrNotification === 'string';
+    const notification = (explicit ? maybeNotification : packageOrNotification) as PushNotification;
+    validatePush(notification);
+    const pkg = this.requirePackageName(explicit ? packageOrNotification : undefined);
+    const apns = JSON.stringify(apnsPayload(notification));
+    const extras = fcmExtras(notification, `tapsmith-${randomUUID()}`, Date.now());
+    return this._tracedAction('sendPush', 'device', undefined,
+      () => this._client.sendPush(pkg, apns, extras),
+      'Send push failed', { detail: pushDetail(notification) });
   }
 
   /** Open the notification shade. Does nothing on iOS. @platform android */

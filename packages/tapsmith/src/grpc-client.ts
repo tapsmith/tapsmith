@@ -1308,6 +1308,15 @@ export class TapsmithGrpcClient {
     });
   }
 
+  async sendPush(packageName: string, apnsPayloadJson: string, fcmExtras: Record<string, string>): Promise<ActionResponse> {
+    return this.call<ActionResponse>('sendPush', {
+      requestId: requestId(),
+      packageName,
+      apnsPayloadJson,
+      fcmExtras,
+    });
+  }
+
   async openNotifications(): Promise<ActionResponse> {
     return this.call<ActionResponse>('openNotifications', {
       requestId: requestId(),

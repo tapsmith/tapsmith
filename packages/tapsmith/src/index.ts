@@ -10,6 +10,7 @@ import './module-format-guard.js';
 
 // Device
 export { Device, type SwipeOptions, type AppResetOptions, type AppResetResult } from './device.js';
+export type { PushNotification } from './push.js';
 
 // Device management types
 export type { LaunchAppOptions, OpenDeepLinkOptions, AppState, Orientation, ColorScheme, ElementInfo, ScreenshotResponse } from './grpc-client.js';

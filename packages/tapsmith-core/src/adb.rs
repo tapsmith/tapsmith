@@ -1274,22 +1274,7 @@ impl AdbRootUnavailable {
 /// and AOSP emulator images are rootable `userdebug` builds. Recreating the
 /// AVD is the real fix there.
 async fn adb_root_unavailable(serial: &str) -> AdbRootUnavailable {
-    // Serial prefix identifies locally-launched emulators without any adb
-    // roundtrips; the getprop probe stays as a fallback for emulators
-    // reached over TCP (e.g. CI port-forwards with an opaque serial).
-    let mut is_emulator = serial.starts_with("emulator-") || serial.starts_with("localhost:");
-    if !is_emulator {
-        for prop in ["ro.kernel.qemu", "ro.boot.qemu"] {
-            if shell_lenient(serial, &format!("getprop {prop}"))
-                .await
-                .map(|v| v.trim() == "1")
-                .unwrap_or(false)
-            {
-                is_emulator = true;
-                break;
-            }
-        }
-    }
+    let is_emulator = is_emulator(serial).await;
     let product_name = shell_lenient(serial, "getprop ro.product.name")
         .await
         .unwrap_or_default();
@@ -1297,6 +1282,26 @@ async fn adb_root_unavailable(serial: &str) -> AdbRootUnavailable {
         is_emulator,
         hint: root_unavailable_hint(is_emulator, product_name.trim()),
     }
+}
+
+/// Whether `serial` is an emulator. The serial prefix identifies locally
+/// launched emulators without any adb roundtrips; the getprop probe stays as a
+/// fallback for emulators reached over TCP (e.g. CI port-forwards with an
+/// opaque serial).
+pub async fn is_emulator(serial: &str) -> bool {
+    if serial.starts_with("emulator-") || serial.starts_with("localhost:") {
+        return true;
+    }
+    for prop in ["ro.kernel.qemu", "ro.boot.qemu"] {
+        if shell_lenient(serial, &format!("getprop {prop}"))
+            .await
+            .map(|v| v.trim() == "1")
+            .unwrap_or(false)
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn root_unavailable_hint(is_emulator: bool, product_name: &str) -> String {

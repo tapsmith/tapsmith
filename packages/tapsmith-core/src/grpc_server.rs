@@ -5534,6 +5534,29 @@ impl proto::tapsmith_service_server::TapsmithService for TapsmithServiceImpl {
     }
 
     #[instrument(skip_all, fields(request_id))]
+    async fn send_push(
+        &self,
+        request: Request<proto::SendPushRequest>,
+    ) -> Result<Response<proto::ActionResponse>, Status> {
+        let req = request.into_inner();
+        let request_id = Self::request_id(&req.request_id);
+
+        self.check_app_id(&req.package_name).await?;
+        let fcm_extras: std::collections::BTreeMap<String, String> =
+            req.fcm_extras.into_iter().collect();
+
+        self.backend()
+            .await?
+            .send_push(
+                request_id,
+                &req.package_name,
+                &req.apns_payload_json,
+                &fcm_extras,
+            )
+            .await
+    }
+
+    #[instrument(skip_all, fields(request_id))]
     async fn open_notifications(
         &self,
         request: Request<proto::OpenNotificationsRequest>,
