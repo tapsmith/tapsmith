@@ -1,0 +1,11 @@
+appId: dev.tapsmith.bench
+---
+- launchApp
+- tapOn:
+    id: open-r3
+- tapOn:
+    id: note
+- inputText: "hello"
+- tapOn:
+    id: submit
+- assertVisible: "Submitted: hello"

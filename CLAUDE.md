@@ -6,7 +6,8 @@ Mobile app testing framework with a Playwright-inspired API. Three-tier architec
 Each component (`packages/tapsmith`, `packages/tapsmith-core`, `agent`, `ios-agent`, `proto`,
 `test-app`, `e2e`, `web-tests`, …) has independent dependencies and build lifecycle (not a JS
 monorepo). `native-ios-test-app/` (plain SwiftUI fixture, `e2e/native-ios/*.native.ts`) is not in
-CI yet. `.claude/skills/` is tracked; the rest of `.claude/` is git-ignored.
+CI yet, and neither is `benchmarks/` (the public comparison with other tools: app, per-tool suites,
+harness; see `benchmarks/README.md`). `.claude/skills/` is tracked; the rest of `.claude/` is git-ignored.
 
 More guidance loads on demand: `packages/tapsmith/CLAUDE.md` (TS conventions, the five run
 paths) and `web-tests/CLAUDE.md`. Releases and published npm packages: see `.github/releasing.md`.

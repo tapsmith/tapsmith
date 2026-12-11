@@ -1,0 +1,56 @@
+appId: dev.tapsmith.bench
+---
+- launchApp
+- tapOn:
+    id: open-j1
+# Sign in.
+- tapOn:
+    id: email
+- inputText: "alex@example.com"
+- tapOn:
+    id: password
+- inputText: "correct-horse"
+- tapOn:
+    id: sign-in
+- assertVisible: "Hi, Alex"
+# Search, open a product, pick options.
+- tapOn:
+    id: search
+- inputText: "sneaker"
+- pressKey: Enter
+- assertVisible: "6 products"
+- tapOn:
+    id: product-city-sneaker
+- tapOn:
+    id: size-M
+- tapOn:
+    id: colour-Blue
+- tapOn:
+    id: qty-plus
+- assertVisible: "Qty 2"
+- tapOn:
+    id: qty-plus
+- assertVisible: "Qty 3"
+- tapOn:
+    id: add-to-basket
+- assertVisible: "Basket \\(3\\)"
+# Basket and checkout.
+- tapOn:
+    id: go-to-basket
+- assertVisible: "Size M · Blue · Qty 3"
+- assertVisible: "Total £267"
+- tapOn:
+    id: checkout
+- tapOn:
+    id: name
+- inputText: "Alex Smith"
+- tapOn:
+    id: address
+- inputText: "1 High Street"
+- tapOn:
+    id: postcode
+- inputText: "AB1 2CD"
+- tapOn:
+    id: place-order
+- assertVisible: "Order confirmed"
+- assertVisible: "Order #1001"

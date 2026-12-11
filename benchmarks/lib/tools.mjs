@@ -1,0 +1,126 @@
+// What the harness knows about each tool: where its suite lives, the command that runs one
+// scenario, which build of the app it needs, and how to read its version.
+import { existsSync, readFileSync } from "node:fs"
+import path from "node:path"
+
+export const BENCH = path.resolve(import.meta.dirname, "..")
+const suite = (name) => path.join(BENCH, "suites", name)
+const pkgVersion = (dir, pkg) => {
+  const file = path.join(dir, "node_modules", pkg, "package.json")
+  return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).version : null
+}
+
+export const APP_ID = "dev.tapsmith.bench"
+
+// Every scenario, in the order the page shows them. `file` is the base name each suite uses.
+export const SCENARIOS = [
+  { id: "S1", file: "s1-launch", kind: "speed", title: "Launch to first assertion", description: "Cold app launch, then the first query." },
+  { id: "S2", file: "s2-taps", kind: "speed", title: "20 sequential taps", description: "The round trip of one tap, twenty times." },
+  { id: "S3", file: "s3-typing", kind: "speed", title: "Type 50 characters", description: "Text entry into a field." },
+  { id: "S4", file: "s4-scroll", kind: "speed", title: "Scroll to row 420 of 500", description: "Finding an element in a virtualised list." },
+  { id: "S5", file: "s5-navigation", kind: "speed", title: "10 tab switches, 5 pushes and 5 pops", description: "Waiting out screen transitions." },
+  { id: "S6", file: "s6-async", kind: "speed", title: "Wait for slow content", description: "Content that arrives 2 s after a tap." },
+  { id: "S7", file: "s7-permission", kind: "speed", title: "Accept a permission dialog", description: "A system dialog outside the app's own UI." },
+  { id: "R1", file: "r1-carousel", kind: "reliability", title: "Taps beside an auto-paging carousel", description: "Taps a scroll can cancel." },
+  { id: "R2", file: "r2-toast", kind: "reliability", title: "A toast shown for 1.5 s", description: "Seeing short-lived UI in time." },
+  { id: "R3", file: "r3-keyboard", kind: "reliability", title: "A button the keyboard covers", description: "Occlusion by the software keyboard." },
+  { id: "R4", file: "r4-overlay", kind: "reliability", title: "An overlay that slides in late", description: "Taps an overlay swallows." },
+  { id: "R5", file: "r5-pin", kind: "reliability", title: "A PIN pad that animates in", description: "Input during a transition." },
+  { id: "J1", file: "j1-journey", kind: "journey", title: "Shop journey", description: "Sign in, search, pick options, check out: about 40 steps." },
+]
+
+const telemetryOff = { DO_NOT_TRACK: "1", TAPSMITH_TELEMETRY: "0", MAESTRO_CLI_NO_ANALYTICS: "1", E2E_TELEMETRY_DISABLED: "1", MOBILEWRIGHT_DISABLE_TELEMETRY: "1" }
+
+const tapsmith = (trace) => ({
+  id: trace ? "tapsmith-trace" : "tapsmith",
+  name: trace ? "Tapsmith (tracing on)" : "Tapsmith",
+  url: "https://tapsmith.dev",
+  license: "Apache-2.0",
+  highlight: true,
+  dir: suite("tapsmith"),
+  build: "plain",
+  command: ({ scenario }) => ["npx", ["tapsmith", "test", `tests/${scenario.file}.test.ts`, ...(trace ? ["--trace", "on"] : [])]],
+  version: () => pkgVersion(suite("tapsmith"), "tapsmith"),
+})
+
+export const TOOLS = [
+  tapsmith(false),
+  tapsmith(true),
+  {
+    id: "maestro",
+    name: "Maestro",
+    url: "https://maestro.dev",
+    license: "Apache-2.0",
+    highlight: false,
+    dir: suite("maestro"),
+    build: "plain",
+    command: ({ scenario, device }) => ["maestro", ["--device", device, "test", `${scenario.file}.yaml`]],
+    // Its driver's start can outlast the 15 s default on a busy machine; a longer limit costs nothing
+    // when it starts in time.
+    env: { MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000" },
+    version: (run) => run("maestro", ["--version"]).trim(),
+  },
+  {
+    id: "appium",
+    name: "Appium (WebdriverIO)",
+    url: "https://appium.io",
+    license: "Apache-2.0",
+    highlight: false,
+    dir: suite("appium"),
+    build: "plain",
+    command: ({ scenario }) => ["npx", ["wdio", "run", "wdio.conf.ts", "--spec", `tests/${scenario.file}.e2e.ts`]],
+    version: () => {
+      const dir = suite("appium")
+      const drivers = path.join(dir, ".appium", "node_modules")
+      const driver = (name) => pkgVersion(path.join(dir, ".appium"), name) ?? (existsSync(drivers) ? "?" : null)
+      return `Appium ${pkgVersion(dir, "appium")}, WebdriverIO ${pkgVersion(dir, "webdriverio")}, UiAutomator2 ${driver("appium-uiautomator2-driver")}, XCUITest ${driver("appium-xcuitest-driver")}`
+    },
+  },
+  {
+    id: "detox",
+    name: "Detox",
+    url: "https://wix.github.io/Detox/",
+    license: "MIT",
+    highlight: false,
+    dir: suite("detox"),
+    build: "detox",
+    // --reuse: the harness has already installed the build, as it does for every tool.
+    command: ({ scenario, platform }) => ["npx", ["detox", "test", "-c", platform, "--reuse", `e2e/${scenario.file}.test.js`]],
+    version: () => pkgVersion(suite("detox"), "detox"),
+  },
+  {
+    id: "e2e",
+    name: "e2e (TesterArmy)",
+    url: "https://e2e.com",
+    license: "Apache-2.0",
+    highlight: false,
+    dir: suite("e2e"),
+    build: "plain",
+    command: ({ scenario }) => ["npx", ["e2e", "run", `tests/${scenario.file}.e2e.ts`]],
+    version: () => `e2e ${pkgVersion(suite("e2e"), "e2e")}, @e2e-dev/mobile ${pkgVersion(suite("e2e"), "@e2e-dev/mobile")}`,
+  },
+  {
+    id: "mobilewright",
+    name: "Mobilewright",
+    url: "https://mobilewright.dev",
+    license: "Apache-2.0",
+    highlight: false,
+    dir: suite("mobilewright"),
+    build: "plain",
+    command: ({ scenario }) => ["npx", ["mobilewright", "test", `tests/${scenario.file}.test.ts`]],
+    version: () => pkgVersion(suite("mobilewright"), "mobilewright"),
+  },
+]
+
+export const TOOL_ENV = telemetryOff
+
+// Scenarios a tool can't do, from its suite's unsupported.json.
+export function unsupportedFor(tool) {
+  const file = path.join(tool.dir, "unsupported.json")
+  return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : []
+}
+
+export function appBuild(platform, variant) {
+  const dir = path.join(BENCH, "app", "build", variant === "detox" ? `${platform}-detox` : platform)
+  return platform === "android" ? path.join(dir, "app-release.apk") : path.join(dir, "TapsmithBench.app")
+}

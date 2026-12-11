@@ -1,0 +1,20 @@
+appId: dev.tapsmith.bench
+---
+- launchApp
+- tapOn:
+    id: open-r1
+- tapOn:
+    id: carousel-add
+- assertVisible: "Added 1"
+- tapOn:
+    id: carousel-add
+- assertVisible: "Added 2"
+- tapOn:
+    id: carousel-add
+- assertVisible: "Added 3"
+- tapOn:
+    id: carousel-add
+- assertVisible: "Added 4"
+- tapOn:
+    id: carousel-add
+- assertVisible: "Added 5"

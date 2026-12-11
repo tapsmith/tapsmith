@@ -1,0 +1,9 @@
+{
+  "name": "bench-suite-mobilewright",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@mobilewright/test": "^1.1.0",
+    "mobilewright": "^1.1.0"
+  }
+}

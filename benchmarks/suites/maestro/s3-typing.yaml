@@ -1,0 +1,9 @@
+appId: dev.tapsmith.bench
+---
+- launchApp
+- tapOn:
+    id: open-s3
+- tapOn:
+    id: text-input
+- inputText: "The quick brown fox jumps over the lazy dog 1234567"
+- assertVisible: "You typed: The quick brown fox jumps over the lazy dog 1234567"

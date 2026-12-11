@@ -1,0 +1,11 @@
+appId: dev.tapsmith.bench
+---
+- launchApp
+- tapOn:
+    id: open-s2
+- repeat:
+    times: 20
+    commands:
+      - tapOn:
+          id: increment
+- assertVisible: "Count: 20"

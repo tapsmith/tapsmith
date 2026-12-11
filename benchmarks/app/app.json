@@ -1,0 +1,39 @@
+{
+  "expo": {
+    "name": "Tapsmith Bench",
+    "slug": "tapsmith-bench",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#ffffff"
+    },
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "dev.tapsmith.bench",
+      "infoPlist": {
+        "NSLocationWhenInUseUsageDescription": "The permission scenario asks for your location. Nothing is stored or sent."
+      }
+    },
+    "android": {
+      "package": "dev.tapsmith.bench",
+      "adaptiveIcon": {
+        "backgroundColor": "#E6F4FE",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "permissions": ["android.permission.ACCESS_COARSE_LOCATION", "android.permission.ACCESS_FINE_LOCATION"],
+      "predictiveBackGestureEnabled": false
+    },
+    "plugins": [
+      [
+        "expo-location",
+        { "locationWhenInUsePermission": "The permission scenario asks for your location. Nothing is stored or sent." }
+      ]
+    ]
+  }
+}

@@ -1,0 +1,1838 @@
+---
+import '../styles/global.css'
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import {
+  findResult,
+  formatDelta,
+  formatPassRate,
+  formatPercent,
+  formatSeconds,
+  isSafeAssetName,
+  PLATFORM_NAMES,
+  platformsIn,
+  scenarioBars,
+  scenariosOfKind,
+  toolsWithResults,
+  tracingCost,
+  type MeasuredResult,
+  type Platform,
+  type Scenario,
+  type Summary,
+  type Tool,
+  type UnsupportedResult,
+} from '../lib/benchmarks'
+
+// Written by scripts/sync-benchmarks.mjs from the newest
+// benchmarks/results/<date>-summary.json (`null` when there is none). Read with
+// fs, not an import, so `astro check` works on a checkout that has not run the
+// sync. astro build runs with the website directory as cwd (npm run build).
+const dataFile = resolve(process.cwd(), 'src', 'data', 'benchmarks.json')
+const summary: Summary | null = existsSync(dataFile)
+  ? JSON.parse(readFileSync(dataFile, 'utf8'))
+  : null
+
+const REPO_URL = 'https://github.com/tapsmith/tapsmith'
+const SPEC_URL = `${REPO_URL}/tree/main/benchmarks`
+const SUITES_URL = `${REPO_URL}/tree/main/benchmarks/suites`
+const RERUN_COMMAND = 'cd benchmarks && npm ci && node run.mjs --platform android'
+
+const title = 'Benchmarks: Tapsmith vs Maestro, Appium, Detox, e2e and Mobilewright'
+const description = summary
+  ? 'Speed and reliability of Tapsmith, Maestro, Appium (WebdriverIO), Detox, e2e and Mobilewright on the same app, with the methodology and a command to rerun every number yourself.'
+  : 'Reproducible speed and reliability benchmarks of Tapsmith against Maestro, Appium (WebdriverIO), Detox, e2e and Mobilewright. Coming soon: read the methodology now.'
+
+const platforms: Platform[] = summary ? platformsIn(summary) : []
+const toolsById = new Map<string, Tool>((summary?.tools ?? []).map((t) => [t.id, t]))
+const toolName = (id: string) => toolsById.get(id)?.name ?? id
+const journey = summary?.scenarios.find((s) => s.id === 'J1')
+const speedScenarios: Scenario[] = summary ? scenariosOfKind(summary, 'speed') : []
+const reliabilityScenarios: Scenario[] = summary ? scenariosOfKind(summary, 'reliability') : []
+
+const runDateLabel = (() => {
+  if (!summary) return ''
+  const d = new Date(`${summary.runDate}T00:00:00Z`)
+  if (Number.isNaN(d.getTime())) return summary.runDate
+  return d.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+})()
+
+// Footnotes for "Not supported" cells, numbered in page order (chart, then the
+// speed and reliability tables, per platform), one per distinct tool + reason.
+const footnotes: { id: string; tool: string; reason: string; docsUrl: string | null }[] = []
+const footnoteIds = new Map<string, string>()
+function footnoteFor(r: UnsupportedResult): { id: string; n: number } {
+  const key = `${r.tool}\u0000${r.reason}\u0000${r.docsUrl ?? ''}`
+  let id = footnoteIds.get(key)
+  if (!id) {
+    id = `fn-${footnotes.length + 1}`
+    footnoteIds.set(key, id)
+    footnotes.push({ id, tool: toolName(r.tool), reason: r.reason, docsUrl: r.docsUrl })
+  }
+  return { id, n: Number(id.slice(3)) }
+}
+
+const charts = journey
+  ? platforms
+      .map((platform) => ({ platform, bars: scenarioBars(summary!, platform, 'J1') }))
+      .filter((c) => c.bars.length > 0)
+      .map((c) => ({
+        ...c,
+        bars: c.bars.map((b) => ({
+          ...b,
+          note: b.result.status === 'unsupported' ? footnoteFor(b.result) : null,
+        })),
+      }))
+  : []
+
+// Videos are rendered only when sync-benchmarks fetched them into public/.
+// ?v=<run date> gives each run's cut a URL no browser or CDN has cached (the
+// release's file names are reused from run to run).
+const publicFile = (name: string) => resolve(process.cwd(), 'public', 'benchmarks', name)
+const videos = (summary?.videos ?? [])
+  .filter((v) => v.scenario === 'J1' && isSafeAssetName(v.file) && existsSync(publicFile(v.file)))
+  .map((v) => ({
+    ...v,
+    src: `/benchmarks/${v.file}?v=${encodeURIComponent(summary!.runDate)}`,
+    posterSrc:
+      isSafeAssetName(v.poster) && existsSync(publicFile(v.poster))
+        ? `/benchmarks/${v.poster}?v=${encodeURIComponent(summary!.runDate)}`
+        : undefined,
+    order: v.tools.map(toolName).join(', '),
+  }))
+  .sort((a, b) => platforms.indexOf(a.platform) - platforms.indexOf(b.platform))
+
+type Cell =
+  | { kind: 'missing' }
+  | { kind: 'unsupported'; reason: string; note: { id: string; n: number } }
+  | { kind: 'measured'; result: MeasuredResult }
+
+function cellFor(tool: Tool, platform: Platform, scenario: Scenario): Cell {
+  const r = findResult(summary!, tool.id, platform, scenario.id)
+  if (!r) return { kind: 'missing' }
+  if (r.status === 'unsupported')
+    return { kind: 'unsupported', reason: r.reason, note: footnoteFor(r) }
+  return { kind: 'measured', result: r }
+}
+
+function tableFor(platform: Platform, scenarios: Scenario[]) {
+  const ids = scenarios.map((s) => s.id)
+  const tools = toolsWithResults(summary!, platform, ids)
+  return {
+    platform,
+    tools,
+    rows: scenarios.map((scenario) => ({
+      scenario,
+      cells: tools.map((tool) => ({ tool, cell: cellFor(tool, platform, scenario) })),
+    })),
+  }
+}
+
+const speedTables = summary
+  ? platforms.map((p) => tableFor(p, speedScenarios)).filter((t) => t.tools.length > 0)
+  : []
+const reliabilityTables = summary
+  ? platforms.map((p) => tableFor(p, reliabilityScenarios)).filter((t) => t.tools.length > 0)
+  : []
+
+const tracing = summary
+  ? platforms.map((p) => tracingCost(summary, p)).filter((t) => t !== null)
+  : []
+
+const anyLowPassRate = (summary?.results ?? []).some(
+  (r) => r.status === 'measured' && r.lowPassRate && r.medianMs != null,
+)
+
+const signedPct = (pct: number) => `${pct < 0 ? '−' : '+'}${Math.abs(pct).toFixed(1)}%`
+
+const timingDetail = (r: MeasuredResult) =>
+  r.medianMs == null
+    ? `No passing run (${formatPassRate(r)})`
+    : `Median ${formatSeconds(r.medianMs)}, p90 ${formatSeconds(r.p90Ms)}, range ${formatSeconds(r.minMs)} to ${formatSeconds(r.maxMs)}, ${formatPassRate(r)}`
+
+// GitHub mark (octicon), used inline next to the GitHub links
+const githubMark =
+  '<svg class="tp-gh-mark" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>'
+---
+
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    {/* Until the first real results are published, keep the placeholder out of search results */}
+    {!summary && <meta name="robots" content="noindex" />}
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://tapsmith.dev/benchmarks/" />
+    <meta property="og:site_name" content="Tapsmith" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content="https://tapsmith.dev/og-image.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Tapsmith: the web testing experience, on mobile" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://tapsmith.dev/og-image.jpg" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <script is:inline>
+      ;(function () {
+        var stored = localStorage.getItem('starlight-theme')
+        var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+        var theme = stored === 'dark' || (!stored && prefersDark) ? 'dark' : 'light'
+        document.documentElement.setAttribute('data-theme', theme)
+      })()
+    </script>
+  </head>
+  <body>
+    <!-- Header and footer as on the homepage (src/pages/index.astro) -->
+    <header class="tp-header">
+      <div class="tp-container tp-header-inner">
+        <a href="/" class="tp-logo">
+          <img src="/logo.png" alt="Tapsmith" class="tp-logo-img tp-logo-light" />
+          <img src="/logo-dark.png" alt="Tapsmith" class="tp-logo-img tp-logo-dark" />
+        </a>
+        <nav class="tp-nav" id="tp-nav">
+          <a href="/getting-started/">Docs</a>
+          <a href="/reference/api/locators/">API</a>
+          <a href="/guides/network/">Guides</a>
+          <a
+            href="https://github.com/tapsmith/tapsmith"
+            target="_blank"
+            rel="noopener"
+            class="tp-link-icon"><Fragment set:html={githubMark} />GitHub</a
+          >
+        </nav>
+        <div class="tp-header-actions">
+          <button class="tp-theme-toggle" type="button" aria-label="Toggle theme">
+            <svg
+              class="tp-icon-sun"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              ><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"
+              ></line><line x1="12" y1="21" x2="12" y2="23"></line><line
+                x1="4.22"
+                y1="4.22"
+                x2="5.64"
+                y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line
+                x1="1"
+                y1="12"
+                x2="3"
+                y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line
+                x1="4.22"
+                y1="19.78"
+                x2="5.64"
+                y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg
+            >
+            <svg
+              class="tp-icon-moon"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              ><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg
+            >
+          </button>
+          <a href="/getting-started/" class="tp-btn-solid tp-btn-sm">Get started →</a>
+          <button
+            class="tp-nav-toggle"
+            type="button"
+            aria-label="Open menu"
+            aria-expanded="false"
+            aria-controls="tp-nav"
+          >
+            <svg
+              class="tp-icon-menu"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              ><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"
+              ></line><line x1="3" y1="18" x2="21" y2="18"></line></svg
+            >
+            <svg
+              class="tp-icon-close"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              ><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"
+              ></line></svg
+            >
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="bm-hero">
+        <div class="tp-container">
+          <p class="bm-eyebrow">Benchmarks</p>
+          <h1 class="bm-h1">How fast, and how reliable?</h1>
+          <p class="bm-lead">
+            Tapsmith, Maestro, Appium (WebdriverIO), Detox, e2e and Mobilewright, each running the
+            same tests against the same app on the same machine. Every suite is open source, and one
+            command reruns them all.
+          </p>
+          {
+            summary && (
+              <p class="bm-meta">
+                Run on <time datetime={summary.runDate}>{runDateLabel}</time> ·{' '}
+                {summary.environment.machine} · <a href="#environment">Environment and versions</a>
+              </p>
+            )
+          }
+        </div>
+      </section>
+
+      {
+        summary?._sample && (
+          <div class="tp-container">
+            <p class="bm-sample" role="note">
+              <strong>Sample data.</strong> This build is showing the development fixture from
+              <code>website/scripts/fixtures</code>. Every number below is made up.
+            </p>
+          </div>
+        )
+      }
+
+      {
+        !summary && (
+          <section class="bm-section" aria-labelledby="soon-title">
+            <div class="tp-container">
+              <div class="bm-soon">
+                <h2 class="tp-h2-medium" id="soon-title">
+                  Benchmarks are coming soon
+                </h2>
+                <p>
+                  We're still running the suites and inviting each project's maintainers to review
+                  theirs before anything is published. Until then there are no numbers here, not
+                  even rough ones. The methodology, the benchmark app and the suites are already on
+                  GitHub.
+                </p>
+                <a class="tp-btn-solid" href={SPEC_URL} target="_blank" rel="noopener">
+                  Read the methodology on GitHub
+                </a>
+              </div>
+            </div>
+          </section>
+        )
+      }
+
+      {
+        charts.length > 0 && journey && (
+          <section class="bm-section" aria-labelledby="journey-title">
+            <div class="tp-container">
+              <h2 class="tp-h2-medium" id="journey-title">
+                A full user journey
+              </h2>
+              <p class="bm-section-desc">
+                <strong>J1: {journey.title}.</strong> {journey.description} Median wall-clock time
+                of each tool's own command, startup included. Shorter is better.
+              </p>
+              <div class="bm-charts">
+                {charts.map(({ platform, bars }) => (
+                  <figure class="bm-chart">
+                    <figcaption class="bm-chart-title">
+                      {PLATFORM_NAMES[platform]}
+                      <span class="bm-sr">, median J1 time per tool, shorter is better</span>
+                    </figcaption>
+                    <ol class="bm-bars">
+                      {bars.map(({ tool, result, widthPct, note }) => (
+                        <li class:list={['bm-bar-row', { 'bm-hl': tool.highlight }]}>
+                          <span class="bm-bar-label">{tool.name}</span>
+                          {result.status === 'unsupported' ? (
+                            <span class="bm-bar-track bm-bar-empty">
+                              <span title={result.reason}>Not supported</span>
+                              {note && (
+                                <sup>
+                                  <a href={`#${note.id}`} aria-label={`Note ${note.n}`}>
+                                    {note.n}
+                                  </a>
+                                </sup>
+                              )}
+                            </span>
+                          ) : result.medianMs == null ? (
+                            <span class="bm-bar-track bm-bar-empty">No passing run</span>
+                          ) : (
+                            <span class="bm-bar-track" title={timingDetail(result)}>
+                              <span
+                                class:list={['bm-bar', { 'bm-bar-low': result.lowPassRate }]}
+                                style={`width: ${widthPct.toFixed(1)}%`}
+                              />
+                              <span class:list={['bm-bar-value', { 'bm-low': result.lowPassRate }]}>
+                                <span class="bm-sr">median </span>
+                                {formatSeconds(result.medianMs)}
+                                {result.lowPassRate && (
+                                  <sup>
+                                    <a href="#fn-low" aria-label="Low pass rate, see note">
+                                      †
+                                    </a>
+                                  </sup>
+                                )}
+                              </span>
+                            </span>
+                          )}
+                          {result.status === 'measured' ? (
+                            <span
+                              class:list={['bm-badge', { 'bm-badge-warn': result.passRate < 1 }]}
+                            >
+                              {formatPassRate(result)}
+                            </span>
+                          ) : (
+                            <span class="bm-badge bm-badge-none">n/a</span>
+                          )}
+                        </li>
+                      ))}
+                    </ol>
+                  </figure>
+                ))}
+              </div>
+
+              {videos.length > 0 && (
+                <div class="bm-videos">
+                  {videos.map((v) => (
+                    <figure class="bm-video">
+                      <video
+                        src={v.src}
+                        poster={v.posterSrc}
+                        muted
+                        loop
+                        playsinline
+                        controls
+                        preload="none"
+                        data-bm-autoplay
+                        aria-label={`J1 on ${PLATFORM_NAMES[v.platform]}, side by side: ${v.order}`}
+                      />
+                      <figcaption>
+                        <strong>{PLATFORM_NAMES[v.platform]}</strong>, recorded together and
+                        composited in this order: {v.order}.
+                      </figcaption>
+                    </figure>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        )
+      }
+
+      {
+        tracing.length > 0 && (
+          <section class="bm-section" aria-labelledby="tracing-title">
+            <div class="tp-container">
+              <div class="bm-callout">
+                <h2 class="bm-callout-title" id="tracing-title">
+                  What tracing costs
+                </h2>
+                <p>
+                  Tapsmith can record a trace of every action (screenshots, hierarchy, network) with{' '}
+                  <code>--trace on</code>. Here is J1 with it off and on:
+                </p>
+                <ul>
+                  {tracing.map((t) => (
+                    <li>
+                      <strong>{PLATFORM_NAMES[t.platform]}:</strong> {formatSeconds(t.offMs)} off,{' '}
+                      {formatSeconds(t.onMs)} on, a difference of {formatDelta(t.deltaMs)} (
+                      {signedPct(t.deltaPct)}).
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </section>
+        )
+      }
+
+      {
+        speedTables.length > 0 && (
+          <section class="bm-section" aria-labelledby="speed-title">
+            <div class="tp-container">
+              <h2 class="tp-h2-medium" id="speed-title">
+                Speed microbenchmarks
+              </h2>
+              <p class="bm-section-desc">
+                Each scenario isolates one kind of work. The big number is the median time; under it
+                are the p90 and how many timed runs passed. Shorter is better.
+              </p>
+              {speedTables.map((table) => (
+                <div
+                  class="bm-table-wrap"
+                  role="region"
+                  aria-label={`Speed results, ${PLATFORM_NAMES[table.platform]}`}
+                  tabindex="0"
+                >
+                  <table class="bm-table">
+                    <caption>
+                      {PLATFORM_NAMES[table.platform]}: median time per scenario (shorter is better)
+                    </caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Scenario</th>
+                        {table.tools.map((tool) => (
+                          <th scope="col" class:list={{ 'bm-hl': tool.highlight }}>
+                            {tool.name}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {table.rows.map((row) => (
+                        <tr>
+                          <th scope="row">
+                            <span class="bm-scn-id">{row.scenario.id}</span>
+                            <span class="bm-scn-title">{row.scenario.title}</span>
+                            <span class="bm-scn-desc">{row.scenario.description}</span>
+                          </th>
+                          {row.cells.map(({ tool, cell }) => (
+                            <td class:list={{ 'bm-hl': tool.highlight }}>
+                              {cell.kind === 'missing' && <span class="bm-muted">—</span>}
+                              {cell.kind === 'unsupported' && (
+                                <span class="bm-unsupported">
+                                  <span title={cell.reason}>Not supported</span>
+                                  <sup>
+                                    <a href={`#${cell.note.id}`} aria-label={`Note ${cell.note.n}`}>
+                                      {cell.note.n}
+                                    </a>
+                                  </sup>
+                                </span>
+                              )}
+                              {cell.kind === 'measured' && (
+                                <span title={timingDetail(cell.result)}>
+                                  <span
+                                    class:list={[
+                                      'bm-primary',
+                                      { 'bm-low': cell.result.lowPassRate },
+                                    ]}
+                                  >
+                                    {formatSeconds(cell.result.medianMs)}
+                                    {cell.result.lowPassRate && cell.result.medianMs != null && (
+                                      <sup>
+                                        <a href="#fn-low" aria-label="Low pass rate, see note">
+                                          †
+                                        </a>
+                                      </sup>
+                                    )}
+                                  </span>
+                                  <span class="bm-secondary">
+                                    {cell.result.medianMs != null &&
+                                      `p90 ${formatSeconds(cell.result.p90Ms)} · `}
+                                    {cell.result.passed}/{cell.result.runs} passed
+                                  </span>
+                                </span>
+                              )}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ))}
+            </div>
+          </section>
+        )
+      }
+
+      {
+        reliabilityTables.length > 0 && (
+          <section class="bm-section" aria-labelledby="reliability-title">
+            <div class="tp-container">
+              <h2 class="tp-h2-medium" id="reliability-title">
+                Reliability under stress
+              </h2>
+              <p class="bm-section-desc">
+                Each scenario probes a known way mobile tests go flaky and runs many times in a row.
+                The pass rate is what counts; the median time of the passing runs is underneath.
+              </p>
+              {reliabilityTables.map((table) => (
+                <div
+                  class="bm-table-wrap"
+                  role="region"
+                  aria-label={`Reliability results, ${PLATFORM_NAMES[table.platform]}`}
+                  tabindex="0"
+                >
+                  <table class="bm-table">
+                    <caption>
+                      {PLATFORM_NAMES[table.platform]}: pass rate per scenario (higher is better)
+                    </caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Scenario</th>
+                        {table.tools.map((tool) => (
+                          <th scope="col" class:list={{ 'bm-hl': tool.highlight }}>
+                            {tool.name}
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {table.rows.map((row) => (
+                        <tr>
+                          <th scope="row">
+                            <span class="bm-scn-id">{row.scenario.id}</span>
+                            <span class="bm-scn-title">{row.scenario.title}</span>
+                            <span class="bm-scn-desc">{row.scenario.description}</span>
+                          </th>
+                          {row.cells.map(({ tool, cell }) => (
+                            <td class:list={{ 'bm-hl': tool.highlight }}>
+                              {cell.kind === 'missing' && <span class="bm-muted">—</span>}
+                              {cell.kind === 'unsupported' && (
+                                <span class="bm-unsupported">
+                                  <span title={cell.reason}>Not supported</span>
+                                  <sup>
+                                    <a href={`#${cell.note.id}`} aria-label={`Note ${cell.note.n}`}>
+                                      {cell.note.n}
+                                    </a>
+                                  </sup>
+                                </span>
+                              )}
+                              {cell.kind === 'measured' && (
+                                <span title={timingDetail(cell.result)}>
+                                  <span class="bm-primary">
+                                    {formatPercent(cell.result.passRate)}
+                                  </span>
+                                  <span class="bm-secondary">
+                                    {cell.result.passed}/{cell.result.runs} passed
+                                  </span>
+                                  <span
+                                    class:list={[
+                                      'bm-secondary',
+                                      { 'bm-low': cell.result.lowPassRate },
+                                    ]}
+                                  >
+                                    median {formatSeconds(cell.result.medianMs)}
+                                    {cell.result.lowPassRate && cell.result.medianMs != null && (
+                                      <sup>
+                                        <a href="#fn-low" aria-label="Low pass rate, see note">
+                                          †
+                                        </a>
+                                      </sup>
+                                    )}
+                                  </span>
+                                </span>
+                              )}
+                            </td>
+                          ))}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ))}
+            </div>
+          </section>
+        )
+      }
+
+      {
+        summary && (anyLowPassRate || footnotes.length > 0) && (
+          <section class="bm-section bm-notes" aria-labelledby="notes-title">
+            <div class="tp-container">
+              <h2 class="bm-notes-title" id="notes-title">
+                Notes
+              </h2>
+              {anyLowPassRate && (
+                <p id="fn-low">
+                  † Fewer than 80% of the timed runs passed, so this time (over the passing runs
+                  only) is shown greyed out: it may not be representative.
+                </p>
+              )}
+              {footnotes.length > 0 && (
+                <ol class="bm-footnotes">
+                  {footnotes.map((f) => (
+                    <li id={f.id}>
+                      <strong>{f.tool}:</strong> {f.reason}.
+                      {f.docsUrl && (
+                        <>
+                          {' '}
+                          <a href={f.docsUrl} target="_blank" rel="noopener">
+                            Docs
+                          </a>
+                        </>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </div>
+          </section>
+        )
+      }
+
+      <section class="bm-section" aria-labelledby="method-title">
+        <div class="tp-container">
+          <h2 class="tp-h2-medium" id="method-title">Methodology</h2>
+          <p class="bm-section-desc">
+            The full spec is in <a href={SPEC_URL} target="_blank" rel="noopener"
+              ><code>benchmarks/</code> on GitHub</a
+            >. In short:
+          </p>
+          <div class="bm-method">
+            <div>
+              <h3>One app, one binary</h3>
+              <p>
+                A small Expo / React Native app shaped like a real one: sign-in, tabs, a list, a
+                detail screen, a form and settings. Every tool drives the same release build with
+                the same test IDs on both platforms. Detox, which needs an instrumented build, is
+                the only tool that gets a different (also release) binary. Tapsmith gets no app-side
+                hooks.
+              </p>
+            </div>
+            <div>
+              <h3>Idiomatic suites</h3>
+              <p>
+                Each tool's tests follow its own documentation and waiting style: no sleeps, no
+                retries beyond the tool's defaults, no private APIs. Each project is invited to
+                review its suite before results are published, and fixes that make a suite more
+                idiomatic are accepted even when they make that tool faster.
+              </p>
+            </div>
+            <div>
+              <h3>What's timed</h3>
+              <p>
+                The wall clock of the tool's own command for one test file, from spawn to exit,
+                startup included, because users pay for it. App data is reset by the harness between
+                runs, the same way for every tool, and that reset is not timed.
+              </p>
+            </div>
+            <div>
+              <h3>How many runs</h3>
+              <p>
+                One untimed warm-up, then 10 timed runs per speed scenario and 50 per reliability
+                scenario, interleaved round-robin across tools so background noise doesn't land on
+                one of them. We report the median, p90 and range.
+              </p>
+            </div>
+            <div>
+              <h3>Failures count</h3>
+              <p>
+                A failed run counts against the pass rate and is left out of the timings. Under 80%
+                passing, a time is greyed out. When a tool can't do a scenario at all, it's shown as
+                not supported, with a link to its docs, rather than as a failure.
+              </p>
+            </div>
+            <div>
+              <h3>A quiet, fresh device</h3>
+              <p>
+                One emulator or simulator, freshly booted before each tool's batch, same image and
+                resolution. Nothing else runs on the host during a timed queue, and no tool's agent
+                stays installed across another tool's runs. e2e's natural-language agent steps are
+                out of scope; only its locator and assertion steps are measured.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {
+        summary && (
+          <section class="bm-section" id="environment" aria-labelledby="env-title">
+            <div class="tp-container">
+              <h2 class="tp-h2-medium" id="env-title">
+                Environment and versions
+              </h2>
+              <p class="bm-section-desc">
+                Run on <time datetime={summary.runDate}>{runDateLabel}</time>.
+              </p>
+              <div class="bm-env-grid">
+                <div class="bm-table-wrap">
+                  <table class="bm-table bm-table-plain">
+                    <caption>Environment</caption>
+                    <tbody>
+                      <tr>
+                        <th scope="row">Machine</th>
+                        <td>{summary.environment.machine}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">OS</th>
+                        <td>{summary.environment.os}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Xcode</th>
+                        <td>{summary.environment.xcode}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Android</th>
+                        <td>{summary.environment.android}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">iOS</th>
+                        <td>{summary.environment.ios}</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Android animations</th>
+                        <td>{summary.environment.animations === 'on' ? 'On' : 'Off'}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div class="bm-table-wrap">
+                  <table class="bm-table bm-table-plain">
+                    <caption>Tools</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Tool</th>
+                        <th scope="col">Version</th>
+                        <th scope="col">Licence</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {summary.tools.map((tool) => (
+                        <tr>
+                          <th scope="row">
+                            <a href={tool.url} target="_blank" rel="noopener">
+                              {tool.name}
+                            </a>
+                          </th>
+                          <td>
+                            <code>{tool.version}</code>
+                          </td>
+                          <td>{tool.license}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </section>
+        )
+      }
+
+      <section class="bm-section" aria-labelledby="rerun-title">
+        <div class="tp-container bm-rerun">
+          <div>
+            <h2 class="tp-h2-medium" id="rerun-title">Rerun it yourself</h2>
+            <p class="bm-section-desc">
+              Everything is in the repository: the app, every suite and the harness. On a Mac with
+              an Android emulator (or an iOS simulator, with <code>--platform ios</code>):
+            </p>
+            <pre class="bm-code"><code>{RERUN_COMMAND}</code></pre>
+          </div>
+          <div class="bm-disagree">
+            <h3>Disagree with a suite? Open a PR</h3>
+            <p>
+              If a suite isn't how you'd write that tool's tests, show us. A fix that makes it more
+              idiomatic is welcome even if it makes that tool faster.
+            </p>
+            <a class="tp-btn-ghost" href={SUITES_URL} target="_blank" rel="noopener">
+              <Fragment set:html={githubMark} />&nbsp;Browse the suites
+            </a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="tp-footer">
+      <div class="tp-container">
+        <div class="tp-footer-top">
+          <div class="tp-footer-brand">
+            <a href="/" class="tp-logo">
+              <img
+                src="/logo.png"
+                alt="Tapsmith"
+                class="tp-logo-img tp-logo-footer tp-logo-light"
+              />
+              <img
+                src="/logo-dark.png"
+                alt="Tapsmith"
+                class="tp-logo-img tp-logo-footer tp-logo-dark"
+              />
+            </a>
+            <p class="tp-footer-desc">
+              A test framework for native mobile apps that doesn't make you choose between speed and
+              reliability.
+            </p>
+          </div>
+          <div class="tp-footer-col">
+            <h4>Product</h4>
+            <a href="/getting-started/">Docs</a>
+            <a href="/reference/api/locators/">API reference</a>
+            <a href="/reference/configuration/">Configuration</a>
+            <a href="/platform/ci-setup/">CI setup</a>
+          </div>
+          <div class="tp-footer-col">
+            <h4>Guides</h4>
+            <a href="/guides/locators/">Locators</a>
+            <a href="/guides/network/">Network</a>
+            <a href="/guides/trace-viewer/">Trace viewer</a>
+            <a href="/guides/ui-mode/">UI mode</a>
+            <a href="/guides/mcp-server/">MCP server</a>
+          </div>
+          <div class="tp-footer-col">
+            <h4>Migrate</h4>
+            <a href="/guides/migrating-from-maestro/">From Maestro</a>
+            <a href="/guides/migrating-from-detox/">From Detox</a>
+            <a href="/guides/migrating-from-appium/">From Appium</a>
+          </div>
+          <div class="tp-footer-col">
+            <h4>Community</h4>
+            <a
+              href="https://github.com/tapsmith/tapsmith"
+              target="_blank"
+              rel="noopener"
+              class="tp-link-icon"><Fragment set:html={githubMark} />GitHub</a
+            >
+            <a href="https://github.com/tapsmith/tapsmith/issues" target="_blank" rel="noopener"
+              >Issues</a
+            >
+            <a href="https://www.npmjs.com/package/tapsmith" target="_blank" rel="noopener">npm</a>
+          </div>
+        </div>
+        <div class="tp-footer-bottom">
+          <span>Apache-2.0 licence · © 2026 Tapsmith</span>
+        </div>
+      </div>
+    </footer>
+
+    <script>
+      document.querySelectorAll('.tp-theme-toggle').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const current = document.documentElement.getAttribute('data-theme')
+          const next = current === 'dark' ? 'light' : 'dark'
+          document.documentElement.setAttribute('data-theme', next)
+          localStorage.setItem('starlight-theme', next)
+        })
+      })
+
+      const header = document.querySelector('.tp-header')
+      const navToggle = document.querySelector('.tp-nav-toggle')
+      if (header && navToggle) {
+        navToggle.addEventListener('click', () => {
+          const open = header.classList.toggle('tp-nav-open')
+          navToggle.setAttribute('aria-expanded', String(open))
+          navToggle.setAttribute('aria-label', open ? 'Close menu' : 'Open menu')
+        })
+        header.querySelectorAll('.tp-nav a').forEach((link) => {
+          link.addEventListener('click', () => {
+            header.classList.remove('tp-nav-open')
+            navToggle.setAttribute('aria-expanded', 'false')
+            navToggle.setAttribute('aria-label', 'Open menu')
+          })
+        })
+      }
+
+      // The side-by-side videos load nothing until scrolled into view
+      // (preload="none"), then play muted while visible. With reduced motion
+      // they stay paused on their poster; the controls play them.
+      const videos = document.querySelectorAll<HTMLVideoElement>('video[data-bm-autoplay]')
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      if (videos.length > 0 && !reduceMotion && 'IntersectionObserver' in window) {
+        // Once someone pauses a video by hand, scrolling never restarts it.
+        const userPaused = new WeakSet<HTMLVideoElement>()
+        const observer = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              const video = entry.target as HTMLVideoElement
+              if (entry.isIntersecting) {
+                if (!userPaused.has(video)) {
+                  video.dataset.bmAuto = '1'
+                  video.play().catch(() => {})
+                }
+              } else if (!video.paused) {
+                video.dataset.bmAuto = '1'
+                video.pause()
+              }
+            }
+          },
+          { threshold: 0.35 },
+        )
+        videos.forEach((video) => {
+          video.addEventListener('pause', () => {
+            if (video.dataset.bmAuto) delete video.dataset.bmAuto
+            else userPaused.add(video)
+          })
+          video.addEventListener('play', () => {
+            if (video.dataset.bmAuto) delete video.dataset.bmAuto
+            else userPaused.delete(video)
+          })
+          observer.observe(video)
+        })
+      }
+    </script>
+
+    <style is:global>
+      /* ─── Reset ─── */
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+      }
+
+      /* ─── Tokens ─── */
+      :root {
+        --tp-accent: #b8562a;
+        --tp-accent-soft: #fef6f3;
+        --tp-ink: #2d2926;
+        --tp-ink-2: #5a5550;
+        --tp-ink-3: #6b6560;
+        --tp-ink-4: #7a746e;
+        --tp-ink-5: #d0ccc8;
+        --tp-bg: #fdfbf9;
+        --tp-bg-2: #f7f5f2;
+        --tp-surface: #ffffff;
+        --tp-border: #edebe8;
+        --tp-border-2: #f3f1ee;
+        --tp-border-3: #dad7d3;
+        --tp-code-bg: #1e1b18;
+        --tp-code-border: #302b25;
+        --tp-code-fg: #d4cfc8;
+        --tp-code-string: #e8a86c;
+        --tp-code-comment: #7a7570;
+        --tp-success: #3fb95c;
+        --tp-warning: #b8a24e;
+        --tp-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        --tp-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+        --tp-radius-sm: 6px;
+        --tp-radius: 8px;
+        --tp-radius-md: 12px;
+        --tp-radius-lg: 14px;
+        --tp-radius-pill: 999px;
+        --tp-shadow-code: 0 30px 80px -20px rgba(11, 16, 32, 0.25);
+        --tp-shadow-phone: 0 30px 60px rgba(11, 16, 32, 0.28);
+      }
+
+      [data-theme='dark'] {
+        --tp-accent: #e8914b;
+        --tp-accent-soft: #3a2018;
+        --tp-ink: #e8e4df;
+        --tp-ink-2: #b5b0aa;
+        --tp-ink-3: #9a9590;
+        --tp-ink-4: #8a847e;
+        --tp-ink-5: #3a3530;
+        --tp-bg: #1e1b18;
+        --tp-bg-2: #252220;
+        --tp-surface: #282420;
+        --tp-border: #302b25;
+        --tp-border-2: #282420;
+        --tp-border-3: #3a3530;
+        --tp-code-bg: #141210;
+        --tp-code-border: #252220;
+        --tp-code-fg: #d4cfc8;
+        --tp-code-string: #e8a86c;
+        --tp-code-comment: #7a7570;
+      }
+      [data-theme='dark'] .tp-header {
+        background: rgba(30, 27, 24, 0.85);
+      }
+      [data-theme='dark'] .tp-btn-solid {
+        background: #e8e4df;
+        color: #1e1b18;
+      }
+      .tp-logo-dark {
+        display: none;
+      }
+      [data-theme='dark'] .tp-logo-light {
+        display: none;
+      }
+      [data-theme='dark'] .tp-logo-dark {
+        display: block;
+      }
+
+      /* ─── Theme toggle ─── */
+      .tp-theme-toggle {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 32px;
+        height: 32px;
+        border: 1px solid var(--tp-border-3);
+        border-radius: var(--tp-radius);
+        background: transparent;
+        color: var(--tp-ink-3);
+        cursor: pointer;
+        transition:
+          border-color 0.1s,
+          color 0.1s;
+      }
+      .tp-theme-toggle:hover {
+        border-color: var(--tp-ink-4);
+        color: var(--tp-ink);
+      }
+      .tp-icon-moon {
+        display: none;
+      }
+      [data-theme='dark'] .tp-icon-sun {
+        display: none;
+      }
+      [data-theme='dark'] .tp-icon-moon {
+        display: block;
+      }
+
+      /* ─── Mobile nav toggle ─── */
+      .tp-nav-toggle {
+        display: none;
+        align-items: center;
+        justify-content: center;
+        width: 32px;
+        height: 32px;
+        border: 1px solid var(--tp-border-3);
+        border-radius: var(--tp-radius);
+        background: transparent;
+        color: var(--tp-ink-3);
+        cursor: pointer;
+      }
+      .tp-icon-close {
+        display: none;
+      }
+      .tp-nav-open .tp-icon-menu {
+        display: none;
+      }
+      .tp-nav-open .tp-icon-close {
+        display: block;
+      }
+
+      /* ─── Base ─── */
+      body {
+        font-family: var(--tp-font-sans);
+        background: var(--tp-bg);
+        color: var(--tp-ink);
+        font-size: 15px;
+        line-height: 1.55;
+        letter-spacing: -0.005em;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+
+      a {
+        color: inherit;
+      }
+      img {
+        display: block;
+      }
+
+      .tp-container {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 0 56px;
+      }
+
+      /* ─── 1. Header ─── */
+      .tp-header {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background: rgba(253, 251, 249, 0.85);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border-bottom: 1px solid var(--tp-border);
+      }
+      .tp-header-inner {
+        height: 64px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .tp-logo {
+        display: flex;
+        align-items: center;
+        text-decoration: none;
+      }
+      .tp-logo-img {
+        height: 28px;
+        width: auto;
+      }
+      .tp-logo-footer {
+        height: 24px;
+      }
+      .tp-nav {
+        display: flex;
+        gap: 28px;
+      }
+      .tp-nav a {
+        font-size: 13.5px;
+        font-weight: 500;
+        color: var(--tp-ink-3);
+        text-decoration: none;
+        transition: color 0.1s;
+      }
+      .tp-nav a:hover {
+        color: var(--tp-ink);
+      }
+      .tp-link-icon {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .tp-gh-mark {
+        flex-shrink: 0;
+        position: relative;
+        top: -0.5px;
+      }
+      .tp-header-actions {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+      }
+      /* ─── Buttons ─── */
+      .tp-btn-solid {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 44px;
+        padding: 0 22px;
+        border-radius: var(--tp-radius);
+        background: var(--tp-ink);
+        color: #fff;
+        font-size: 14px;
+        font-weight: 500;
+        letter-spacing: -0.005em;
+        text-decoration: none;
+        white-space: nowrap;
+        cursor: pointer;
+        border: none;
+        transition: opacity 0.1s;
+      }
+      .tp-btn-solid:hover {
+        opacity: 0.88;
+      }
+      .tp-btn-ghost {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 44px;
+        padding: 0 22px;
+        border-radius: var(--tp-radius);
+        background: transparent;
+        color: var(--tp-ink);
+        font-size: 14px;
+        font-weight: 500;
+        text-decoration: none;
+        white-space: nowrap;
+        cursor: pointer;
+        border: 1px solid var(--tp-border-3);
+        transition: border-color 0.1s;
+      }
+      .tp-btn-ghost:hover {
+        border-color: var(--tp-ink-4);
+      }
+      .tp-btn-sm {
+        height: 32px;
+        padding: 0 14px;
+        font-size: 13px;
+      }
+
+      /* ─── 10. Footer ─── */
+      .tp-footer {
+        background: var(--tp-bg);
+        border-top: 1px solid var(--tp-border);
+        padding: 48px 0;
+      }
+      .tp-footer-top {
+        display: grid;
+        grid-template-columns: 1.5fr 1fr 1fr 1fr 1fr;
+        gap: 40px;
+        align-items: flex-start;
+      }
+      .tp-footer-brand {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .tp-footer-desc {
+        font-size: 13px;
+        color: var(--tp-ink-3);
+        max-width: 240px;
+        line-height: 1.55;
+      }
+      .tp-footer-col {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .tp-footer-col h4 {
+        font-size: 12px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--tp-ink-4);
+        margin-bottom: 4px;
+      }
+      .tp-footer-col a {
+        font-size: 13px;
+        color: var(--tp-ink-2);
+        text-decoration: none;
+        transition: color 0.1s;
+      }
+      .tp-footer-col a:hover {
+        color: var(--tp-ink);
+      }
+      .tp-footer-bottom {
+        margin-top: 40px;
+        padding-top: 20px;
+        border-top: 1px solid var(--tp-border);
+        display: flex;
+        justify-content: space-between;
+        font-size: 12px;
+        color: var(--tp-ink-4);
+      }
+
+      /* ─── Shared type (as on the homepage) ─── */
+      .tp-h2-medium {
+        font-size: 32px;
+        font-weight: 600;
+        letter-spacing: -0.03em;
+        line-height: 1.15;
+        max-width: 720px;
+      }
+
+      /* ─── Benchmarks page ─── */
+      .bm-sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+      main code,
+      .bm-code {
+        font-family: var(--tp-font-mono);
+      }
+      main a {
+        color: var(--tp-accent);
+        text-underline-offset: 2px;
+      }
+      main :not(pre) > code {
+        font-size: 0.85em;
+        color: var(--tp-ink);
+        background: var(--tp-bg-2);
+        border: 1px solid var(--tp-border);
+        border-radius: var(--tp-radius-sm);
+        padding: 1px 6px;
+      }
+
+      .bm-hero {
+        padding: 80px 0 40px;
+      }
+      .bm-eyebrow {
+        font-family: var(--tp-font-mono);
+        font-size: 12.5px;
+        font-weight: 500;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--tp-accent);
+        margin-bottom: 16px;
+      }
+      .bm-h1 {
+        font-size: 56px;
+        line-height: 1.04;
+        letter-spacing: -0.035em;
+        font-weight: 600;
+        max-width: 820px;
+        margin-bottom: 20px;
+      }
+      .bm-lead {
+        font-size: 18px;
+        line-height: 1.6;
+        color: var(--tp-ink-2);
+        max-width: 660px;
+      }
+      .bm-meta {
+        margin-top: 20px;
+        font-size: 13.5px;
+        color: var(--tp-ink-3);
+      }
+      .bm-sample {
+        margin: 8px 0 24px;
+        padding: 14px 18px;
+        border: 2px dashed var(--tp-accent);
+        border-radius: var(--tp-radius-md);
+        background: var(--tp-accent-soft);
+        font-size: 14px;
+      }
+
+      .bm-section {
+        padding: 48px 0;
+      }
+      .bm-section + .bm-section {
+        border-top: 1px solid var(--tp-border);
+      }
+      .bm-section-desc {
+        margin: 14px 0 28px;
+        max-width: 720px;
+        font-size: 15.5px;
+        line-height: 1.65;
+        color: var(--tp-ink-2);
+      }
+
+      .bm-soon {
+        max-width: 680px;
+        padding: 36px;
+        border: 1px solid var(--tp-border);
+        border-radius: var(--tp-radius-lg);
+        background: var(--tp-surface);
+      }
+      .bm-soon p {
+        margin: 14px 0 24px;
+        color: var(--tp-ink-2);
+        line-height: 1.65;
+      }
+
+      /* Bar chart: HTML bars, every value written out */
+      .bm-charts {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+        gap: 24px;
+      }
+      .bm-chart {
+        padding: 24px;
+        border: 1px solid var(--tp-border);
+        border-radius: var(--tp-radius-lg);
+        background: var(--tp-surface);
+      }
+      .bm-chart-title {
+        font-size: 15px;
+        font-weight: 600;
+        margin-bottom: 16px;
+      }
+      .bm-bars {
+        list-style: none;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .bm-bar-row {
+        display: grid;
+        grid-template-columns: minmax(7.5rem, 10rem) 1fr auto;
+        align-items: center;
+        gap: 12px;
+        font-size: 13.5px;
+      }
+      .bm-bar-label {
+        color: var(--tp-ink-2);
+      }
+      .bm-bar-row.bm-hl .bm-bar-label {
+        color: var(--tp-ink);
+        font-weight: 600;
+      }
+      .bm-bar-track {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+      }
+      .bm-bar {
+        display: block;
+        flex: 0 1 auto;
+        /* leave room for the value next to the longest bar */
+        max-width: calc(100% - 5.5em);
+        height: 18px;
+        border-radius: 4px;
+        background: var(--tp-ink-4);
+      }
+      .bm-bar-row.bm-hl .bm-bar {
+        background: var(--tp-accent);
+      }
+      .bm-bar.bm-bar-low {
+        background: repeating-linear-gradient(135deg, var(--tp-ink-5) 0 4px, transparent 4px 8px);
+        border: 1px solid var(--tp-ink-4);
+      }
+      .bm-bar-value {
+        flex: none;
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .bm-bar-empty {
+        color: var(--tp-ink-3);
+        font-style: italic;
+      }
+      .bm-badge {
+        justify-self: end;
+        font-size: 12px;
+        white-space: nowrap;
+        padding: 2px 8px;
+        border: 1px solid var(--tp-border-3);
+        border-radius: var(--tp-radius-pill);
+        color: var(--tp-ink-2);
+        font-variant-numeric: tabular-nums;
+      }
+      .bm-badge-warn {
+        border-style: dashed;
+        border-color: var(--tp-warning);
+      }
+      .bm-badge-none {
+        color: var(--tp-ink-4);
+      }
+
+      .bm-videos {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+        gap: 24px;
+        margin-top: 32px;
+      }
+      .bm-video video {
+        display: block;
+        width: 100%;
+        height: auto;
+        border-radius: var(--tp-radius-md);
+        border: 1px solid var(--tp-border);
+        background: var(--tp-code-bg);
+      }
+      .bm-video figcaption {
+        margin-top: 10px;
+        font-size: 13px;
+        color: var(--tp-ink-3);
+      }
+
+      .bm-callout {
+        max-width: 760px;
+        padding: 24px 28px;
+        border: 1px solid var(--tp-border);
+        border-left: 3px solid var(--tp-accent);
+        border-radius: var(--tp-radius-md);
+        background: var(--tp-surface);
+      }
+      .bm-callout-title {
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        margin-bottom: 10px;
+      }
+      .bm-callout p {
+        color: var(--tp-ink-2);
+        line-height: 1.65;
+      }
+      .bm-callout ul {
+        margin-top: 10px;
+        padding-left: 20px;
+        line-height: 1.8;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Tables */
+      .bm-table-wrap {
+        overflow-x: auto;
+        margin-bottom: 28px;
+        border: 1px solid var(--tp-border);
+        border-radius: var(--tp-radius-md);
+        background: var(--tp-surface);
+      }
+      .bm-table-wrap:focus-visible {
+        outline: 2px solid var(--tp-accent);
+        outline-offset: 2px;
+      }
+      .bm-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13.5px;
+        font-variant-numeric: tabular-nums;
+      }
+      .bm-table caption {
+        caption-side: top;
+        text-align: left;
+        padding: 14px 16px;
+        font-weight: 600;
+        font-size: 14px;
+        background: var(--tp-bg-2);
+        border-bottom: 1px solid var(--tp-border);
+      }
+      .bm-table th,
+      .bm-table td {
+        padding: 12px 16px;
+        text-align: left;
+        vertical-align: top;
+        border-bottom: 1px solid var(--tp-border-2);
+      }
+      .bm-table tbody tr:last-child th,
+      .bm-table tbody tr:last-child td {
+        border-bottom: none;
+      }
+      .bm-table thead th {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--tp-ink-3);
+        white-space: nowrap;
+        border-bottom: 1px solid var(--tp-border);
+      }
+      .bm-table tbody th {
+        font-weight: 400;
+        min-width: 13rem;
+      }
+      .bm-table td {
+        min-width: 7.5rem;
+      }
+      .bm-table .bm-hl {
+        background: var(--tp-accent-soft);
+      }
+      .bm-table thead th.bm-hl {
+        color: var(--tp-accent);
+      }
+      .bm-scn-id {
+        display: inline-block;
+        margin-right: 6px;
+        font-family: var(--tp-font-mono);
+        font-size: 12px;
+        color: var(--tp-ink-4);
+      }
+      .bm-scn-title {
+        font-weight: 500;
+        color: var(--tp-ink);
+      }
+      .bm-scn-desc {
+        display: block;
+        margin-top: 2px;
+        font-size: 12.5px;
+        color: var(--tp-ink-3);
+      }
+      .bm-primary {
+        display: block;
+        font-size: 15px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .bm-secondary {
+        display: block;
+        font-size: 12px;
+        color: var(--tp-ink-3);
+        white-space: nowrap;
+      }
+      .bm-low {
+        color: var(--tp-ink-4);
+        font-weight: 400;
+      }
+      .bm-muted {
+        color: var(--tp-ink-4);
+      }
+      .bm-unsupported {
+        color: var(--tp-ink-3);
+        font-style: italic;
+        white-space: nowrap;
+      }
+      .bm-unsupported [title],
+      .bm-bar-empty [title] {
+        text-decoration: underline dotted;
+        text-underline-offset: 3px;
+        cursor: help;
+      }
+      sup a {
+        font-style: normal;
+        font-weight: 600;
+        padding: 0 2px;
+      }
+      .bm-table-plain {
+        font-variant-numeric: normal;
+      }
+      .bm-table-plain tbody th {
+        min-width: 9rem;
+        color: var(--tp-ink-3);
+      }
+      .bm-table-plain td {
+        min-width: 0;
+      }
+
+      .bm-notes {
+        font-size: 13.5px;
+        color: var(--tp-ink-2);
+      }
+      .bm-notes-title {
+        font-size: 16px;
+        font-weight: 600;
+        margin-bottom: 10px;
+        color: var(--tp-ink);
+      }
+      .bm-notes p {
+        margin-bottom: 8px;
+      }
+      .bm-footnotes {
+        padding-left: 20px;
+        line-height: 1.7;
+      }
+      .bm-footnotes li:target,
+      #fn-low:target {
+        background: var(--tp-accent-soft);
+      }
+
+      .bm-method {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 28px 40px;
+      }
+      .bm-method h3,
+      .bm-disagree h3 {
+        font-size: 16px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        margin-bottom: 8px;
+      }
+      .bm-method p,
+      .bm-disagree p {
+        font-size: 14.5px;
+        line-height: 1.65;
+        color: var(--tp-ink-2);
+      }
+
+      .bm-env-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 24px;
+        align-items: start;
+      }
+
+      .bm-rerun {
+        display: grid;
+        grid-template-columns: 1.4fr 1fr;
+        gap: 48px;
+        align-items: start;
+      }
+      /* let the code block and tables scroll instead of widening the page */
+      .bm-rerun > *,
+      .bm-env-grid > *,
+      .bm-charts > *,
+      .bm-videos > * {
+        min-width: 0;
+      }
+      .bm-code {
+        margin: 0;
+        padding: 18px 22px;
+        overflow-x: auto;
+        border-radius: var(--tp-radius-md);
+        border: 1px solid var(--tp-code-border);
+        background: var(--tp-code-bg);
+        color: var(--tp-code-fg);
+        font-size: 13.5px;
+        line-height: 1.6;
+      }
+      .bm-disagree {
+        padding: 24px;
+        border: 1px solid var(--tp-border);
+        border-radius: var(--tp-radius-lg);
+        background: var(--tp-surface);
+      }
+      .bm-disagree p {
+        margin-bottom: 18px;
+      }
+      .bm-disagree .tp-btn-ghost {
+        gap: 4px;
+      }
+
+      /* ─── Responsive ─── */
+      @media (max-width: 900px) {
+        .tp-container {
+          padding: 0 24px;
+        }
+        .tp-footer-top {
+          grid-template-columns: 1fr 1fr;
+        }
+        .tp-footer-brand {
+          grid-column: 1 / -1;
+        }
+        .bm-method {
+          grid-template-columns: 1fr 1fr;
+        }
+        .bm-env-grid,
+        .bm-rerun {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      @media (max-width: 640px) {
+        .tp-nav-toggle {
+          display: flex;
+        }
+        .tp-nav {
+          display: none;
+          position: absolute;
+          top: 64px;
+          left: 0;
+          right: 0;
+          flex-direction: column;
+          gap: 0;
+          background: var(--tp-bg);
+          border-bottom: 1px solid var(--tp-border);
+          padding: 4px 24px 8px;
+          box-shadow: 0 24px 32px -28px rgba(11, 16, 32, 0.25);
+        }
+        .tp-nav-open .tp-nav {
+          display: flex;
+        }
+        .tp-nav a {
+          padding: 12px 0;
+          font-size: 15px;
+        }
+        .tp-footer-top {
+          grid-template-columns: 1fr;
+        }
+        .tp-footer-bottom {
+          flex-direction: column;
+          gap: 8px;
+        }
+        .tp-h2-medium {
+          font-size: 24px;
+        }
+
+        .bm-hero {
+          padding: 48px 0 24px;
+        }
+        .bm-h1 {
+          font-size: 36px;
+        }
+        .bm-lead {
+          font-size: 16px;
+        }
+        .bm-section {
+          padding: 36px 0;
+        }
+        .bm-soon,
+        .bm-chart {
+          padding: 20px;
+        }
+        .bm-method {
+          grid-template-columns: 1fr;
+        }
+        /* Label and pass rate on one line, the bar full width under them */
+        .bm-bar-row {
+          grid-template-columns: 1fr auto;
+          grid-template-areas:
+            'label badge'
+            'track track';
+          gap: 4px 12px;
+        }
+        .bm-bar-label {
+          grid-area: label;
+        }
+        .bm-badge {
+          grid-area: badge;
+        }
+        .bm-bar-track {
+          grid-area: track;
+        }
+      }
+    </style>
+  </body>
+</html>

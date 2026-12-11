@@ -1,0 +1,8 @@
+[
+  {
+    "scenario": "S7",
+    "platforms": ["android", "ios"],
+    "reason": "Detox can't interact with system permission dialogs; its documented approach grants permissions at launch, which skips the dialog.",
+    "docsUrl": "https://wix.github.io/Detox/docs/api/device"
+  }
+]

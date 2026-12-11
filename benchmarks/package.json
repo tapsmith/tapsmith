@@ -1,0 +1,16 @@
+{
+  "name": "tapsmith-benchmarks",
+  "private": true,
+  "type": "module",
+  "description": "Tapsmith vs other mobile test tools: the harness. The app and each tool's suite have their own package.json.",
+  "scripts": {
+    "test": "node --test lib/*.test.mjs",
+    "setup": "cd app && npm ci && cd ../suites/tapsmith && npm ci && cd ../appium && npm ci && npm run setup && cd ../detox && npm ci && cd ../e2e && npm ci && cd ../mobilewright && npm ci"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "devDependencies": {
+    "sharp": "^0.35.6"
+  }
+}

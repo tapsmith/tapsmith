@@ -1,0 +1,14 @@
+appId: dev.tapsmith.bench
+---
+- launchApp
+- tapOn:
+    id: open-s4
+- scrollUntilVisible:
+    element:
+      id: row-420
+    direction: DOWN
+    # The default 20 s runs out before row 420; every suite raises its tool's scroll limit.
+    timeout: 180000
+- tapOn:
+    id: row-420
+- assertVisible: "Selected: Row 420"

@@ -1,0 +1,65 @@
+appId: dev.tapsmith.bench
+---
+- launchApp
+- tapOn:
+    id: open-s5
+- tapOn:
+    id: tab-beta
+- assertVisible: "Tab: Beta"
+- tapOn:
+    id: tab-gamma
+- assertVisible: "Tab: Gamma"
+- tapOn:
+    id: tab-alpha
+- assertVisible: "Tab: Alpha"
+- tapOn:
+    id: tab-beta
+- assertVisible: "Tab: Beta"
+- tapOn:
+    id: tab-gamma
+- assertVisible: "Tab: Gamma"
+- tapOn:
+    id: tab-alpha
+- assertVisible: "Tab: Alpha"
+- tapOn:
+    id: tab-beta
+- assertVisible: "Tab: Beta"
+- tapOn:
+    id: tab-gamma
+- assertVisible: "Tab: Gamma"
+- tapOn:
+    id: tab-alpha
+- assertVisible: "Tab: Alpha"
+- tapOn:
+    id: tab-beta
+- assertVisible: "Tab: Beta"
+- tapOn:
+    id: push-level-1
+- assertVisible: "Level 1"
+- tapOn:
+    id: push-level-2
+- assertVisible: "Level 2"
+- tapOn:
+    id: push-level-3
+- assertVisible: "Level 3"
+- tapOn:
+    id: push-level-4
+- assertVisible: "Level 4"
+- tapOn:
+    id: push-level-5
+- assertVisible: "Level 5"
+- tapOn:
+    id: back
+- assertVisible: "Level 4"
+- tapOn:
+    id: back
+- assertVisible: "Level 3"
+- tapOn:
+    id: back
+- assertVisible: "Level 2"
+- tapOn:
+    id: back
+- assertVisible: "Level 1"
+- tapOn:
+    id: back
+- assertVisible: "Tab: Beta"

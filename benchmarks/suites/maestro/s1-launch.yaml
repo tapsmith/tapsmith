@@ -1,0 +1,4 @@
+appId: dev.tapsmith.bench
+---
+- launchApp
+- assertVisible: "Tapsmith Bench"

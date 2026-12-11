@@ -1,0 +1,106 @@
+# Results format
+
+The harness writes two files per benchmark session to `benchmarks/results/`:
+
+- `<date>-runs.json`: every run, unaggregated (the raw record, for anyone re-analysing).
+- `<date>-summary.json`: the aggregate `summarize.mjs` computes from it. **The website reads only
+  this**, through `website/scripts/sync-benchmarks.mjs`, which copies the newest summary into the
+  site at build time.
+
+`schemaVersion` is bumped for any change an existing reader could misread.
+
+## `<date>-runs.json`
+
+```ts
+type RunsFile = {
+  schemaVersion: 1
+  startedAt: string // ISO 8601
+  finishedAt: string
+  environment: Environment
+  tools: Tool[]
+  runs: Run[]
+}
+
+type Run = {
+  tool: string // Tool.id
+  platform: "android" | "ios"
+  scenario: string // Scenario.id, e.g. "S2"
+  iteration: number // 0 = warm-up (never aggregated)
+  wallMs: number // the tool's CLI process, spawn to exit
+  passed: boolean
+  error: string | null // last lines of the tool's output on failure
+  log: string // path of the run's full output, relative to benchmarks/
+}
+```
+
+## `<date>-summary.json`
+
+```ts
+type Summary = {
+  schemaVersion: 1
+  runDate: string // YYYY-MM-DD
+  environment: Environment
+  tools: Tool[]
+  scenarios: Scenario[]
+  results: Result[]
+  videos: Video[]
+}
+
+type Environment = {
+  machine: string // e.g. "MacBook Pro (M1 Max, 64 GB)"
+  os: string // e.g. "macOS 27.2"
+  xcode: string // e.g. "Xcode 27.2"
+  android: string // e.g. "Emulator, Android 16 (API 36), Pixel 8 profile, arm64"
+  ios: string // e.g. "Simulator, iPhone 17, iOS 26.4"
+  animations: "on" | "off" // Android system animation scales during the runs
+}
+
+type Tool = {
+  id: string // "tapsmith", "tapsmith-trace", "maestro", "appium", "detox", "e2e", "mobilewright"
+  name: string // display name, e.g. "Tapsmith (tracing on)"
+  version: string
+  url: string // the project's homepage
+  license: string // SPDX id
+  highlight: boolean // true for Tapsmith's own entries
+}
+
+type Scenario = {
+  id: string // "S1".."S7", "R1".."R5", "J1"
+  kind: "speed" | "reliability" | "journey"
+  title: string // e.g. "20 sequential taps"
+  description: string // one sentence on what it isolates
+}
+
+type Result =
+  | {
+      tool: string
+      platform: "android" | "ios"
+      scenario: string
+      status: "measured"
+      runs: number // timed runs (warm-ups excluded)
+      passed: number
+      passRate: number // 0..1
+      // Timing stats over passed runs only; null when none passed.
+      medianMs: number | null
+      p90Ms: number | null
+      minMs: number | null
+      maxMs: number | null
+      lowPassRate: boolean // passRate < 0.8: show the time greyed out with a footnote
+    }
+  | {
+      tool: string
+      platform: "android" | "ios"
+      scenario: string
+      status: "unsupported"
+      reason: string // e.g. "Detox can't tap system permission dialogs"
+      docsUrl: string | null
+    }
+
+type Video = {
+  platform: "android" | "ios"
+  scenario: "J1"
+  file: string // file name on the `benchmark-videos` GitHub release, e.g. "j1-android.mp4"
+  poster: string // poster image file name on the same release
+  tools: string[] // Tool.ids, left to right / top to bottom as composited
+}
+```

@@ -5,7 +5,7 @@
   "scripts": {
     "sync-docs": "node scripts/sync-docs.mjs",
     "sync-releases": "node scripts/sync-releases.mjs",
-    "sync": "npm run sync-docs && npm run sync-releases && npm run sync-promo",
+    "sync": "npm run sync-docs && npm run sync-releases && npm run sync-promo && npm run sync-benchmarks",
     "dev": "npm run sync && astro dev",
     "start": "npm run sync && astro dev",
     "build": "npm run sync && astro build",
@@ -15,9 +15,10 @@
     "format:check": "prettier --check .",
     "format": "prettier --write .",
     "knip": "knip",
-    "test": "node --test 'analytics/*.test.mjs'",
+    "test": "node --test 'analytics/*.test.mjs' 'scripts/*.test.mjs'",
     "astro": "astro",
-    "sync-promo": "node scripts/sync-promo.mjs"
+    "sync-promo": "node scripts/sync-promo.mjs",
+    "sync-benchmarks": "node scripts/sync-benchmarks.mjs"
   },
   "dependencies": {
     "@astrojs/starlight": "^0.42.6",

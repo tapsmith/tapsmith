@@ -1,0 +1,17 @@
+{
+  "name": "bench-suite-appium",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup": "APPIUM_HOME=.appium appium driver install uiautomator2 && APPIUM_HOME=.appium appium driver install xcuitest"
+  },
+  "devDependencies": {
+    "@wdio/appium-service": "^10.2.0",
+    "@wdio/cli": "^10.2.0",
+    "@wdio/local-runner": "^10.2.0",
+    "@wdio/mocha-framework": "^10.2.0",
+    "@wdio/spec-reporter": "^10.2.0",
+    "appium": "^3.8.0",
+    "typescript": "^5.9.2"
+  }
+}

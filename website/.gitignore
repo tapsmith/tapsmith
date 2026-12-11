@@ -27,3 +27,6 @@ src/promo-version.json
 
 # local state from `wrangler pages dev`
 .wrangler/
+# written by scripts/sync-benchmarks.mjs at build time
+src/data/benchmarks.json
+public/benchmarks/
