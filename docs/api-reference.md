@@ -227,7 +227,7 @@ Banners don't stay:
 
 Notifications from one app can be grouped into a stack: tapping a stack expands it instead of opening the app. A notification's text is matched as shown: on iOS its title and body are separate texts, so `getByText()` matches either.
 
-On iOS, `tap()` on a notification in Notification Center swipes it to the right, which opens it: Notification Center takes a plain tap on a notification only as a hint to swipe it. A banner is tapped. If a test ends with the notification list still open (Notification Center on iOS; on Android the pulled-down shade or quick settings), Tapsmith closes it before the next test. A notification's elements can be found, read and tapped. Other actions on them (typing, `longPress()`, `doubleTap()`, swipes, `scroll()`, `scrollIntoView()`, `dragTo()`, element screenshots) fail with an error saying so. A trace step that acted on a notification shows its nodes in the step's hierarchy, after the app's.
+On iOS, `tap()` on a notification in Notification Center swipes it to the right, which opens it: Notification Center takes a plain tap on a notification only as a hint to swipe it. A banner is tapped. If a test ends with the notification list still open (Notification Center on iOS; on Android the pulled-down shade or quick settings), Tapsmith closes it before the next test. On iOS, a notification's elements can be found, read and tapped. Other actions on them (typing, `longPress()`, `doubleTap()`, swipes, `scroll()`, `scrollIntoView()`, `dragTo()`, element screenshots) fail with an error saying so. A trace step that acted on a notification shows its nodes in the step's hierarchy, after the app's.
 
 ### Strict mode
 
