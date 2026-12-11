@@ -259,42 +259,26 @@ do {
                == start.addingTimeInterval(10 - SystemAlertTap.replyMargin))
 
     let end = start.addingTimeInterval(5)
-    expect("an unanswered tap made while the alert still moved is tried again within the budget",
-           SystemAlertTap.mayTapAgain(taps: 1, heldStill: false, now: start.addingTimeInterval(2), deadline: end))
-    expect("not past it", !SystemAlertTap.mayTapAgain(taps: 1, heldStill: false, now: end, deadline: end))
-    expect("and at most a few times, so an alert that ignores the button is not pressed forever",
-           !SystemAlertTap.mayTapAgain(taps: SystemAlertTap.maxTaps, heldStill: false, now: start, deadline: end))
-    expect("a tap on an alert that held still is never repeated: a late answer to it would be undone (a toggle)",
-           !SystemAlertTap.mayTapAgain(taps: 1, heldStill: true, now: start, deadline: end))
-    expect("the first tap's answer is waited for in full even near the end of the budget",
-           SystemAlertTap.answerWaitEnd(tappedAt: end, deadline: end, lastTap: false, readDeadline: nil)
+    expect("a tap's answer is waited for to the end of the budget: a slow SpringBoard is not a failure",
+           SystemAlertTap.answerWaitEnd(tappedAt: start, deadline: start.addingTimeInterval(30), readDeadline: nil)
+               == start.addingTimeInterval(30))
+    expect("and for the answer window in full even near the end of the budget, so no tap goes unchecked",
+           SystemAlertTap.answerWaitEnd(tappedAt: end, deadline: end, readDeadline: nil)
                == end.addingTimeInterval(SystemAlertTap.answerWindow))
-    expect("a tap that may be repeated waits the answer window, not the whole budget",
-           SystemAlertTap.answerWaitEnd(tappedAt: start, deadline: start.addingTimeInterval(30), lastTap: false,
-                                        readDeadline: nil) == start.addingTimeInterval(SystemAlertTap.answerWindow))
-    expect("the last tap's answer is waited for to the end of the budget: a slow SpringBoard is not a failure",
-           SystemAlertTap.answerWaitEnd(tappedAt: start, deadline: start.addingTimeInterval(30), lastTap: true,
-                                        readDeadline: nil) == start.addingTimeInterval(30))
     expect("but not past the daemon's read deadline",
-           SystemAlertTap.answerWaitEnd(tappedAt: start, deadline: start.addingTimeInterval(30), lastTap: true,
+           SystemAlertTap.answerWaitEnd(tappedAt: start, deadline: start.addingTimeInterval(30),
                                         readDeadline: start.addingTimeInterval(1)) == start.addingTimeInterval(1 - 0.2))
-    expect("a tap is the last when the alert held still, or the taps are used up",
-           SystemAlertTap.isLastTap(taps: 1, heldStill: true) && SystemAlertTap.isLastTap(taps: SystemAlertTap.maxTaps, heldStill: false)
-               && !SystemAlertTap.isLastTap(taps: 1, heldStill: false))
 
-    expect("a tap the alert never took is an error naming the alert and the cause",
-           SystemAlertTap.notTakenMessage(location, taps: 3, seconds: 6.4, heldStill: false) ==
-               "Tapped the system alert 3 times over 6.4 s, but it did not respond: \(location.description) " +
-               "is still up, unchanged. SpringBoard ignores touches on an alert that is still animating in or out, " +
-               "which takes longer on a heavily loaded machine: a longer timeout on the tap gives it more time.")
-    expect("one tap reads in the singular",
-           SystemAlertTap.notTakenMessage(location, taps: 1, seconds: 2, heldStill: false).hasPrefix(
-               "Tapped the system alert once over 2.0 s, but it did not respond"))
-    expect("a tap on an alert that held still and did not answer points at what was tapped, not at an animation",
-           SystemAlertTap.notTakenMessage(location, taps: 1, seconds: 2.1, heldStill: true) ==
-               "Tapped the system alert once over 2.1 s, but it did not respond: \(location.description) " +
+    expect("a tap a still alert did not answer points at what was tapped",
+           SystemAlertTap.notTakenMessage(location, seconds: 5.2, heldStill: true) ==
+               "Tapped the system alert, but it did not respond within 5.2 s: \(location.description) " +
                "is still up, unchanged. The alert's buttons answer it; a tap on its text does nothing. " +
-               "On a heavily loaded machine SpringBoard can also take longer to respond.")
+               "On a heavily loaded machine SpringBoard can also take longer: a longer timeout on the tap gives it more time.")
+    expect("a tap on an alert whose picture still moved points at the animation",
+           SystemAlertTap.notTakenMessage(location, seconds: 2, heldStill: false) ==
+               "Tapped the system alert, but it did not respond within 2.0 s: \(location.description) " +
+               "is still up, unchanged. Its picture was still changing when it was tapped, and SpringBoard ignores " +
+               "touches on an alert that is still animating in, which takes longer on a heavily loaded machine.")
 }
 
 if failures > 0 {

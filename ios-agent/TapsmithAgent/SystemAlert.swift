@@ -293,28 +293,28 @@ enum SystemAlertRead: Equatable {
 /// the tree. Only the alert's picture moves (it fades and scales in, about
 /// 0.3 s, longer on a loaded host). So, as Playwright waits for an element to
 /// be stable before it clicks, the agent taps once two pictures of the alert
-/// in a row are alike (`StillImage`, for up to `settleCap`), then checks that
-/// the alert answered (`answered`). A tap made before the alert held still
-/// (something under its translucent backdrop kept the picture moving) is
-/// made again while the alert has not answered, within the action's budget
-/// (`mayTapAgain`). A tap the alert never takes is an error, never a success.
+/// in a row are alike (`StillImage`), or once `settleCap` has passed (long
+/// after any presentation), then checks that the alert answered
+/// (`answered`), until the action's budget ends. A tap the alert does not
+/// answer is an error, never a success. It is not made again: SpringBoard
+/// may only be slow to show it took it, and a second press would undo a
+/// toggle's first (the location alert's "Precise: On").
 enum SystemAlertTap {
     /// How long the agent waits for the alert to hold still before tapping
-    /// anyway: something drawn under its translucent backdrop (a spinner)
-    /// can keep its picture changing, and the answer check still covers it.
+    /// anyway: something drawn under its translucent backdrop (a spinner, the
+    /// location alert's map) can keep its picture changing, and by then the
+    /// alert has long finished appearing.
     static let settleCap: TimeInterval = 1.5
     /// Between two pictures of the alert, on top of the ~70 ms one takes.
     static let settleInterval: TimeInterval = 0.03
-    /// How long a tap's answer is waited for: an alert takes it at once, and
-    /// leaves the tree when its dismissal ends, a few hundred ms later.
+    /// How long a tap's answer is waited for at least, even past the budget:
+    /// an alert takes a tap at once, and leaves the tree when its dismissal
+    /// ends, a few hundred ms later.
     static let answerWindow: TimeInterval = 2.0
     /// Between two reads of the alert while waiting for its answer.
     static let answerPoll: TimeInterval = 0.1
     /// How long a failed read of the alert is retried before it decides.
     static let rereadWindow: TimeInterval = 1.0
-    /// Taps at most, so an alert that ignores the button is not pressed for
-    /// the whole budget.
-    static let maxTaps = 3
     /// The budget when the daemon sent no timeout.
     static let defaultBudget: TimeInterval = 5
     /// Left before the daemon's read deadline, to send the answer in.
@@ -340,7 +340,7 @@ enum SystemAlertTap {
             ": SpringBoard did not answer the accessibility query, which happens on a heavily loaded machine."
     }
 
-    /// When the agent stops tapping: the action's timeout from the start, or
+    /// The end of the action's budget: its timeout from the start, or
     /// `defaultBudget`, never past the daemon's read deadline.
     static func deadline(start: Date, timeoutMs: Int64, readDeadline: Date?) -> Date {
         let budget = timeoutMs > 0 ? Double(timeoutMs) / 1000 : defaultBudget
@@ -349,46 +349,27 @@ enum SystemAlertTap {
         return min(end, readDeadline.addingTimeInterval(-replyMargin))
     }
 
-    /// Until when a tap made at `tappedAt` is given to answer: the whole
-    /// `answerWindow` even past the budget, so no tap is ever reported
-    /// unchecked; for the last tap (`lastTap`: no other follows) the rest of
-    /// the budget too, so a SpringBoard slow to close the alert is not a
-    /// failure. Never past the daemon's read deadline.
-    static func answerWaitEnd(tappedAt: Date, deadline: Date, lastTap: Bool, readDeadline: Date?) -> Date {
-        var end = tappedAt.addingTimeInterval(answerWindow)
-        if lastTap { end = max(end, deadline) }
+    /// Until when a tap made at `tappedAt` is given to answer: the rest of
+    /// the budget (`deadline`), so a SpringBoard slow to close the alert is
+    /// not a failure, and at least `answerWindow` even past it, so no tap is
+    /// ever reported unchecked. Never past the daemon's read deadline.
+    static func answerWaitEnd(tappedAt: Date, deadline: Date, readDeadline: Date?) -> Date {
+        let end = max(tappedAt.addingTimeInterval(answerWindow), deadline)
         guard let readDeadline else { return end }
         return min(end, readDeadline.addingTimeInterval(-0.2))
     }
 
-    /// Whether the tap just made is the last (`mayTapAgain` will refuse
-    /// another whatever the clock says): the alert held still before it, or
-    /// the taps are used up.
-    static func isLastTap(taps: Int, heldStill: Bool) -> Bool {
-        heldStill || taps >= maxTaps
-    }
-
-    /// Whether to tap again after `taps` taps the alert did not answer. Only
-    /// a tap made before the alert was seen to hold still (`heldStill`) can
-    /// have been dropped for its animation; a tap on a still alert is not
-    /// repeated, as SpringBoard may only be slow to show it took it, and a
-    /// second press would undo a toggle's first ("Precise: On").
-    static func mayTapAgain(taps: Int, heldStill: Bool, now: Date, deadline: Date) -> Bool {
-        !isLastTap(taps: taps, heldStill: heldStill) && now < deadline
-    }
-
-    /// The error when the alert took none of the taps: the last one was made
-    /// on an alert seen to hold still (`heldStill`), or on one still moving.
-    static func notTakenMessage(_ alert: SystemAlert, taps: Int, seconds: TimeInterval, heldStill: Bool) -> String {
-        let count = taps == 1 ? "once" : "\(taps) times"
-        let head = "Tapped the system alert \(count) over \(String(format: "%.1f", seconds)) s, but it did not respond: " +
+    /// The error when the alert did not answer the tap: made on an alert
+    /// seen to hold still (`heldStill`), or on one whose picture still moved.
+    static func notTakenMessage(_ alert: SystemAlert, seconds: TimeInterval, heldStill: Bool) -> String {
+        let head = "Tapped the system alert, but it did not respond within \(String(format: "%.1f", seconds)) s: " +
             "\(alert.description) is still up, unchanged. "
         if heldStill {
             return head + "The alert's buttons answer it; a tap on its text does nothing. " +
-                "On a heavily loaded machine SpringBoard can also take longer to respond."
+                "On a heavily loaded machine SpringBoard can also take longer: a longer timeout on the tap gives it more time."
         }
-        return head + "SpringBoard ignores touches on an alert that is still animating in or out, which takes longer " +
-            "on a heavily loaded machine: a longer timeout on the tap gives it more time."
+        return head + "Its picture was still changing when it was tapped, and SpringBoard ignores touches on an alert " +
+            "that is still animating in, which takes longer on a heavily loaded machine."
     }
 
     /// Whether the alert's picture holds still: the last two pictures alike.
