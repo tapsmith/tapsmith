@@ -1137,9 +1137,9 @@ class CommandHandler {
         case .unreadable: throw AgentError.actionFailed(SystemAlertTap.unreadableMessage(tapped: false))
         }
         try tapSystemAlertOnce(finder, elementId: elementId, stale: stale)
-        let now = waitForSystemAlertAnswer(before, until: SystemAlertTap.answerWaitEnd(
+        let (now, answered) = waitForSystemAlertAnswer(before, until: SystemAlertTap.answerWaitEnd(
             tappedAt: Date(), deadline: deadline, readDeadline: commandReadDeadline))
-        guard SystemAlertTap.answered(before: before, now: now) else {
+        guard answered else {
             throw AgentError.actionFailed(
                 now == .unreadable
                     ? SystemAlertTap.unreadableMessage(tapped: true)
@@ -1190,8 +1190,8 @@ class CommandHandler {
         }
     }
 
-    /// Wait, until `end`, for two pictures of the alert in a row to be alike
-    /// (SystemAlertTap.StillImage): SpringBoard takes no touch while it
+    /// Wait, until `end`, for the alert's pictures to stay alike for
+    /// `SystemAlertTap.stillSpan` (SystemAlertTap.StillImage): SpringBoard takes no touch while it
     /// animates in. True when they were; false when it gave up at `end`, or
     /// no picture could be taken (the error for an unanswered tap then
     /// names the animation).
@@ -1205,21 +1205,21 @@ class CommandHandler {
             }
             // No alert, or no picture of it: nothing to wait for.
             guard image != nil else { return false }
-            if still.holds(after: image) { return true }
+            if still.holds(after: image, at: Date()) { return true }
             Thread.sleep(forTimeInterval: SystemAlertTap.settleInterval)
         } while Date() < end
         return false
     }
 
-    /// The alert as last read while waiting, until `end`, for it to answer a
-    /// tap (SystemAlertTap.answered): the first read that shows an answer,
-    /// else the last one.
-    private func waitForSystemAlertAnswer(_ before: SystemAlert, until end: Date) -> SystemAlertRead {
+    /// Wait, until `end`, for the alert to answer a tap: two reads in a row
+    /// that show the same answer (SystemAlertTap.SteadyAnswer). Returns the
+    /// last read, and whether it was such an answer.
+    private func waitForSystemAlertAnswer(_ before: SystemAlert, until end: Date) -> (SystemAlertRead, Bool) {
+        var steady = SystemAlertTap.SteadyAnswer(before: before)
         while true {
             let now = readSpringBoardAlertState()
-            if SystemAlertTap.answered(before: before, now: now) || Date().addingTimeInterval(SystemAlertTap.answerPoll) >= end {
-                return now
-            }
+            if steady.shows(after: now) { return (now, true) }
+            if Date().addingTimeInterval(SystemAlertTap.answerPoll) >= end { return (now, false) }
             Thread.sleep(forTimeInterval: SystemAlertTap.answerPoll)
         }
     }

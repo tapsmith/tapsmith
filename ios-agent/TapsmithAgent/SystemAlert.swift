@@ -292,8 +292,8 @@ enum SystemAlertRead: Equatable {
 /// their final frames, and are hittable, from the first moment they are in
 /// the tree. Only the alert's picture moves (it fades and scales in, about
 /// 0.3 s, longer on a loaded host). So, as Playwright waits for an element to
-/// be stable before it clicks, the agent taps once two pictures of the alert
-/// in a row are alike (`StillImage`), or once `settleCap` has passed (long
+/// be stable before it clicks, the agent taps once the alert's pictures have
+/// stayed alike for `stillSpan` (`StillImage`), or once `settleCap` has passed (long
 /// after any presentation), then checks that the alert answered
 /// (`answered`), until the action's budget ends. A tap the alert does not
 /// answer is an error, never a success. It is not made again: SpringBoard
@@ -328,6 +328,24 @@ enum SystemAlertTap {
         case .none: return true
         case .unreadable: return false
         case .up(let alert): return alert != before
+        }
+    }
+
+    /// Whether the reads after a tap show an answer: two reads in a row
+    /// alike, and both answered (`answered`). One read is not enough: an
+    /// accessibility read on a loaded host can come back missing part of the
+    /// alert, or without it, and that alone must not pass for an answer.
+    struct SteadyAnswer {
+        let before: SystemAlert
+        private var last: SystemAlertRead?
+
+        init(before: SystemAlert) {
+            self.before = before
+        }
+
+        mutating func shows(after now: SystemAlertRead) -> Bool {
+            defer { last = now }
+            return SystemAlertTap.answered(before: before, now: now) && now == last
         }
     }
 
@@ -372,15 +390,29 @@ enum SystemAlertTap {
             "that is still animating in, which takes longer on a heavily loaded machine."
     }
 
-    /// Whether the alert's picture holds still: the last two pictures alike.
-    /// A picture that could not be taken (nil) never counts.
+    /// How long the alert's pictures must stay alike to count as still:
+    /// longer than a render stall on a loaded host, which can freeze one
+    /// frame of the presentation across two pictures (~100 ms apart).
+    static let stillSpan: TimeInterval = 0.25
+
+    /// Whether the alert's picture holds still: the pictures alike for
+    /// `stillSpan`, from the first of them. A picture that could not be taken
+    /// (nil) never counts, and breaks a run of alike ones.
     struct StillImage {
         private var last: Data?
+        private var since: Date?
 
-        mutating func holds(after image: Data?) -> Bool {
-            defer { last = image }
-            guard let image, let last else { return false }
-            return image == last
+        mutating func holds(after image: Data?, at time: Date) -> Bool {
+            guard let image else {
+                last = nil
+                return false
+            }
+            guard image == last, let since else {
+                last = image
+                since = time
+                return false
+            }
+            return time.timeIntervalSince(since) >= SystemAlertTap.stillSpan
         }
     }
 }

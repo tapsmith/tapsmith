@@ -213,7 +213,7 @@ expect("one check cancels a few stacked leftover prompts, not an unbounded numbe
 
 // Answering an alert by tap (PILOT-1635): SpringBoard drops a touch while the
 // alert is still animating in, so the agent taps once its picture holds
-// still, checks that the alert answered, and taps again if it did not.
+// still, then checks that the alert answered, failing the tap if it did not.
 do {
     let location = SystemAlert(title: "Allow “Tapsmith Bench” to use your location?",
                                buttons: ["Precise: On", "Allow Once", "Allow While Using App", "Don’t Allow"])
@@ -239,14 +239,46 @@ do {
     expect("and before one, that it could not be tapped",
            SystemAlertTap.unreadableMessage(tapped: false).hasPrefix("Could not read the system alert to tap it: "))
 
+    var steady = SystemAlertTap.SteadyAnswer(before: location)
+    let flipped = SystemAlert(title: location.title,
+                              buttons: ["Precise: Off", "Allow Once", "Allow While Using App", "Don’t Allow"])
+    expect("one read that shows an answer is not enough", !steady.shows(after: .up(flipped)))
+    expect("a second alike read confirms it", steady.shows(after: .up(flipped)))
+    var blip = SystemAlertTap.SteadyAnswer(before: location)
+    expect("a read that lost part of the alert, then the alert as it was, is no answer",
+           !blip.shows(after: .up(SystemAlert(title: location.title, buttons: ["Allow Once"])))
+               && !blip.shows(after: .up(location)) && !blip.shows(after: .up(location)))
+    var closed = SystemAlertTap.SteadyAnswer(before: location)
+    expect("an alert missing from one read only is no answer",
+           !closed.shows(after: .none) && !closed.shows(after: .up(location)))
+    expect("an alert gone from two reads in a row closed", !closed.shows(after: .none) && closed.shows(after: .none))
+    var gone = SystemAlertTap.SteadyAnswer(before: location)
+    expect("failed reads never confirm an answer",
+           !gone.shows(after: .unreadable) && !gone.shows(after: .unreadable))
+    var next = SystemAlertTap.SteadyAnswer(before: location)
+    let camera = SystemAlert(title: "“Tapsmith Bench” Would Like to Access the Camera", buttons: ["Don’t Allow", "Allow"])
+    expect("the next queued alert, once it is read twice, is an answer",
+           !next.shows(after: .none) && !next.shows(after: .up(camera)) && next.shows(after: .up(camera)))
+
     var still = SystemAlertTap.StillImage()
     let a = Data([1, 2, 3]), b = Data([1, 2, 4])
-    expect("one picture says nothing about motion", !still.holds(after: a))
-    expect("a picture unlike the last is still moving", !still.holds(after: b))
-    expect("two alike in a row hold still", still.holds(after: b))
-    expect("and a change after that is motion again", !still.holds(after: a))
+    let t0 = Date(timeIntervalSince1970: 500)
+    func at(_ ms: Double) -> Date { t0.addingTimeInterval(ms / 1000) }
+    expect("one picture says nothing about motion", !still.holds(after: a, at: at(0)))
+    expect("a picture unlike the last is still moving", !still.holds(after: b, at: at(100)))
+    expect("two alike in a row are not enough: a render stall can freeze one frame of the animation",
+           !still.holds(after: b, at: at(200)))
+    expect("alike pictures spanning the hold time hold still",
+           still.holds(after: b, at: at(100 + SystemAlertTap.stillSpan * 1000)))
+    expect("and a change after that is motion again", !still.holds(after: a, at: at(500)))
+    expect("which starts the span over", !still.holds(after: a, at: at(600)))
     var unread = SystemAlertTap.StillImage()
-    expect("a picture that could not be taken never holds still", !unread.holds(after: nil) && !unread.holds(after: nil))
+    expect("a picture that could not be taken never holds still",
+           !unread.holds(after: nil, at: at(0)) && !unread.holds(after: nil, at: at(1000)))
+    var gap = SystemAlertTap.StillImage()
+    _ = gap.holds(after: a, at: at(0))
+    _ = gap.holds(after: nil, at: at(100))
+    expect("and breaks a run of alike ones", !gap.holds(after: a, at: at(400)))
 
     let start = Date(timeIntervalSince1970: 1000)
     expect("the budget is the action's timeout",
