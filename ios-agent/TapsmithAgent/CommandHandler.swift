@@ -1081,7 +1081,9 @@ class CommandHandler {
                     guard SpringBoardNotifications.waitForList(open: false, timeout: SpringBoardNotifications.openTimeout) else {
                         throw AgentError.actionFailed(
                             "The notification did not open: Notification Center is still showing after two swipes across it. " +
-                                "SpringBoard took them as short drags (a heavily loaded machine can do this); try the tap again."
+                                "tap() opens a notification in Notification Center by swiping it; Notification Center's own " +
+                                "elements (its date and clock) do not open anything. On a heavily loaded machine SpringBoard can " +
+                                "also take the swipes as short drags."
                         )
                     }
                 }
