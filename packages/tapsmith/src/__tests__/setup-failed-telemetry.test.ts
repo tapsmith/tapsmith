@@ -20,6 +20,7 @@ let tmpDir: string;
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tapsmith-setup-failed-'));
   fs.mkdirSync(path.join(tmpDir, 'tests'));
+  fs.mkdirSync(path.join(tmpDir, 'tmp'));
   fs.writeFileSync(path.join(tmpDir, 'tests', 'a.test.mjs'), "import { test } from 'tapsmith';\ntest('a', async () => {});\n");
 });
 
@@ -39,6 +40,12 @@ function runTest(config: string, args: string[] = [], env: NodeJS.ProcessEnv = {
       ...base,
       // Its own home, so the state file (and the notice flag) start fresh.
       HOME: path.join(tmpDir, 'home'),
+      // And its own temp dir: the emulator manifest lives in os.tmpdir(), and
+      // a run must never see (or clean up) an emulator a real run left behind.
+      TMPDIR: path.join(tmpDir, 'tmp'),
+      TMP: path.join(tmpDir, 'tmp'),
+      TEMP: path.join(tmpDir, 'tmp'),
+      ANDROID_AVD_HOME: path.join(tmpDir, 'avd'),
       TAPSMITH_TELEMETRY_DEBUG: '1',
       NO_COLOR: '1',
       ...env,
@@ -63,6 +70,9 @@ function noDeviceEnv(): NodeJS.ProcessEnv {
   fs.mkdirSync(bin, { recursive: true });
   fs.writeFileSync(path.join(bin, 'adb'), '#!/bin/sh\nif [ "$1" = "devices" ]; then echo "List of devices attached"; echo; fi\nexit 0\n');
   fs.chmodSync(path.join(bin, 'adb'), 0o755);
+  // A fake `emulator` too, so the host's AVD list never decides the outcome.
+  fs.writeFileSync(path.join(bin, 'emulator'), '#!/bin/sh\nexit 0\n');
+  fs.chmodSync(path.join(bin, 'emulator'), 0o755);
   fs.mkdirSync(path.join(tmpDir, 'sdk'), { recursive: true });
   for (const name of ['a', 'b']) fs.writeFileSync(path.join(tmpDir, 'tests', `${name}.test.ts`), 'export {};\n');
   return {
