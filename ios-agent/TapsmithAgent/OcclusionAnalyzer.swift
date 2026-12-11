@@ -50,6 +50,19 @@ import XCTest
 ///   one listed before it, outside its ancestors and in its window, counts
 ///   too (PILOT-1630), when it holds nothing but plain views, images, texts
 ///   and the indicator.
+/// - **A screen-wide overlay** (PILOT-1639), when XCUITest says the element
+///   is not hittable: a plain view (`.other`) painted after the target over
+///   the touch point, with a name of its own (a label or an identifier — a
+///   React Native `testID`), spanning at least `overlayMinWidth` of its
+///   window's width and `overlayMinHeight` of its height. The "Please wait"
+///   view an app lays over a screen while it works, with no spinner and no
+///   control in it, takes the touch. Both conditions keep out what passes
+///   touches through and fools the hit test the same way (see
+///   `interactiveTypes`): a `pointerEvents="none"` sheen over one button is
+///   not screen-wide, and the full-screen wrappers React Native and its
+///   libraries lay over every screen have no name. The cost: a named,
+///   screen-wide view that does let touches through holds taps under it
+///   until it goes, or fails them as covered.
 struct OcclusionAnalyzer {
     /// What the snapshot says about the target.
     enum Verdict: Equatable {
@@ -111,6 +124,16 @@ struct OcclusionAnalyzer {
     /// A keyboard whose frame ends this close to the bottom of the screen is
     /// docked; the strip below it (globe / dictation row) belongs to it.
     static let dockedKeyboardSlack: CGFloat = 120
+
+    /// Least share of its window's width a plain view must span to be a
+    /// screen-wide overlay (PILOT-1639): short of the whole width only by
+    /// insets (a landscape safe area, a margin).
+    static let overlayMinWidth: CGFloat = 0.9
+
+    /// Least share of its window's height a screen-wide overlay spans: one
+    /// over a screen's body under its header, or over the part of the screen
+    /// it has slid in over.
+    static let overlayMinHeight: CGFloat = 0.5
 
     /// The nodes, with an unloaded table row's contents placed at their row
     /// (`CellFrames`, PILOT-800): their snapshot frames are a placeholder on
@@ -284,6 +307,8 @@ struct OcclusionAnalyzer {
 
         var cover: Int?
         var loading: Int?
+        var overlay: Int?
+        let windowFrame = nodes[t].window.map { nodes[$0].frame } ?? screen
         for i in nodes[t].subtreeEnd..<nodes.count {
             let node = nodes[i]
             if let w = node.window, keyboardWindows.contains(w), !targetInKeyboard { continue }
@@ -299,6 +324,8 @@ struct OcclusionAnalyzer {
             } else if loading == nil, holdsProgressIndicator(i) {
                 // The outermost such view: what the overlay is.
                 loading = i
+            } else if overlay == nil, isScreenWideOverlay(i, in: windowFrame) {
+                overlay = i
             }
         }
         // iOS lists a view's children top to bottom, not in drawing order
@@ -318,8 +345,9 @@ struct OcclusionAnalyzer {
         // For a hittable text input the hit test is trusted unless a loading
         // overlay was found; then whichever of the two is on top is named.
         if hittableInput, loading == nil { return .clear(point: point, visible: visible) }
-        if let cover, loading.map({ cover > $0 }) ?? true { return .covered(by: describe(nodes[cover])) }
+        if let cover, (loading ?? overlay).map({ cover > $0 }) ?? true { return .covered(by: describe(nodes[cover])) }
         if let loading { return .covered(by: "a loading overlay (\(describe(nodes[loading])))") }
+        if let overlay { return .covered(by: "an overlay (\(describe(nodes[overlay])))") }
         return .clear(point: point, visible: visible)
     }
 
@@ -370,6 +398,18 @@ struct OcclusionAnalyzer {
     }
 
     static let progressTypes: Set<XCUIElement.ElementType> = [.activityIndicator, .progressIndicator]
+
+    /// Whether node `i` is a screen-wide overlay in a window of `window`'s
+    /// frame (PILOT-1639): a named plain view spanning most of it. The caller
+    /// has checked it is painted after the target and over the touch point.
+    private func isScreenWideOverlay(_ i: Int, in window: CGRect) -> Bool {
+        let node = nodes[i]
+        guard node.elementType == .other, !(node.label.isEmpty && node.identifier.isEmpty) else { return false }
+        let over = clippedFrame(of: i).intersection(window)
+        return !over.isNull
+            && over.width >= window.width * Self.overlayMinWidth
+            && over.height >= window.height * Self.overlayMinHeight
+    }
 
     /// Whether node `i` is a progress indicator or holds a visible one inside
     /// its frame (PILOT-979).
