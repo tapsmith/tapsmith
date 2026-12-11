@@ -74,7 +74,7 @@ vi.mock('../ios-simulator.js', async (importOriginal) => ({
 const { configureIos, generateConfig, placeholderKeys } = await import('../init.js');
 
 const env: EnvScan = {
-  nodeVersion: '22.0.0',
+  nodeVersion: '22.12.0',
   rosettaWarning: undefined,
   daemonBin: undefined,
   agentApk: false,

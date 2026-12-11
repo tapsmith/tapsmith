@@ -108,6 +108,6 @@
     "@tapsmith/core-linux-x64": "*"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12.0"
   }
 }

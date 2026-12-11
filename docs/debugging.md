@@ -716,7 +716,7 @@ Example output, for a config with both Android and iOS projects:
 Tapsmith Doctor
 
   Core
-  ✓ Node.js 22.4.0
+  ✓ Node.js 22.12.0
   ✓ Tapsmith daemon found (/Users/you/.npm/.../tapsmith-core)
   ✓ Config file found (tapsmith.config.ts)
 

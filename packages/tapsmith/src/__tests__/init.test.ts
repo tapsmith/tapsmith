@@ -368,7 +368,7 @@ describe('avdPickerChoices()', () => {
 
 describe('platformPrompt() (PILOT-721)', () => {
   const env = (over: Partial<EnvScan> = {}): EnvScan => ({
-    nodeVersion: '22.0.0', rosettaWarning: undefined, daemonBin: '/bin/tapsmith-core', agentApk: true, agentTestApk: true,
+    nodeVersion: '22.12.0', rosettaWarning: undefined, daemonBin: '/bin/tapsmith-core', agentApk: true, agentTestApk: true,
     adbVersion: '35.0.1', androidHome: '/sdk', xcodeVersion: '26.0',
     simulators: [{ name: 'iPhone 17', udid: 'A', state: 'Shutdown', runtime: 'iOS 26.0' }],
     avds: [], avdImages: [], androidDevices: [], unusableAndroidDevices: [], isMacOS: true, ...over,

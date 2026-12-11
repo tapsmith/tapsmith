@@ -2964,7 +2964,7 @@ The results:
   [Telemetry](telemetry.md).
 
 A health check is `{ id, status, label, detail?, fix? }`. `id` is stable — match on it, not on `label`, which
-can hold values (`Node.js 22.1.0`) and whose wording may change. `status` is `pass`, `warn` (not blocking) or
+can hold values (`Node.js 22.12.0`) and whose wording may change. `status` is `pass`, `warn` (not blocking) or
 `fail`. `detail` is extra context (a path, where something was found, device names), which `doctor`'s text
 output prints dimmed after the label; `fix` says how to resolve a `warn` or `fail` and may span several lines. `doctor`'s ids include `node`, `node-arch`, `yarn-pnp`, `daemon`, `config`, `agents-md`, `config-load`, `config-platform`, `app-id`, `no-platform`, `adb`, `android-home`,
 `android-devices`, `android-agent`, `app-apk`, `app-build`, `android-emulator`, `avd-images`, `xcode`, `simctl`, `simulator`, `ios-app`, `ios-sim-agent`, `ios-springboard-crashes`, `mitm-ca`,

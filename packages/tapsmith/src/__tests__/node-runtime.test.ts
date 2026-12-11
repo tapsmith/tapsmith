@@ -11,7 +11,7 @@ import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { resolveTsxBin } from '../child-scripts.js';
 import {
-  MIN_NODE_MAJOR,
+  MIN_NODE_VERSION,
   ignoreTypelessPackageWarnings,
   isSupportedNodeVersion,
   unsupportedNodeMessage,
@@ -23,18 +23,24 @@ const pkg = JSON.parse(fs.readFileSync(path.join(PKG_DIR, 'package.json'), 'utf-
   bin: Record<string, string>;
 };
 
-describe('MIN_NODE_MAJOR', () => {
+describe('MIN_NODE_VERSION', () => {
   it('is the floor package.json engines declares', () => {
-    expect(pkg.engines.node).toBe(`>=${MIN_NODE_MAJOR}`);
+    expect(pkg.engines.node).toBe(`>=${MIN_NODE_VERSION}`);
   });
 });
 
 describe('isSupportedNodeVersion()', () => {
-  it('requires the floor major or newer', () => {
+  it('requires the floor version or newer, comparing minor and patch too', () => {
     expect(isSupportedNodeVersion('18.20.4')).toBe(false);
     expect(isSupportedNodeVersion('20.20.0')).toBe(false);
     expect(isSupportedNodeVersion('21.9.0')).toBe(false);
-    expect(isSupportedNodeVersion('22.0.0')).toBe(true);
+    expect(isSupportedNodeVersion('22.0.0')).toBe(false);
+    expect(isSupportedNodeVersion('22.11.0')).toBe(false);
+    expect(isSupportedNodeVersion('22.12.0')).toBe(true);
+    expect(isSupportedNodeVersion('22.12.1')).toBe(true);
+    expect(isSupportedNodeVersion('22.22.0')).toBe(true);
+    expect(isSupportedNodeVersion('23.0.0')).toBe(true);
+    expect(isSupportedNodeVersion('v22.12.0')).toBe(true);
     expect(isSupportedNodeVersion('24.13.0')).toBe(true);
     expect(isSupportedNodeVersion('26.1.0')).toBe(true);
   });
@@ -44,7 +50,7 @@ describe('unsupportedNodeMessage()', () => {
   it('names the running version, the floor and the fix', () => {
     const message = unsupportedNodeMessage('20.20.0');
     expect(message).toContain('Node.js 20.20.0');
-    expect(message).toContain(`Tapsmith requires Node.js ${MIN_NODE_MAJOR} or newer`);
+    expect(message).toContain(`Tapsmith requires Node.js ${MIN_NODE_VERSION} or newer`);
     expect(message).toContain('https://nodejs.org');
   });
 });
@@ -161,6 +167,12 @@ describe('the tapsmith bin', () => {
     expect(firstLine).toBe('#!/usr/bin/env node');
   });
 
+  it('refuses a Node 22 release below the floor', () => {
+    const result = runBin('22.11.0', ['--version']);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(unsupportedNodeMessage('22.11.0'));
+  }, 60_000);
+
   it('refuses an unsupported Node with the message and exit code 1', () => {
     const result = runBin('20.20.0', ['--version']);
     expect(result.status).toBe(1);
@@ -175,14 +187,14 @@ describe('the tapsmith bin', () => {
     expect(JSON.parse(result.stdout)).toEqual({
       error: {
         code: 'UNSUPPORTED_NODE',
-        message: `You are running Node.js 20.20.0. Tapsmith requires Node.js ${MIN_NODE_MAJOR} or newer.`,
-        fix: `Install Node.js ${MIN_NODE_MAJOR} or newer (https://nodejs.org), then run the command again.`,
+        message: `You are running Node.js 20.20.0. Tapsmith requires Node.js ${MIN_NODE_VERSION} or newer.`,
+        fix: `Install Node.js ${MIN_NODE_VERSION} or newer (https://nodejs.org), then run the command again.`,
       },
     });
   }, 60_000);
 
   it('runs the CLI on a supported Node', () => {
-    const result = runBin(`${MIN_NODE_MAJOR}.0.0`, ['--version']);
+    const result = runBin(MIN_NODE_VERSION, ['--version']);
     expect(result.stderr).not.toContain('Tapsmith requires Node.js');
     expect(result.status).toBe(0);
     expect(result.stdout.trim()).toMatch(/\d+\.\d+\.\d+/);

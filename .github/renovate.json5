@@ -157,7 +157,7 @@
       enabled: false,
     },
     {
-      description: 'Type definitions track the oldest supported Node (engines: >=22)',
+      description: 'Type definitions track the oldest supported Node (engines: >=22.12.0)',
       matchPackageNames: ['@types/node'],
       allowedVersions: '<23',
     },

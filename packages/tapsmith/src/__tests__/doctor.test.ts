@@ -26,7 +26,7 @@ import type { AvdImageInfo } from '../avd-images.js';
 
 describe('buildDoctorJson()', () => {
   const checks: CheckEntry[] = [
-    { id: 'node', status: 'pass', label: 'Node.js 22.1.0' },
+    { id: 'node', status: 'pass', label: 'Node.js 22.12.0' },
     { id: 'adb', status: 'fail', label: 'ADB not found on PATH', fix: 'Install Android platform-tools and ensure adb is on PATH' },
     { id: 'android-home', status: 'warn', label: 'ANDROID_HOME not set', fix: 'Set ANDROID_HOME to your Android SDK location' },
   ];
@@ -105,12 +105,12 @@ describe('androidSdkVariable()', () => {
 describe('checkLine()', () => {
   it('prints the detail dimmed in parentheses after the label, as doctor always has', () => {
     expect(checkLine('Tapsmith daemon found', '/usr/local/bin/tapsmith-core')).toBe('Tapsmith daemon found \x1b[2m(/usr/local/bin/tapsmith-core)\x1b[0m');
-    expect(checkLine('Node.js 22.1.0', undefined)).toBe('Node.js 22.1.0');
+    expect(checkLine('Node.js 22.12.0', undefined)).toBe('Node.js 22.12.0');
   });
 });
 
 describe('runDoctor()', () => {
-  const report = { ok: true, checks: [{ id: 'node', status: 'pass' as const, label: 'Node.js 22.1.0' }], inventory: { avds: [], simulators: [], connectedDevices: [] } };
+  const report = { ok: true, checks: [{ id: 'node', status: 'pass' as const, label: 'Node.js 22.12.0' }], inventory: { avds: [], simulators: [], connectedDevices: [] } };
 
   it('--json prints the report and exits 0 when nothing fails', async () => {
     let out = '';
