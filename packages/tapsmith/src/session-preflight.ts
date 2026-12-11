@@ -153,7 +153,9 @@ export async function collectAnsweredSystemDialogs(ctx: SessionPreflightContext,
   try {
     ({ events } = await ctx.client.takeSystemDialogEvents(
       ios ? LEFTOVER_ALERTS_DEADLINE_MS : ANSWERED_DIALOGS_DEADLINE_MS,
-      { answerLeftoverAlerts: ios },
+      // At a boundary on both: iOS answers a leftover alert, and either
+      // closes a notification list a test left open (PILOT-1632).
+      { answerLeftoverAlerts: true },
     ));
   } catch {
     return;

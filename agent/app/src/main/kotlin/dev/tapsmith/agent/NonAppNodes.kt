@@ -158,6 +158,24 @@ internal object NonAppNodes {
         return pkg != SYSTEM_UI_PACKAGE && pkg != targetPackage
     }
 
+    /**
+     * Whether a window of [type], [focused] / [active] or not, whose root
+     * belongs to [packageName] and which [holdsNotifications], is the
+     * notification shade pulled down: System UI's notification window while
+     * it has focus (a heads-up notification never does).
+     */
+    fun isPulledDownShade(
+        type: Int,
+        focused: Boolean,
+        active: Boolean,
+        holdsNotifications: () -> Boolean,
+        packageName: () -> CharSequence?,
+    ): Boolean =
+        type == AccessibilityWindowInfo.TYPE_SYSTEM &&
+            (focused || active) &&
+            packageName()?.toString() == SYSTEM_UI_PACKAGE &&
+            holdsNotifications()
+
     /** Whether [b] spans the display's full width and is thin (a top or bottom bar), or its full height and is narrow (a side bar). */
     fun isBar(
         b: HierarchyAttributes.Box,

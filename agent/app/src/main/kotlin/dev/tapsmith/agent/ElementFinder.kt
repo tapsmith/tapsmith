@@ -1212,6 +1212,36 @@ class ElementFinder(
             emptySet()
         }
 
+    /**
+     * Close the notification shade when it is pulled down
+     * ([NonAppNodes.isPulledDownShade]): System UI's own dismiss action
+     * (API 31+), else Back. Nothing when it is not. Best effort: a failed
+     * read leaves the shade as it is.
+     */
+    fun closePulledDownShade() {
+        try {
+            val open =
+                instrumentation.uiAutomation.windows.any { window ->
+                    NonAppNodes.isPulledDownShade(
+                        window.type,
+                        window.isFocused,
+                        window.isActive,
+                        { holdsNotificationStack(window) },
+                    ) { rootPackageOf(window) }
+                }
+            if (!open) return
+            val action =
+                if (android.os.Build.VERSION.SDK_INT >= 31) {
+                    android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE
+                } else {
+                    android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
+                }
+            instrumentation.uiAutomation.performGlobalAction(action)
+        } catch (e: Exception) {
+            warnOnce("closePulledDownShade", e)
+        }
+    }
+
     /** Whether [window] holds System UI's notification list ([NonAppNodes.NOTIFICATION_STACK_ID]). Accessibility round-trips. */
     @Suppress("DEPRECATION")
     private fun holdsNotificationStack(window: android.view.accessibility.AccessibilityWindowInfo): Boolean {

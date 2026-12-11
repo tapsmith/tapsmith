@@ -105,6 +105,24 @@ class NonAppNodesTest {
     }
 
     @Test
+    fun `the shade is pulled down when System UI's notification window has focus`() {
+        val shade = { focused: Boolean, active: Boolean, holds: Boolean, pkg: String? ->
+            NonAppNodes.isPulledDownShade(AccessibilityWindowInfo.TYPE_SYSTEM, focused, active, { holds }) { pkg }
+        }
+        assertEquals(true, shade(true, true, true, systemUi))
+        assertEquals(true, shade(false, true, true, systemUi))
+        // A heads-up notification: the same window, not focused.
+        assertEquals(false, shade(false, false, true, systemUi))
+        // A focused System UI dialog with no notification list (the power menu).
+        assertEquals(false, shade(true, true, false, systemUi))
+        assertEquals(false, shade(true, true, true, "com.example.app"))
+        assertEquals(
+            false,
+            NonAppNodes.isPulledDownShade(AccessibilityWindowInfo.TYPE_APPLICATION, true, true, { true }) { systemUi },
+        )
+    }
+
+    @Test
     fun `notifications never search the app, another package, or the keyboard`() {
         assertEquals(false, notificationsWindow(true, packageName = "com.example.app"))
         assertEquals(false, notificationsWindow(true, packageName = null))

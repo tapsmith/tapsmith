@@ -698,6 +698,9 @@ class CommandHandler(
             }
 
             "takeSystemDialogEvents" -> {
+                // At a test boundary: a notification shade a test left pulled
+                // down would cover the app for the next test (PILOT-1632).
+                if (params.optBoolean("answerLeftoverAlerts", false)) elementFinder.closePulledDownShade()
                 val events =
                     systemDialogs.takeEvents().map { e ->
                         JSONObject()

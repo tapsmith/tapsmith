@@ -701,7 +701,8 @@ pub enum AgentCommand {
     TakeSystemDialogEvents {
         /// First answer any system alert still up, as a leftover: the caller
         /// is at a test boundary (a test has ended, or an app reset is about
-        /// to begin). Only the iOS agent reads it.
+        /// to begin). The Android agent then closes a notification shade a
+        /// test left pulled down (PILOT-1632).
         answer_leftover_alerts: bool,
     },
     /// The SpringBoard alert covering the app, if any (iOS).
