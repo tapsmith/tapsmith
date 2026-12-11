@@ -217,17 +217,27 @@ expect("one check cancels a few stacked leftover prompts, not an unbounded numbe
 do {
     let location = SystemAlert(title: "Allow “Tapsmith Bench” to use your location?",
                                buttons: ["Precise: On", "Allow Once", "Allow While Using App", "Don’t Allow"])
-    expect("an alert that closed answered the tap", SystemAlertTap.answered(before: location, now: nil))
+    expect("an alert that closed answered the tap", SystemAlertTap.answered(before: location, now: .none))
     expect("so did one that changed (a toggle such as Precise flips its own label)",
            SystemAlertTap.answered(
                before: location,
-               now: SystemAlert(title: location.title,
-                                buttons: ["Precise: Off", "Allow Once", "Allow While Using App", "Don’t Allow"])))
+               now: .up(SystemAlert(title: location.title,
+                                    buttons: ["Precise: Off", "Allow Once", "Allow While Using App", "Don’t Allow"]))))
     expect("and one replaced by the next alert",
            SystemAlertTap.answered(before: location,
-                                   now: SystemAlert(title: "“Tapsmith Bench” Would Like to Send You Notifications",
-                                                    buttons: ["Don’t Allow", "Allow"])))
-    expect("the same alert, unchanged, did not take it", !SystemAlertTap.answered(before: location, now: location))
+                                   now: .up(SystemAlert(title: "“Tapsmith Bench” Would Like to Send You Notifications",
+                                                        buttons: ["Don’t Allow", "Allow"]))))
+    expect("the same alert, unchanged, did not take it", !SystemAlertTap.answered(before: location, now: .up(location)))
+    expect("a read that failed is not a closed alert, so a dropped tap is never taken for an answered one",
+           !SystemAlertTap.answered(before: location, now: .unreadable))
+    expect("only a read alert is an alert", SystemAlertRead.up(location).alert == location
+           && SystemAlertRead.none.alert == nil && SystemAlertRead.unreadable.alert == nil)
+    expect("an unreadable alert after a tap says the tap could not be checked",
+           SystemAlertTap.unreadableMessage(tapped: true) ==
+               "Tapped the system alert, but could not read it afterwards to check that it took the tap: " +
+               "SpringBoard did not answer the accessibility query, which happens on a heavily loaded machine.")
+    expect("and before one, that it could not be tapped",
+           SystemAlertTap.unreadableMessage(tapped: false).hasPrefix("Could not read the system alert to tap it: "))
 
     var still = SystemAlertTap.StillImage()
     let a = Data([1, 2, 3]), b = Data([1, 2, 4])
@@ -249,11 +259,13 @@ do {
                == start.addingTimeInterval(10 - SystemAlertTap.replyMargin))
 
     let end = start.addingTimeInterval(5)
-    expect("an unanswered tap is tried again within the budget",
-           SystemAlertTap.mayTapAgain(taps: 1, now: start.addingTimeInterval(2), deadline: end))
-    expect("not past it", !SystemAlertTap.mayTapAgain(taps: 1, now: end, deadline: end))
+    expect("an unanswered tap made while the alert still moved is tried again within the budget",
+           SystemAlertTap.mayTapAgain(taps: 1, heldStill: false, now: start.addingTimeInterval(2), deadline: end))
+    expect("not past it", !SystemAlertTap.mayTapAgain(taps: 1, heldStill: false, now: end, deadline: end))
     expect("and at most a few times, so an alert that ignores the button is not pressed forever",
-           !SystemAlertTap.mayTapAgain(taps: SystemAlertTap.maxTaps, now: start, deadline: end))
+           !SystemAlertTap.mayTapAgain(taps: SystemAlertTap.maxTaps, heldStill: false, now: start, deadline: end))
+    expect("a tap on an alert that held still is never repeated: a late answer to it would be undone (a toggle)",
+           !SystemAlertTap.mayTapAgain(taps: 1, heldStill: true, now: start, deadline: end))
     expect("the first tap's answer is waited for in full even near the end of the budget",
            SystemAlertTap.answerWaitEnd(tappedAt: end, readDeadline: nil)
                == end.addingTimeInterval(SystemAlertTap.answerWindow))
@@ -262,13 +274,18 @@ do {
                == start.addingTimeInterval(1 - 0.2))
 
     expect("a tap the alert never took is an error naming the alert and the cause",
-           SystemAlertTap.notTakenMessage(location, taps: 3, seconds: 6.4) ==
+           SystemAlertTap.notTakenMessage(location, taps: 3, seconds: 6.4, heldStill: false) ==
                "Tapped the system alert 3 times over 6.4 s, but it did not respond: \(location.description) " +
                "is still up, unchanged. SpringBoard ignores touches on an alert that is still animating in or out, " +
                "which takes longer on a heavily loaded machine: a longer timeout on the tap gives it more time.")
     expect("one tap reads in the singular",
-           SystemAlertTap.notTakenMessage(location, taps: 1, seconds: 2).hasPrefix(
+           SystemAlertTap.notTakenMessage(location, taps: 1, seconds: 2, heldStill: false).hasPrefix(
                "Tapped the system alert once over 2.0 s, but it did not respond"))
+    expect("a tap on an alert that held still and did not answer points at what was tapped, not at an animation",
+           SystemAlertTap.notTakenMessage(location, taps: 1, seconds: 2.1, heldStill: true) ==
+               "Tapped the system alert once over 2.1 s, but it did not respond: \(location.description) " +
+               "is still up, unchanged. The alert's buttons answer it; a tap on its text does nothing. " +
+               "On a heavily loaded machine SpringBoard can also take longer to respond.")
 }
 
 if failures > 0 {
