@@ -1,0 +1,490 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_ANALYTICS_ENGINE",
+      "label": "Analytics Engine",
+      "description": "Altinity ClickHouse data source pointed at the Cloudflare Analytics Engine SQL API",
+      "type": "datasource",
+      "pluginId": "vertamedia-clickhouse-datasource",
+      "pluginName": "Altinity plugin for ClickHouse"
+    }
+  ],
+  "__requires": [
+    {
+      "type": "datasource",
+      "id": "vertamedia-clickhouse-datasource",
+      "name": "Altinity plugin for ClickHouse",
+      "version": "3.0.0"
+    }
+  ],
+  "title": "tapsmith.dev page views",
+  "uid": "tapsmith-site-pageviews",
+  "tags": ["tapsmith"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "refresh": "",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Page views",
+      "datasource": {
+        "type": "vertamedia-clickhouse-datasource",
+        "uid": "${DS_ANALYTICS_ENGINE}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "vertamedia-clickhouse-datasource",
+            "uid": "${DS_ANALYTICS_ENGINE}"
+          },
+          "query": "SELECT SUM(_sample_interval) AS views FROM tapsmith_site_pageviews WHERE $timeFilter AND blob5 = 'browser'",
+          "rawQuery": true,
+          "format": "table",
+          "dateTimeType": "DATETIME",
+          "dateTimeColDataType": "timestamp",
+          "table": "tapsmith_site_pageviews"
+        }
+      ],
+      "description": "Browser page views in the selected range.",
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Page views per day (avg)",
+      "datasource": {
+        "type": "vertamedia-clickhouse-datasource",
+        "uid": "${DS_ANALYTICS_ENGINE}"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "vertamedia-clickhouse-datasource",
+            "uid": "${DS_ANALYTICS_ENGINE}"
+          },
+          "query": "SELECT SUM(_sample_interval) / (($to - $from) / 86400) AS per_day FROM tapsmith_site_pageviews WHERE $timeFilter AND blob5 = 'browser'",
+          "rawQuery": true,
+          "format": "table",
+          "dateTimeType": "DATETIME",
+          "dateTimeColDataType": "timestamp",
+          "table": "tapsmith_site_pageviews"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Bot requests",
+      "datasource": {
+        "type": "vertamedia-clickhouse-datasource",
+        "uid": "${DS_ANALYTICS_ENGINE}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "vertamedia-clickhouse-datasource",
+            "uid": "${DS_ANALYTICS_ENGINE}"
+          },
+          "query": "SELECT SUM(_sample_interval) AS bots FROM tapsmith_site_pageviews WHERE $timeFilter AND blob5 = 'bot'",
+          "rawQuery": true,
+          "format": "table",
+          "dateTimeType": "DATETIME",
+          "dateTimeColDataType": "timestamp",
+          "table": "tapsmith_site_pageviews"
+        }
+      ],
+      "description": "Crawlers, link unfurlers, AI fetchers and HTTP clients (isbot).",
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Broken links hit (404)",
+      "datasource": {
+        "type": "vertamedia-clickhouse-datasource",
+        "uid": "${DS_ANALYTICS_ENGINE}"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 0,
+        "w": 6,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "vertamedia-clickhouse-datasource",
+            "uid": "${DS_ANALYTICS_ENGINE}"
+          },
+          "query": "SELECT SUM(_sample_interval) AS not_found FROM tapsmith_site_pageviews WHERE $timeFilter AND blob5 = 'browser' AND blob6 = '404'",
+          "rawQuery": true,
+          "format": "table",
+          "dateTimeType": "DATETIME",
+          "dateTimeColDataType": "timestamp",
+          "table": "tapsmith_site_pageviews"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Page views over time",
+      "datasource": {
+        "type": "vertamedia-clickhouse-datasource",
+        "uid": "${DS_ANALYTICS_ENGINE}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "vertamedia-clickhouse-datasource",
+            "uid": "${DS_ANALYTICS_ENGINE}"
+          },
+          "query": "SELECT $timeSeries AS t, SUM(IF(blob5 = 'browser', _sample_interval, 0)) AS browsers, SUM(IF(blob5 = 'bot', _sample_interval, 0)) AS bots FROM tapsmith_site_pageviews WHERE $timeFilter GROUP BY t ORDER BY t",
+          "rawQuery": true,
+          "format": "time_series",
+          "dateTimeType": "DATETIME",
+          "dateTimeColDataType": "timestamp",
+          "table": "tapsmith_site_pageviews"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "stacking": {
+              "mode": "none"
+            }
+          },
+          "unit": "short"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Top pages",
+      "datasource": {
+        "type": "vertamedia-clickhouse-datasource",
+        "uid": "${DS_ANALYTICS_ENGINE}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "vertamedia-clickhouse-datasource",
+            "uid": "${DS_ANALYTICS_ENGINE}"
+          },
+          "query": "SELECT blob2 AS page, SUM(_sample_interval) AS views FROM tapsmith_site_pageviews WHERE $timeFilter AND blob5 = 'browser' AND blob6 = '200' GROUP BY page ORDER BY views DESC LIMIT 50",
+          "rawQuery": true,
+          "format": "table",
+          "dateTimeType": "DATETIME",
+          "dateTimeColDataType": "timestamp",
+          "table": "tapsmith_site_pageviews"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 7,
+      "type": "table",
+      "title": "Referrers",
+      "datasource": {
+        "type": "vertamedia-clickhouse-datasource",
+        "uid": "${DS_ANALYTICS_ENGINE}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "vertamedia-clickhouse-datasource",
+            "uid": "${DS_ANALYTICS_ENGINE}"
+          },
+          "query": "SELECT IF(blob3 = '', '(direct / none)', blob3) AS referrer, SUM(_sample_interval) AS views FROM tapsmith_site_pageviews WHERE $timeFilter AND blob5 = 'browser' GROUP BY referrer ORDER BY views DESC LIMIT 50",
+          "rawQuery": true,
+          "format": "table",
+          "dateTimeType": "DATETIME",
+          "dateTimeColDataType": "timestamp",
+          "table": "tapsmith_site_pageviews"
+        }
+      ],
+      "description": "Referrer host only. Same-site navigation shows as tapsmith.dev.",
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Countries",
+      "datasource": {
+        "type": "vertamedia-clickhouse-datasource",
+        "uid": "${DS_ANALYTICS_ENGINE}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 22,
+        "w": 8,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "vertamedia-clickhouse-datasource",
+            "uid": "${DS_ANALYTICS_ENGINE}"
+          },
+          "query": "SELECT blob4 AS country, SUM(_sample_interval) AS views FROM tapsmith_site_pageviews WHERE $timeFilter AND blob5 = 'browser' GROUP BY country ORDER BY views DESC LIMIT 50",
+          "rawQuery": true,
+          "format": "table",
+          "dateTimeType": "DATETIME",
+          "dateTimeColDataType": "timestamp",
+          "table": "tapsmith_site_pageviews"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Campaigns (utm_source)",
+      "datasource": {
+        "type": "vertamedia-clickhouse-datasource",
+        "uid": "${DS_ANALYTICS_ENGINE}"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 22,
+        "w": 8,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "vertamedia-clickhouse-datasource",
+            "uid": "${DS_ANALYTICS_ENGINE}"
+          },
+          "query": "SELECT blob7 AS utm_source, SUM(_sample_interval) AS views FROM tapsmith_site_pageviews WHERE $timeFilter AND blob5 = 'browser' AND blob7 != '' GROUP BY utm_source ORDER BY views DESC LIMIT 50",
+          "rawQuery": true,
+          "format": "table",
+          "dateTimeType": "DATETIME",
+          "dateTimeColDataType": "timestamp",
+          "table": "tapsmith_site_pageviews"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "404s (path ← referrer)",
+      "datasource": {
+        "type": "vertamedia-clickhouse-datasource",
+        "uid": "${DS_ANALYTICS_ENGINE}"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 22,
+        "w": 8,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "vertamedia-clickhouse-datasource",
+            "uid": "${DS_ANALYTICS_ENGINE}"
+          },
+          "query": "SELECT blob2 AS path, blob3 AS referrer, SUM(_sample_interval) AS hits FROM tapsmith_site_pageviews WHERE $timeFilter AND blob5 = 'browser' AND blob6 = '404' GROUP BY path, referrer ORDER BY hits DESC LIMIT 50",
+          "rawQuery": true,
+          "format": "table",
+          "dateTimeType": "DATETIME",
+          "dateTimeColDataType": "timestamp",
+          "table": "tapsmith_site_pageviews"
+        }
+      ],
+      "description": "Pages people tried to open that don't exist, with where they came from.",
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 11,
+      "type": "table",
+      "title": "Top bots' pages",
+      "datasource": {
+        "type": "vertamedia-clickhouse-datasource",
+        "uid": "${DS_ANALYTICS_ENGINE}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 32,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "vertamedia-clickhouse-datasource",
+            "uid": "${DS_ANALYTICS_ENGINE}"
+          },
+          "query": "SELECT blob2 AS page, SUM(_sample_interval) AS hits FROM tapsmith_site_pageviews WHERE $timeFilter AND blob5 = 'bot' GROUP BY page ORDER BY hits DESC LIMIT 50",
+          "rawQuery": true,
+          "format": "table",
+          "dateTimeType": "DATETIME",
+          "dateTimeColDataType": "timestamp",
+          "table": "tapsmith_site_pageviews"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      }
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "Prefetched / prerendered share",
+      "datasource": {
+        "type": "vertamedia-clickhouse-datasource",
+        "uid": "${DS_ANALYTICS_ENGINE}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 32,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "vertamedia-clickhouse-datasource",
+            "uid": "${DS_ANALYTICS_ENGINE}"
+          },
+          "query": "SELECT SUM(IF(blob8 != '', _sample_interval, 0)) / SUM(_sample_interval) AS share FROM tapsmith_site_pageviews WHERE $timeFilter AND blob5 = 'browser'",
+          "rawQuery": true,
+          "format": "table",
+          "dateTimeType": "DATETIME",
+          "dateTimeColDataType": "timestamp",
+          "table": "tapsmith_site_pageviews"
+        }
+      ],
+      "description": "Browser rows loaded speculatively (Sec-Purpose). Some may never have been opened.",
+      "options": {
+        "reduceOptions": {
+          "calcs": ["lastNotNull"],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      }
+    }
+  ]
+}
