@@ -856,10 +856,16 @@ class CommandHandler {
     /// screen, if any, else empty. SpringBoard's whole tree is not read in
     /// its place: on iOS 26's home screen a snapshot of it takes seconds.
     private func springBoardHierarchy() -> String {
-        let empty = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<hierarchy>\n</hierarchy>\n"
         // What is on screen of the notifications, when anything is (a banner,
         // Notification Center): a snapshot of that window only, which is quick.
-        guard let snapshot = try? notificationsFinder.takeSnapshot() else { return empty }
+        springBoardHierarchy(from: try? notificationsFinder.takeSnapshot())
+    }
+
+    /// `springBoardHierarchy()` from a snapshot of the notifications already
+    /// taken (nil: none is up).
+    private func springBoardHierarchy(from snapshot: XCUIElementSnapshot?) -> String {
+        let empty = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<hierarchy>\n</hierarchy>\n"
+        guard let snapshot else { return empty }
         return HierarchyDumper.appendingNonAppTree(hierarchyDumper.dump(from: snapshot), to: empty)
     }
 
@@ -1034,9 +1040,16 @@ class CommandHandler {
         } else {
             elementId = try findSpringBoardElement(finder, SelectorParser.parse(params), timeoutMs: actionTimeoutMs(params)).elementId
         }
-        guard let frame = finder.foundFrame(elementId), !frame.isEmpty else {
-            throw AgentError.elementNotFound("The notification's element has gone stale: it left the screen before it was tapped")
-        }
+        let stale = AgentError.elementNotFound("The notification's element has gone stale: it left the screen before it was tapped")
+        // As tapSpringBoardElement: the found frame is cached, so check that a
+        // notification is still up before the daemon taps it, or the tap
+        // lands on the app under an expired banner.
+        guard let frame = finder.foundFrame(elementId), !frame.isEmpty,
+              let root = finder.scopedRootElement()
+        else { throw stale }
+        var up = false
+        _ = ObjCExceptionCatcher.catchException { up = root.exists }
+        guard up else { throw stale }
         let screen = try springBoardScreen(what: "Tapping the notification")
         return HidTouch.nativePoint(CGPoint(x: frame.midX, y: frame.midY), screen: screen, device: ActionExecutor.currentDeviceTurn())
     }
@@ -3588,9 +3601,17 @@ class CommandHandler {
             if wantScreenshot {
                 result["screenshotData"] = Self.uprightPNG(XCUIScreen.main.screenshot()).png.base64EncodedString()
             }
+            // One snapshot of the scope for the lookup and the dump (the
+            // capture has a few seconds in all), taken before either so the
+            // element found and the tree stored beside it are the same screen.
+            let scopedSnapshot: XCUIElementSnapshot? = springBoardScope.flatMap { try? springBoardFinder($0).takeSnapshot() }
             if wantHierarchy {
                 if !appInFront {
-                    result["hierarchyXml"] = springBoardHierarchy()
+                    // With the scope Notification Center's, that snapshot is
+                    // the notification tree; otherwise take one.
+                    result["hierarchyXml"] = springBoardScope == .notifications
+                        ? springBoardHierarchy(from: scopedSnapshot)
+                        : springBoardHierarchy()
                 } else if let snapshot = snapshot {
                     result["hierarchyXml"] = hierarchyDumper.dump(from: snapshot)
                 } else if snapshotError != nil {
@@ -3613,9 +3634,7 @@ class CommandHandler {
             }
             if let springBoardScope, let scopedSelector {
                 let finder = springBoardFinder(springBoardScope)
-                // One snapshot of the scope for the lookup and the dump: the
-                // capture has a few seconds in all.
-                let snapshot = try? finder.takeSnapshot()
+                let snapshot = scopedSnapshot
                 if let snapshot, let element = try? finder.findElement(scopedSelector, fromSnapshot: snapshot) {
                     result["elementFound"] = true
                     result["element"] = element.toDict()

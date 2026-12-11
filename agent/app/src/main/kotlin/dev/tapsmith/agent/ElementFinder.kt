@@ -323,6 +323,9 @@ class ElementFinder(
         const val STALE_RETRY_ATTEMPTS: Int = 4
         const val STALE_RETRY_DELAY_MS: Long = 50L
 
+        /** How long a Back press is given to collapse the shade (its animation) before [closePulledDownShade] re-checks it. */
+        const val SHADE_SETTLE_MS: Long = 400L
+
         // Cross-platform aliases so users can pass either the Tapsmith/Playwright
         // role name ("heading") or the React Native one ("header").
         val ROLE_ALIASES: Map<String, String> =
@@ -1215,28 +1218,38 @@ class ElementFinder(
     /**
      * Close the notification shade when it is pulled down
      * ([NonAppNodes.isPulledDownShade]): System UI's own dismiss action
-     * (API 31+), else Back. Nothing when it is not. Best effort: a failed
-     * read leaves the shade as it is.
+     * (API 31+), else Back, re-checked after each press because Back with
+     * quick settings expanded only collapses them ([NonAppNodes.closeShade]).
+     * Nothing when it is not. A cancelled command sends no action. Best
+     * effort: a failed read leaves the shade as it is.
      */
     fun closePulledDownShade() {
+        val dismiss = android.os.Build.VERSION.SDK_INT >= 31
+        val action =
+            if (dismiss) {
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE
+            } else {
+                android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
+            }
         try {
-            val open =
-                instrumentation.uiAutomation.windows.any { window ->
-                    NonAppNodes.isPulledDownShade(
-                        window.type,
-                        window.isFocused,
-                        window.isActive,
-                        { holdsNotificationStack(window) },
-                    ) { rootPackageOf(window) }
-                }
-            if (!open) return
-            val action =
-                if (android.os.Build.VERSION.SDK_INT >= 31) {
-                    android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE
-                } else {
-                    android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK
-                }
-            instrumentation.uiAutomation.performGlobalAction(action)
+            NonAppNodes.closeShade(
+                dismiss,
+                isOpen = {
+                    instrumentation.uiAutomation.windows.any { window ->
+                        NonAppNodes.isPulledDownShade(
+                            window.type,
+                            window.isFocused,
+                            window.isActive,
+                            { holdsNotificationStack(window) },
+                        ) { rootPackageOf(window) }
+                    }
+                },
+                checkpoint = { CommandCancellation.checkpoint() },
+                press = { instrumentation.uiAutomation.performGlobalAction(action) },
+                settle = { CommandCancellation.sleep(SHADE_SETTLE_MS) },
+            )
+        } catch (e: CommandCancelledException) {
+            throw e
         } catch (e: Exception) {
             warnOnce("closePulledDownShade", e)
         }

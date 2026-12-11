@@ -210,4 +210,73 @@ class NonAppNodesTest {
         assertEquals(true, 42 in search)
         assertEquals(true, 1 in ElementFinder.searchOnly(emptySet()))
     }
+
+    // closeShade: a pulled-down shade left by a test (PILOT-1632).
+
+    private fun closeShade(
+        dismissClosesAll: Boolean,
+        openStates: List<Boolean>,
+        cancelled: Boolean = false,
+    ): Pair<Int, Int> {
+        var reads = 0
+        var sent = 0
+        val presses =
+            NonAppNodes.closeShade(
+                dismissClosesAll,
+                isOpen = { openStates.getOrElse(reads++) { openStates.last() } },
+                checkpoint = { if (cancelled) throw CommandCancelledException("cancelled") },
+                press = { sent++ },
+                settle = {},
+            )
+        assertEquals(sent, presses)
+        return presses to reads
+    }
+
+    @Test
+    fun closeShadeSendsNothingWhenTheShadeIsClosed() {
+        assertEquals(0 to 1, closeShade(dismissClosesAll = false, openStates = listOf(false)))
+        assertEquals(0 to 1, closeShade(dismissClosesAll = true, openStates = listOf(false)))
+    }
+
+    @Test
+    fun closeShadeDismissesOnceOnApi31Plus() {
+        assertEquals(1 to 1, closeShade(dismissClosesAll = true, openStates = listOf(true)))
+    }
+
+    @Test
+    fun closeShadePressesBackOnceWhenOneBackClosesIt() {
+        assertEquals(1 to 2, closeShade(dismissClosesAll = false, openStates = listOf(true, false)))
+    }
+
+    @Test
+    fun closeShadePressesBackAgainWhenQuickSettingsWereExpanded() {
+        // The first Back only collapses quick settings; the shade is still down.
+        assertEquals(2 to 3, closeShade(dismissClosesAll = false, openStates = listOf(true, true, false)))
+    }
+
+    @Test
+    fun closeShadeStopsAfterABoundedNumberOfBackPresses() {
+        val (presses, reads) = closeShade(dismissClosesAll = false, openStates = listOf(true))
+        assertEquals(NonAppNodes.MAX_SHADE_BACK_PRESSES, presses)
+        assertEquals(NonAppNodes.MAX_SHADE_BACK_PRESSES, reads)
+    }
+
+    @Test
+    fun closeShadeSendsNothingOnceItsCommandIsCancelled() {
+        for (dismissClosesAll in listOf(true, false)) {
+            var sent = 0
+            try {
+                NonAppNodes.closeShade(
+                    dismissClosesAll,
+                    isOpen = { true },
+                    checkpoint = { throw CommandCancelledException("cancelled") },
+                    press = { sent++ },
+                    settle = {},
+                )
+                throw AssertionError("expected CommandCancelledException")
+            } catch (_: CommandCancelledException) {
+            }
+            assertEquals(0, sent)
+        }
+    }
 }

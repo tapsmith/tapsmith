@@ -176,6 +176,38 @@ internal object NonAppNodes {
             packageName()?.toString() == SYSTEM_UI_PACKAGE &&
             holdsNotifications()
 
+    /** Most Back presses [closeShade] sends before it gives up: one closes quick settings, the next the shade. */
+    const val MAX_SHADE_BACK_PRESSES = 3
+
+    /**
+     * Close a pulled-down notification shade ([isPulledDownShade]) while
+     * [isOpen] says it is. With System UI's own dismiss action
+     * ([dismissClosesAll], API 31+) one [press] closes it; with Back (below
+     * API 31) a press with quick settings expanded only collapses them, so
+     * [settle], re-check and press again, at most [MAX_SHADE_BACK_PRESSES]
+     * times, and never once the shade is closed (a further Back would
+     * navigate the app). [checkpoint] runs before every press, so a cancelled
+     * command sends none. Returns the number of presses sent.
+     */
+    fun closeShade(
+        dismissClosesAll: Boolean,
+        isOpen: () -> Boolean,
+        checkpoint: () -> Unit,
+        press: () -> Unit,
+        settle: () -> Unit,
+    ): Int {
+        val maxPresses = if (dismissClosesAll) 1 else MAX_SHADE_BACK_PRESSES
+        var presses = 0
+        while (presses < maxPresses) {
+            if (presses > 0) settle()
+            if (!isOpen()) break
+            checkpoint()
+            press()
+            presses++
+        }
+        return presses
+    }
+
     /** Whether [b] spans the display's full width and is thin (a top or bottom bar), or its full height and is narrow (a side bar). */
     fun isBar(
         b: HierarchyAttributes.Box,
