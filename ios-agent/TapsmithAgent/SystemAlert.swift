@@ -319,6 +319,17 @@ enum SystemAlertTap {
     static let defaultBudget: TimeInterval = 5
     /// Left before the daemon's read deadline, to send the answer in.
     static let replyMargin: TimeInterval = 0.5
+    /// How long one read of the alert (an accessibility query, or a picture
+    /// of it) can take: XCTest's accessibility timeout (`AccessibilityTimeout`,
+    /// 2 s) plus slack, as `SnapshotRetry` counts a try.
+    static let readCost: TimeInterval = 2.5
+
+    /// The latest a read of the alert may start and still be answered before
+    /// the daemon stops waiting: past its read deadline the daemon (on a
+    /// physical device) restarts the agent and sends the tap again.
+    static func lastReadStart(readDeadline: Date) -> Date {
+        readDeadline.addingTimeInterval(-(readCost + replyMargin))
+    }
 
     /// Whether a tap reached the alert: it closed, or it changed (a toggle
     /// such as the location alert's "Precise: On" flips its own label, and
@@ -359,22 +370,24 @@ enum SystemAlertTap {
     }
 
     /// The end of the action's budget: its timeout from the start, or
-    /// `defaultBudget`, never past the daemon's read deadline.
+    /// `defaultBudget`, never past the last read the daemon's read deadline
+    /// leaves time for (`lastReadStart`).
     static func deadline(start: Date, timeoutMs: Int64, readDeadline: Date?) -> Date {
         let budget = timeoutMs > 0 ? Double(timeoutMs) / 1000 : defaultBudget
         let end = start.addingTimeInterval(budget)
         guard let readDeadline else { return end }
-        return min(end, readDeadline.addingTimeInterval(-replyMargin))
+        return min(end, lastReadStart(readDeadline: readDeadline))
     }
 
     /// Until when a tap made at `tappedAt` is given to answer: the rest of
     /// the budget (`deadline`), so a SpringBoard slow to close the alert is
     /// not a failure, and at least `answerWindow` even past it, so no tap is
-    /// ever reported unchecked. Never past the daemon's read deadline.
+    /// ever reported unchecked. Never past the last read the daemon's read
+    /// deadline leaves time for (`lastReadStart`).
     static func answerWaitEnd(tappedAt: Date, deadline: Date, readDeadline: Date?) -> Date {
         let end = max(tappedAt.addingTimeInterval(answerWindow), deadline)
         guard let readDeadline else { return end }
-        return min(end, readDeadline.addingTimeInterval(-0.2))
+        return min(end, lastReadStart(readDeadline: readDeadline))
     }
 
     /// The error when the alert did not answer the tap: made on an alert

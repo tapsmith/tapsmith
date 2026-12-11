@@ -1150,11 +1150,12 @@ class CommandHandler {
     }
 
     /// SpringBoard's alert, read again while a read fails, for up to
-    /// `SystemAlertTap.rereadWindow` (and never past the daemon's read
-    /// deadline): a loaded host can fail one accessibility query.
+    /// `SystemAlertTap.rereadWindow` (and never starting one too late to
+    /// finish before the daemon's read deadline): a loaded host can fail one
+    /// accessibility query.
     private func readSpringBoardAlertDefinitely() -> SystemAlertRead {
         var end = Date().addingTimeInterval(SystemAlertTap.rereadWindow)
-        if let read = commandReadDeadline { end = min(end, read.addingTimeInterval(-0.2)) }
+        if let read = commandReadDeadline { end = min(end, SystemAlertTap.lastReadStart(readDeadline: read)) }
         while true {
             let read = readSpringBoardAlertState()
             if read != .unreadable || Date().addingTimeInterval(SystemAlertTap.answerPoll) >= end { return read }

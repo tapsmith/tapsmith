@@ -286,9 +286,11 @@ do {
     expect("or a default when the daemon sent none",
            SystemAlertTap.deadline(start: start, timeoutMs: 0, readDeadline: nil)
                == start.addingTimeInterval(SystemAlertTap.defaultBudget))
-    expect("never past the daemon's read deadline, less a margin to answer in",
+    expect("never past the daemon's read deadline, less a read's worst case and a margin to answer in",
            SystemAlertTap.deadline(start: start, timeoutMs: 30000, readDeadline: start.addingTimeInterval(10))
-               == start.addingTimeInterval(10 - SystemAlertTap.replyMargin))
+               == start.addingTimeInterval(10 - SystemAlertTap.readCost - SystemAlertTap.replyMargin))
+    expect("a read of the alert can take the whole accessibility timeout",
+           SystemAlertTap.readCost >= 2.0)
 
     let end = start.addingTimeInterval(5)
     expect("a tap's answer is waited for to the end of the budget: a slow SpringBoard is not a failure",
@@ -297,9 +299,10 @@ do {
     expect("and for the answer window in full even near the end of the budget, so no tap goes unchecked",
            SystemAlertTap.answerWaitEnd(tappedAt: end, deadline: end, readDeadline: nil)
                == end.addingTimeInterval(SystemAlertTap.answerWindow))
-    expect("but not past the daemon's read deadline",
+    expect("but no read starts too late to finish before the daemon's read deadline",
            SystemAlertTap.answerWaitEnd(tappedAt: start, deadline: start.addingTimeInterval(30),
-                                        readDeadline: start.addingTimeInterval(1)) == start.addingTimeInterval(1 - 0.2))
+                                        readDeadline: start.addingTimeInterval(10))
+               == start.addingTimeInterval(10 - SystemAlertTap.readCost - SystemAlertTap.replyMargin))
 
     expect("a tap a still alert did not answer points at what was tapped",
            SystemAlertTap.notTakenMessage(location, seconds: 5.2, heldStill: true) ==
