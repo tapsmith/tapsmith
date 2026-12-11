@@ -1158,7 +1158,9 @@ class CommandHandler {
                 )
             }
             taps += 1
-            let last = waitForSystemAlertAnswer(before, until: SystemAlertTap.answerWaitEnd(tappedAt: Date(), readDeadline: commandReadDeadline))
+            let last = waitForSystemAlertAnswer(before, until: SystemAlertTap.answerWaitEnd(
+                tappedAt: Date(), deadline: deadline, lastTap: SystemAlertTap.isLastTap(taps: taps, heldStill: heldStill),
+                readDeadline: commandReadDeadline))
             if SystemAlertTap.answered(before: before, now: last) { break tapping }
             guard SystemAlertTap.mayTapAgain(taps: taps, heldStill: heldStill, now: Date(), deadline: deadline) else {
                 throw AgentError.actionFailed(

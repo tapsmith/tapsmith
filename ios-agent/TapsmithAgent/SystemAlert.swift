@@ -351,11 +351,21 @@ enum SystemAlertTap {
 
     /// Until when a tap made at `tappedAt` is given to answer: the whole
     /// `answerWindow` even past the budget, so no tap is ever reported
-    /// unchecked, but not past the daemon's read deadline.
-    static func answerWaitEnd(tappedAt: Date, readDeadline: Date?) -> Date {
-        let end = tappedAt.addingTimeInterval(answerWindow)
+    /// unchecked; for the last tap (`lastTap`: no other follows) the rest of
+    /// the budget too, so a SpringBoard slow to close the alert is not a
+    /// failure. Never past the daemon's read deadline.
+    static func answerWaitEnd(tappedAt: Date, deadline: Date, lastTap: Bool, readDeadline: Date?) -> Date {
+        var end = tappedAt.addingTimeInterval(answerWindow)
+        if lastTap { end = max(end, deadline) }
         guard let readDeadline else { return end }
         return min(end, readDeadline.addingTimeInterval(-0.2))
+    }
+
+    /// Whether the tap just made is the last (`mayTapAgain` will refuse
+    /// another whatever the clock says): the alert held still before it, or
+    /// the taps are used up.
+    static func isLastTap(taps: Int, heldStill: Bool) -> Bool {
+        heldStill || taps >= maxTaps
     }
 
     /// Whether to tap again after `taps` taps the alert did not answer. Only
@@ -364,7 +374,7 @@ enum SystemAlertTap {
     /// repeated, as SpringBoard may only be slow to show it took it, and a
     /// second press would undo a toggle's first ("Precise: On").
     static func mayTapAgain(taps: Int, heldStill: Bool, now: Date, deadline: Date) -> Bool {
-        !heldStill && taps < maxTaps && now < deadline
+        !isLastTap(taps: taps, heldStill: heldStill) && now < deadline
     }
 
     /// The error when the alert took none of the taps: the last one was made

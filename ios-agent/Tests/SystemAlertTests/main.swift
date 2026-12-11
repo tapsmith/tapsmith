@@ -267,11 +267,20 @@ do {
     expect("a tap on an alert that held still is never repeated: a late answer to it would be undone (a toggle)",
            !SystemAlertTap.mayTapAgain(taps: 1, heldStill: true, now: start, deadline: end))
     expect("the first tap's answer is waited for in full even near the end of the budget",
-           SystemAlertTap.answerWaitEnd(tappedAt: end, readDeadline: nil)
+           SystemAlertTap.answerWaitEnd(tappedAt: end, deadline: end, lastTap: false, readDeadline: nil)
                == end.addingTimeInterval(SystemAlertTap.answerWindow))
+    expect("a tap that may be repeated waits the answer window, not the whole budget",
+           SystemAlertTap.answerWaitEnd(tappedAt: start, deadline: start.addingTimeInterval(30), lastTap: false,
+                                        readDeadline: nil) == start.addingTimeInterval(SystemAlertTap.answerWindow))
+    expect("the last tap's answer is waited for to the end of the budget: a slow SpringBoard is not a failure",
+           SystemAlertTap.answerWaitEnd(tappedAt: start, deadline: start.addingTimeInterval(30), lastTap: true,
+                                        readDeadline: nil) == start.addingTimeInterval(30))
     expect("but not past the daemon's read deadline",
-           SystemAlertTap.answerWaitEnd(tappedAt: start, readDeadline: start.addingTimeInterval(1))
-               == start.addingTimeInterval(1 - 0.2))
+           SystemAlertTap.answerWaitEnd(tappedAt: start, deadline: start.addingTimeInterval(30), lastTap: true,
+                                        readDeadline: start.addingTimeInterval(1)) == start.addingTimeInterval(1 - 0.2))
+    expect("a tap is the last when the alert held still, or the taps are used up",
+           SystemAlertTap.isLastTap(taps: 1, heldStill: true) && SystemAlertTap.isLastTap(taps: SystemAlertTap.maxTaps, heldStill: false)
+               && !SystemAlertTap.isLastTap(taps: 1, heldStill: false))
 
     expect("a tap the alert never took is an error naming the alert and the cause",
            SystemAlertTap.notTakenMessage(location, taps: 3, seconds: 6.4, heldStill: false) ==
