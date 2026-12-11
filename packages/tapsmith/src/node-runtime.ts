@@ -7,18 +7,31 @@
  * the oldest Node it is meant to turn away.
  */
 
-/** The oldest Node.js major Tapsmith runs on. Matches `engines.node` in package.json. */
-export const MIN_NODE_MAJOR = 22;
+/**
+ * The oldest Node.js Tapsmith runs on. Matches `engines.node` in package.json.
+ * 22.12 is the first Node 22 that `require()`s an ES module without a flag,
+ * which CommonJS configs and tests need to load `tapsmith`, and the floor of
+ * the `bplist-*` packages the iOS WebView bridge uses.
+ */
+export const MIN_NODE_VERSION = '22.12.0';
+
+function versionParts(version: string): number[] {
+  return version.replace(/^v/, '').split('.').slice(0, 3).map((part) => parseInt(part, 10) || 0);
+}
 
 export function isSupportedNodeVersion(version: string): boolean {
-  const major = parseInt(version.split('.')[0], 10);
-  return major >= MIN_NODE_MAJOR;
+  const actual = versionParts(version);
+  const floor = versionParts(MIN_NODE_VERSION);
+  for (let i = 0; i < floor.length; i++) {
+    if ((actual[i] ?? 0) !== floor[i]) return (actual[i] ?? 0) > floor[i];
+  }
+  return true;
 }
 
 function unsupportedNodeParts(version: string): { message: string; fix: string } {
   return {
-    message: `You are running Node.js ${version}. Tapsmith requires Node.js ${MIN_NODE_MAJOR} or newer.`,
-    fix: `Install Node.js ${MIN_NODE_MAJOR} or newer (https://nodejs.org), then run the command again.`,
+    message: `You are running Node.js ${version}. Tapsmith requires Node.js ${MIN_NODE_VERSION} or newer.`,
+    fix: `Install Node.js ${MIN_NODE_VERSION} or newer (https://nodejs.org), then run the command again.`,
   };
 }
 

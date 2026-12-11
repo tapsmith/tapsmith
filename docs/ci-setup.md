@@ -6,7 +6,7 @@ This guide covers running Tapsmith tests in continuous integration environments.
 
 To run Tapsmith tests in CI, you need:
 
-1. Node.js 22+ installed.
+1. Node.js 22.12+ installed.
 2. The Tapsmith daemon binary (installed automatically with `npm install tapsmith`).
 3. **Android**: ADB on the PATH, and either an AVD for Tapsmith to launch (see [Letting Tapsmith launch the emulator](#letting-tapsmith-launch-the-emulator)) or an emulator you start yourself.
 4. **iOS**: A macOS runner with Xcode installed (simulators are managed by Tapsmith).

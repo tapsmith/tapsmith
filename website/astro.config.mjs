@@ -51,7 +51,7 @@ export default defineConfig({
           details: [
             'Setting Tapsmith up in a project as a coding agent ([full guide](https://tapsmith.dev/guides/agents/)):',
             '',
-            '1. Install it: `npm install -D tapsmith` (or `pnpm add -D tapsmith`, `yarn add -D tapsmith`). It needs Node.js 22 or newer.',
+            '1. Install it: `npm install -D tapsmith` (or `pnpm add -D tapsmith`, `yarn add -D tapsmith`). It needs Node.js 22.12 or newer.',
             '2. Diagnose the machine: `npx tapsmith doctor --json`. Every failing check has a `fix`.',
             '3. Have a build of the app for init to point at (an APK, or a simulator `.app`). Use an existing one, else build the app.',
             '4. Configure: `npx tapsmith init --yes --json`. Do not hand-write `tapsmith.config.ts`: edit the one init writes.',

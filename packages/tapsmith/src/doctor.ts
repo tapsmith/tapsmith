@@ -20,7 +20,7 @@ import { PLAY_IMAGE_CAPTURE_EFFECT, avdCaptureSupport, captureAvdFix, scanAvdIma
 import { parseSimctlDevicesJson, runningAvds, scanAndroidDevices, simulatorChoices, tryExec } from './env-scan.js';
 import { androidUnusableDeviceFix, parseAdbDevicesOutput, type AdbDevice } from './adb-devices.js';
 import { isTapsmithNotInstalledError, primaryDevicePin, resolveDeviceGroup, resolveDeviceStrategy, type TapsmithConfig } from './config.js';
-import { MIN_NODE_MAJOR, isSupportedNodeVersion } from './node-runtime.js';
+import { MIN_NODE_VERSION, isSupportedNodeVersion } from './node-runtime.js';
 import { emulatorNotFoundMessage, getRunningAvdName, resolveEmulatorBinary, type EmulatorBinary } from './emulator.js';
 import { hostArch, nodeUnderRosetta, ROSETTA_NODE_FIX } from './host-arch.js';
 import { adbFromSdkDetail, adbMissingFix, androidHomeUnsetFix, XCODE_FIX } from './toolchain.js';
@@ -172,10 +172,10 @@ function checkNodeVersion(report: Reporter): void {
     if (isSupportedNodeVersion(version)) {
       pass(report, 'node', `Node.js ${version}`);
     } else {
-      fail(report, 'node', `Node.js ${version} — requires >= ${MIN_NODE_MAJOR}`, `Install Node.js ${MIN_NODE_MAJOR} or newer (https://nodejs.org)`);
+      fail(report, 'node', `Node.js ${version} — requires >= ${MIN_NODE_VERSION}`, `Install Node.js ${MIN_NODE_VERSION} or newer (https://nodejs.org)`);
     }
   } catch {
-    fail(report, 'node', 'Node.js version check failed', `Install Node.js ${MIN_NODE_MAJOR} or newer (https://nodejs.org)`);
+    fail(report, 'node', 'Node.js version check failed', `Install Node.js ${MIN_NODE_VERSION} or newer (https://nodejs.org)`);
   }
 }
 

@@ -49,6 +49,7 @@ import { detectCodingAgents, pluginInstallSteps, runningCodingAgents, type Codin
 import { installedDocsDir, refreshAgentsMdDocsDir } from './agents-md.js';
 import { appIdProblem, appIdWarning, type AppIdPlatform } from './app-id.js';
 import { appPresence, buildFirstStep, type AppPresenceDeps } from './app-presence.js';
+import { MIN_NODE_VERSION, isSupportedNodeVersion } from './node-runtime.js';
 
 const DIM = '\x1b[2m';
 const BOLD = '\x1b[1m';
@@ -82,8 +83,7 @@ function displayEnvironment(env: EnvScan, expo: ExpoProject | undefined): void {
   const fail = (msg: string): string => `  ${RED}✗${RESET} ${msg}`;
   const lines: string[] = [];
 
-  const major = parseInt(env.nodeVersion.split('.')[0], 10);
-  lines.push(major >= 22 ? ok(`Node.js ${env.nodeVersion}`) : fail(`Node.js ${env.nodeVersion} (requires >= 22)`));
+  lines.push(isSupportedNodeVersion(env.nodeVersion) ? ok(`Node.js ${env.nodeVersion}`) : fail(`Node.js ${env.nodeVersion} (requires >= ${MIN_NODE_VERSION})`));
   if (env.rosettaWarning) lines.push(warn(env.rosettaWarning));
   lines.push(env.daemonBin ? ok('Tapsmith daemon') : fail('Tapsmith daemon not found'));
 

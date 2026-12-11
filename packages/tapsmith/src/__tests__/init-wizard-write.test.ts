@@ -28,7 +28,7 @@ vi.mock('enquirer', () => ({
 }));
 
 const env: EnvScan = {
-  nodeVersion: '22.0.0',
+  nodeVersion: '22.12.0',
   rosettaWarning: undefined,
   daemonBin: undefined,
   agentApk: false,

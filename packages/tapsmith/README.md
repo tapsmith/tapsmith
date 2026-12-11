@@ -48,7 +48,7 @@ iOS alike.
 
 ## Quick start
 
-Tapsmith needs **Node.js 22 or newer**.
+Tapsmith needs **Node.js 22.12 or newer**.
 
 ```bash
 npm install -D tapsmith    # or: yarn add -D tapsmith / pnpm add -D tapsmith
@@ -71,7 +71,7 @@ Plug'n'Play each need one setting first: see [Package manager notes](https://tap
 
 |             | Android                        | iOS                                          |
 | ----------- | ------------------------------ | -------------------------------------------- |
-| **Host**    | macOS or Linux, Node.js 22+    | macOS, Node.js 22+                           |
+| **Host**    | macOS or Linux, Node.js 22.12+    | macOS, Node.js 22.12+                           |
 | **Tooling** | ADB on your `PATH`             | Xcode 15+                                    |
 | **Devices** | Emulator or device, API 26+    | Simulator or [physical device](https://tapsmith.dev/platform/ios-physical-devices/), iOS 17+ |
 
