@@ -11,9 +11,10 @@ import { HOOKS_MARKER_PREFIX } from '../../hooks-marker.js';
 //   and dictation row). An input accessory toolbar above the keyboard is the
 //   app's, and matches.
 // - Android: the windows the agent marks `tapsmith-non-app="true"` — the
-//   input method, and System UI's bars (the status and navigation bars:
-//   bar-shaped System UI windows neither focused nor active; a pulled-down
-//   notification shade and a heads-up notification match).
+//   input method, System UI's bars (the status and navigation bars:
+//   bar-shaped System UI windows neither focused nor active), and a heads-up
+//   notification (System UI's notification window while not pulled down,
+//   PILOT-1632). A pulled-down notification shade matches.
 // - Both: the @tapsmith/react-native hooks marker, which exists only for
 //   Tapsmith to read from the dump.
 //

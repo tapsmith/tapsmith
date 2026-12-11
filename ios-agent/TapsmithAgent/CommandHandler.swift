@@ -1078,6 +1078,12 @@ class CommandHandler {
                 try swipeAcross(frame, what: "Opening the notification")
                 if !SpringBoardNotifications.waitForList(open: false, timeout: SpringBoardNotifications.openTimeout) {
                     try swipeAcross(frame, what: "Opening the notification")
+                    guard SpringBoardNotifications.waitForList(open: false, timeout: SpringBoardNotifications.openTimeout) else {
+                        throw AgentError.actionFailed(
+                            "The notification did not open: Notification Center is still showing after two swipes across it. " +
+                                "SpringBoard took them as short drags (a heavily loaded machine can do this); try the tap again."
+                        )
+                    }
                 }
             } else {
                 try touchScreen(at: CGPoint(x: frame.midX, y: frame.midY), what: "Tapping the notification")
