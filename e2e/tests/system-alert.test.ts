@@ -69,6 +69,24 @@ describe("device.systemAlert()", () => {
     await expect(permissionsScreen.notificationStatus).toHaveText("granted")
   })
 
+  test("answers an alert tapped the moment it comes up, while it is still animating in", async ({ device, permissionsScreen }) => {
+    // PILOT-1635: SpringBoard ignores touches until its alert has finished
+    // presenting, and the alert's buttons are in the tree, at their final
+    // place, from the start. A tap made straight away was dropped, and tap()
+    // still reported success.
+    test.skip(device.platform !== "ios", "SpringBoard's alert presentation is iOS's")
+    // A clear resets the app's privacy permissions, so iOS asks about location again.
+    await device.clearAppData(PKG)
+    await device.launchApp(PKG)
+    await permissionsScreen.open()
+    await permissionsScreen.requestLocationButton.tap()
+
+    // No wait for the alert to settle: the tap is the next command.
+    await device.systemAlert().getByRole("button", { name: "Allow While Using App", exact: true }).tap()
+
+    await expect(permissionsScreen.locationStatus).toHaveText("granted")
+  })
+
   test("matches nothing when no system alert is up, and leaves the app's locators alone", async ({ device, permissionsScreen }) => {
     await permissionsScreen.open()
     const alert = device.systemAlert()

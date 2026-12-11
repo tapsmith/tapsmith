@@ -1069,7 +1069,6 @@ class CommandHandler {
                 ? "The notification's element has gone stale: it left the screen before it was tapped"
                 : "The system alert's element has gone stale: the alert closed before it was tapped"
         )
-        let failure: Error?
         if scope == .notifications {
             // A notification is touched where it was found, through the
             // agent's synthesized touch with a hold: on iOS 26 XCTest's own
@@ -1105,30 +1104,102 @@ class CommandHandler {
             }
             touchBarrier()
             return
-        } else if let element = try? finder.getElement(elementId) {
+        }
+        try tapSystemAlert(finder, elementId: elementId, timeoutMs: actionTimeoutMs(params), stale: stale)
+    }
+
+    /// Tap a system alert's element (`elementId`, from `finder`) so the alert
+    /// takes it (SystemAlertTap, PILOT-1635): once its picture holds still,
+    /// then again while the alert has not answered, within the action's
+    /// budget. Throws when the alert took none of the taps: a tap
+    /// SpringBoard dropped must not read as success.
+    private func tapSystemAlert(_ finder: SnapshotElementFinder, elementId: String, timeoutMs: Int64, stale: Error) throws {
+        let start = Date()
+        let deadline = SystemAlertTap.deadline(start: start, timeoutMs: timeoutMs, readDeadline: commandReadDeadline)
+        guard let before = readSpringBoardAlert() else { throw stale }
+        var taps = 0
+        while true {
+            waitForSystemAlertToHoldStill(finder, until: min(deadline, Date().addingTimeInterval(SystemAlertTap.settleCap)))
+            if taps > 0 {
+                // Read again after settling: an alert whose dismissal was
+                // slow to show has answered after all, and is not tapped twice.
+                guard !SystemAlertTap.answered(before: before, now: readSpringBoardAlert()) else { break }
+            }
+            guard try tapSystemAlertOnce(finder, elementId: elementId, stale: stale, firstTap: taps == 0) else { break }
+            taps += 1
+            if waitForSystemAlertAnswer(before, until: SystemAlertTap.answerWaitEnd(tappedAt: Date(), readDeadline: commandReadDeadline)) {
+                break
+            }
+            guard SystemAlertTap.mayTapAgain(taps: taps, now: Date(), deadline: deadline) else {
+                throw AgentError.actionFailed(
+                    SystemAlertTap.notTakenMessage(before, taps: taps, seconds: Date().timeIntervalSince(start))
+                )
+            }
+            NSLog("[SystemDialog] %@ did not answer tap %d; tapping again", before.description, taps)
+        }
+        touchBarrier()
+    }
+
+    /// One tap on the alert's element: its live element when it is bound to
+    /// one, else the frame it was found at (`first()`, `nth()`, a role with
+    /// no name), as an app element's is, while the alert is up. False when
+    /// the element has gone on a later tap (the alert answered an earlier
+    /// one after all); on the first tap that is `stale`.
+    private func tapSystemAlertOnce(_ finder: SnapshotElementFinder, elementId: String, stale: Error, firstTap: Bool) throws -> Bool {
+        let gone: () throws -> Bool = {
+            if firstTap { throw stale }
+            return false
+        }
+        let failure: Error?
+        if let element = try? finder.getElement(elementId) {
             var exists = false
             _ = ObjCExceptionCatcher.catchException { exists = element.exists }
-            guard exists else { throw stale }
+            guard exists else { return try gone() }
             failure = ObjCExceptionCatcher.catchException { element.tap() }
         } else if let frame = finder.foundFrame(elementId), !frame.isEmpty, let root = finder.scopedRootElement() {
-            // Found by its place (`first()`, `nth()`, a role with no name):
-            // no live element is bound to it, so the touch goes to the frame
-            // it was found at, as an app element's does, while its root is up.
             var up = false
             _ = ObjCExceptionCatcher.catchException { up = root.exists }
-            guard up else { throw stale }
+            guard up else { return try gone() }
             failure = ObjCExceptionCatcher.catchException {
                 root.coordinate(withNormalizedOffset: .zero)
                     .withOffset(CGVector(dx: frame.midX - root.frame.minX, dy: frame.midY - root.frame.minY))
                     .tap()
             }
         } else {
-            throw stale
+            return try gone()
         }
         if let failure {
-            throw AgentError.actionFailed("Tapping \(scope.elements.replacingOccurrences(of: "elements", with: "element")) failed: \(failure.localizedDescription)")
+            throw AgentError.actionFailed("Tapping a system alert's element failed: \(failure.localizedDescription)")
         }
-        touchBarrier()
+        return true
+    }
+
+    /// Wait, until `end`, for two pictures of the alert in a row to be alike
+    /// (SystemAlertTap.StillImage): SpringBoard takes no touch while it
+    /// animates in. Gives up at `end` without an error; the answer check
+    /// covers a tap made too soon.
+    private func waitForSystemAlertToHoldStill(_ finder: SnapshotElementFinder, until end: Date) {
+        var still = SystemAlertTap.StillImage()
+        repeat {
+            var image: Data?
+            _ = ObjCExceptionCatcher.catchException {
+                guard let root = finder.scopedRootElement(), root.exists else { return }
+                image = root.screenshot().pngRepresentation
+            }
+            // No alert, or no picture of it: nothing to wait for.
+            guard image != nil else { return }
+            if still.holds(after: image) { return }
+            Thread.sleep(forTimeInterval: SystemAlertTap.settleInterval)
+        } while Date() < end
+    }
+
+    /// Whether the alert answered a tap (SystemAlertTap.answered) by `end`.
+    private func waitForSystemAlertAnswer(_ before: SystemAlert, until end: Date) -> Bool {
+        while true {
+            if SystemAlertTap.answered(before: before, now: readSpringBoardAlert()) { return true }
+            if Date().addingTimeInterval(SystemAlertTap.answerPoll) >= end { return false }
+            Thread.sleep(forTimeInterval: SystemAlertTap.answerPoll)
+        }
     }
 
     // MARK: - Element Resolution

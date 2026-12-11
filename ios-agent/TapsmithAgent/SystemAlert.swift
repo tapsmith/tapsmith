@@ -269,3 +269,87 @@ struct LeftoverPromptCheck {
         last = now
     }
 }
+
+/// Answering a system alert by tap (`device.systemAlert()…tap()`, PILOT-1635).
+///
+/// SpringBoard drops every touch on an alert that is still animating in (or
+/// out), and nothing XCTest reports shows it: the alert and its buttons have
+/// their final frames, and are hittable, from the first moment they are in
+/// the tree. Only the alert's picture moves (it fades and scales in, about
+/// 0.3 s, longer on a loaded host). So, as Playwright waits for an element to
+/// be stable before it clicks, the agent taps once two pictures of the alert
+/// in a row are alike (`StillImage`, for up to `settleCap`), then checks that
+/// the alert answered (`answered`), and taps again while it has not, within
+/// the action's budget. A tap the alert never takes is an error, never a
+/// success.
+enum SystemAlertTap {
+    /// How long the agent waits for the alert to hold still before tapping
+    /// anyway: something drawn under its translucent backdrop (a spinner)
+    /// can keep its picture changing, and the answer check still covers it.
+    static let settleCap: TimeInterval = 1.5
+    /// Between two pictures of the alert, on top of the ~70 ms one takes.
+    static let settleInterval: TimeInterval = 0.03
+    /// How long a tap's answer is waited for: an alert takes it at once, and
+    /// leaves the tree when its dismissal ends, a few hundred ms later.
+    static let answerWindow: TimeInterval = 2.0
+    /// Between two reads of the alert while waiting for its answer.
+    static let answerPoll: TimeInterval = 0.1
+    /// Taps at most, so an alert that ignores the button is not pressed for
+    /// the whole budget.
+    static let maxTaps = 3
+    /// The budget when the daemon sent no timeout.
+    static let defaultBudget: TimeInterval = 5
+    /// Left before the daemon's read deadline, to send the answer in.
+    static let replyMargin: TimeInterval = 0.5
+
+    /// Whether a tap reached the alert: it closed, or it changed (a toggle
+    /// such as the location alert's "Precise: On" flips its own label, and
+    /// the next queued alert replaces it).
+    static func answered(before: SystemAlert, now: SystemAlert?) -> Bool {
+        now != before
+    }
+
+    /// When the agent stops tapping: the action's timeout from the start, or
+    /// `defaultBudget`, never past the daemon's read deadline.
+    static func deadline(start: Date, timeoutMs: Int64, readDeadline: Date?) -> Date {
+        let budget = timeoutMs > 0 ? Double(timeoutMs) / 1000 : defaultBudget
+        let end = start.addingTimeInterval(budget)
+        guard let readDeadline else { return end }
+        return min(end, readDeadline.addingTimeInterval(-replyMargin))
+    }
+
+    /// Until when a tap made at `tappedAt` is given to answer: the whole
+    /// `answerWindow` even past the budget, so no tap is ever reported
+    /// unchecked, but not past the daemon's read deadline.
+    static func answerWaitEnd(tappedAt: Date, readDeadline: Date?) -> Date {
+        let end = tappedAt.addingTimeInterval(answerWindow)
+        guard let readDeadline else { return end }
+        return min(end, readDeadline.addingTimeInterval(-0.2))
+    }
+
+    /// Whether to tap again after `taps` taps the alert did not answer.
+    static func mayTapAgain(taps: Int, now: Date, deadline: Date) -> Bool {
+        taps < maxTaps && now < deadline
+    }
+
+    /// The error when the alert took none of the taps.
+    static func notTakenMessage(_ alert: SystemAlert, taps: Int, seconds: TimeInterval) -> String {
+        let count = taps == 1 ? "once" : "\(taps) times"
+        return "Tapped the system alert \(count) over \(String(format: "%.1f", seconds)) s, but it did not respond: " +
+            "\(alert.description) is still up, unchanged. SpringBoard ignores touches on an alert that is still " +
+            "animating in or out, which takes longer on a heavily loaded machine: a longer timeout on the tap " +
+            "gives it more time."
+    }
+
+    /// Whether the alert's picture holds still: the last two pictures alike.
+    /// A picture that could not be taken (nil) never counts.
+    struct StillImage {
+        private var last: Data?
+
+        mutating func holds(after image: Data?) -> Bool {
+            defer { last = image }
+            guard let image, let last else { return false }
+            return image == last
+        }
+    }
+}

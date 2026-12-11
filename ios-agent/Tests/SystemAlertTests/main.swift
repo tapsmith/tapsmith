@@ -211,6 +211,66 @@ do {
 expect("one check cancels a few stacked leftover prompts, not an unbounded number",
        SystemAlert.maxLeftoverPromptsPerCheck == 3)
 
+// Answering an alert by tap (PILOT-1635): SpringBoard drops a touch while the
+// alert is still animating in, so the agent taps once its picture holds
+// still, checks that the alert answered, and taps again if it did not.
+do {
+    let location = SystemAlert(title: "Allow “Tapsmith Bench” to use your location?",
+                               buttons: ["Precise: On", "Allow Once", "Allow While Using App", "Don’t Allow"])
+    expect("an alert that closed answered the tap", SystemAlertTap.answered(before: location, now: nil))
+    expect("so did one that changed (a toggle such as Precise flips its own label)",
+           SystemAlertTap.answered(
+               before: location,
+               now: SystemAlert(title: location.title,
+                                buttons: ["Precise: Off", "Allow Once", "Allow While Using App", "Don’t Allow"])))
+    expect("and one replaced by the next alert",
+           SystemAlertTap.answered(before: location,
+                                   now: SystemAlert(title: "“Tapsmith Bench” Would Like to Send You Notifications",
+                                                    buttons: ["Don’t Allow", "Allow"])))
+    expect("the same alert, unchanged, did not take it", !SystemAlertTap.answered(before: location, now: location))
+
+    var still = SystemAlertTap.StillImage()
+    let a = Data([1, 2, 3]), b = Data([1, 2, 4])
+    expect("one picture says nothing about motion", !still.holds(after: a))
+    expect("a picture unlike the last is still moving", !still.holds(after: b))
+    expect("two alike in a row hold still", still.holds(after: b))
+    expect("and a change after that is motion again", !still.holds(after: a))
+    var unread = SystemAlertTap.StillImage()
+    expect("a picture that could not be taken never holds still", !unread.holds(after: nil) && !unread.holds(after: nil))
+
+    let start = Date(timeIntervalSince1970: 1000)
+    expect("the budget is the action's timeout",
+           SystemAlertTap.deadline(start: start, timeoutMs: 8000, readDeadline: nil) == start.addingTimeInterval(8))
+    expect("or a default when the daemon sent none",
+           SystemAlertTap.deadline(start: start, timeoutMs: 0, readDeadline: nil)
+               == start.addingTimeInterval(SystemAlertTap.defaultBudget))
+    expect("never past the daemon's read deadline, less a margin to answer in",
+           SystemAlertTap.deadline(start: start, timeoutMs: 30000, readDeadline: start.addingTimeInterval(10))
+               == start.addingTimeInterval(10 - SystemAlertTap.replyMargin))
+
+    let end = start.addingTimeInterval(5)
+    expect("an unanswered tap is tried again within the budget",
+           SystemAlertTap.mayTapAgain(taps: 1, now: start.addingTimeInterval(2), deadline: end))
+    expect("not past it", !SystemAlertTap.mayTapAgain(taps: 1, now: end, deadline: end))
+    expect("and at most a few times, so an alert that ignores the button is not pressed forever",
+           !SystemAlertTap.mayTapAgain(taps: SystemAlertTap.maxTaps, now: start, deadline: end))
+    expect("the first tap's answer is waited for in full even near the end of the budget",
+           SystemAlertTap.answerWaitEnd(tappedAt: end, readDeadline: nil)
+               == end.addingTimeInterval(SystemAlertTap.answerWindow))
+    expect("but not past the daemon's read deadline",
+           SystemAlertTap.answerWaitEnd(tappedAt: start, readDeadline: start.addingTimeInterval(1))
+               == start.addingTimeInterval(1 - 0.2))
+
+    expect("a tap the alert never took is an error naming the alert and the cause",
+           SystemAlertTap.notTakenMessage(location, taps: 3, seconds: 6.4) ==
+               "Tapped the system alert 3 times over 6.4 s, but it did not respond: \(location.description) " +
+               "is still up, unchanged. SpringBoard ignores touches on an alert that is still animating in or out, " +
+               "which takes longer on a heavily loaded machine: a longer timeout on the tap gives it more time.")
+    expect("one tap reads in the singular",
+           SystemAlertTap.notTakenMessage(location, taps: 1, seconds: 2).hasPrefix(
+               "Tapped the system alert once over 2.0 s, but it did not respond"))
+}
+
 if failures > 0 {
     print("\(failures) failure(s)")
     exit(1)
