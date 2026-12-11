@@ -1323,6 +1323,12 @@ export class TapsmithGrpcClient {
     });
   }
 
+  async closeNotifications(): Promise<ActionResponse> {
+    return this.call<ActionResponse>('closeNotifications', {
+      requestId: requestId(),
+    });
+  }
+
   async openQuickSettings(): Promise<ActionResponse> {
     return this.call<ActionResponse>('openQuickSettings', {
       requestId: requestId(),

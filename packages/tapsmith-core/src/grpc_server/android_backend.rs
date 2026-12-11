@@ -263,14 +263,14 @@ impl DeviceBackend for AndroidBackend<'_> {
 
     async fn take_system_dialog_events(
         &self,
-        _answer_leftover_alerts: bool,
+        answer_leftover_alerts: bool,
     ) -> Result<Vec<proto::SystemDialogEvent>, Status> {
-        // The Android agent answers its dialogs as they come up; there is no
-        // leftover to answer at a boundary.
+        // The Android agent answers its dialogs as they come up; at a
+        // boundary it closes a notification shade a test left pulled down.
         let result = self
             .svc
             .send_agent_command(&AgentCommand::TakeSystemDialogEvents {
-                answer_leftover_alerts: false,
+                answer_leftover_alerts,
             })
             .await?;
         if !result.success {
@@ -306,6 +306,12 @@ impl DeviceBackend for AndroidBackend<'_> {
     async fn open_notifications(&self, request_id: String) -> ActionResult {
         self.svc
             .adb_action(request_id, "cmd statusbar expand-notifications")
+            .await
+    }
+
+    async fn close_notifications(&self, request_id: String) -> ActionResult {
+        self.svc
+            .adb_action(request_id, "cmd statusbar collapse")
             .await
     }
 

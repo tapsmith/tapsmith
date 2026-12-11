@@ -150,6 +150,7 @@ const DEVICE_CALLS: Record<string, Param[]> = {
   wake: [],
   unlock: [],
   openNotifications: [],
+  closeNotifications: [],
   openQuickSettings: [],
 };
 

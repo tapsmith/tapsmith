@@ -195,6 +195,40 @@ On iOS, a system alert's elements can be found, read and tapped. Other actions o
 
 Tapsmith answers an alert still up when a test ends, and before each app reset (see [Debugging](debugging.md#a-system-alert-is-covering-the-app-ios)). An alert raised during a test is the test's to answer.
 
+### `device.notifications(): LocatorScope`
+
+Locators for the system's notifications: a banner on screen now, and the notification list once [`device.openNotifications()`](api-reference.md#deviceopennotifications-promisevoid) has opened it. The same call finds and taps a notification on iOS and Android:
+
+```typescript
+await device.sendPush({ title: "New message from Ada", data: { url: "/chat/ada" } });
+const banner = device.notifications().getByText("New message from Ada");
+await expect(banner).toBeVisible(); // waits for the banner
+await banner.tap();                 // opens the app, as a user's tap does
+await expect(device.getByRole("heading", { name: "Ada" })).toBeVisible();
+```
+
+What it searches:
+
+- **iOS** (simulator and physical device): SpringBoard's notification banner, and Notification Center while it is open (on a locked device, the lock screen's notifications). The app's own locators cannot see either.
+- **Android**: System UI's heads-up notification, and the notification shade while it is pulled down (with the quick settings at its top). The app's own locators do not match a heads-up notification, so a banner that repeats text the app shows never makes an app locator ambiguous. They do match the shade once it is pulled down.
+
+It has the same getters as [`device.systemAlert()`](#devicesystemalert-locatorscope), and they auto-wait the same way. When no banner is up and the list is closed, its locators match nothing: `count()` is 0 and `isVisible()` is false.
+
+Banners don't stay:
+
+- An **iOS** banner goes away after about 5 seconds. Tap it straight after waiting for it. To find a notification whose banner has gone, open Notification Center:
+
+  ```typescript
+  await device.openNotifications();
+  await device.notifications().getByText("Order shipped").tap();
+  ```
+
+- On **Android**, a notification pops up as a heads-up notification only when its channel is of high importance (and the app may post it: Android 13+ needs the `POST_NOTIFICATIONS` permission). Other notifications go straight to the shade: open it with `device.openNotifications()`. With `device.sendPush()`, pass `android: { channelId }` to post on a channel the app created with high importance.
+
+Notifications from one app can be grouped into a stack: tapping a stack expands it instead of opening the app. A notification's text is matched as shown: on iOS its title and body are separate texts, so `getByText()` matches either.
+
+On iOS, `tap()` on a notification in Notification Center swipes it to the right, which opens it: Notification Center takes a plain tap on a notification only as a hint to swipe it. A banner is tapped. If a test ends with the notification list still open (Notification Center on iOS; on Android the pulled-down shade or quick settings), Tapsmith closes it before the next test. On iOS, a notification's elements can be found, read and tapped. Other actions on them (typing, `longPress()`, `doubleTap()`, swipes, `scroll()`, `scrollIntoView()`, `dragTo()`, element screenshots) fail with an error saying so. A trace step that acted on a notification shows its nodes in the step's hierarchy, after the app's.
+
 ### Strict mode
 
 Like Playwright, Tapsmith locators are **strict**: a locator used for an action, single-element query, or assertion must resolve to exactly one element. When it resolves to more than one, the operation throws a `StrictModeViolationError` immediately (it does not keep auto-waiting) listing every match with a suggested unambiguous locator. The device agent checks each suggestion before it is listed: a match is listed with the first one that resolves to that element alone, or with none when nothing does (if the agent doesn't answer within two seconds, the suggestions are listed unchecked):
@@ -755,12 +789,23 @@ Press the home button. Convenience method equivalent to `device.pressKey("HOME")
 await device.pressHome();
 ```
 
-### `device.openNotifications(): Promise<void>` *(Android only)*
+### `device.openNotifications(): Promise<void>`
 
-Pull down the notification shade. On iOS it does nothing.
+Open the notification list: pull down the notification shade on Android, or open Notification Center on iOS (a swipe down from the top-left corner of the screen, simulator and physical device). On iOS it first lets a banner at the top of the screen go (a banner takes the swipe, so this can add up to about 7 seconds, and more on a loaded machine), then waits for Notification Center to open, and does nothing when it is already open. On Android it returns once the shade is told to open, which can still be sliding down: find a notification in it with an auto-waiting locator of [`device.notifications()`](api-reference.md#devicenotifications-locatorscope) (an action or an `expect`), not a one-off `isVisible()` or `count()`. Tapping a notification opens its app and closes the list.
 
 ```typescript
 await device.openNotifications();
+await device.notifications().getByText("Order shipped").tap();
+```
+
+### `device.closeNotifications(): Promise<void>`
+
+Close the notification list `openNotifications()` opened (on Android, also the quick settings panel), back to what was under it. Does nothing when it is not open. On iOS it waits for Notification Center to close; on Android it returns once the shade is told to close.
+
+```typescript
+await device.openNotifications();
+await expect(device.notifications().getByText("Order shipped")).toBeVisible();
+await device.closeNotifications();
 ```
 
 ### `device.openQuickSettings(): Promise<void>` *(Android only)*

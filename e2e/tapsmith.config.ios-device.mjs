@@ -44,7 +44,7 @@ export default defineConfig({
     {
       name: "default",
       testMatch: ["**/*.test.ts"],
-      testIgnore: ["**/multi-device/**", "**/app-state.test.ts", "**/auth-gate.test.ts", "**/*.android.test.ts", "**/push-notifications.test.ts"],
+      testIgnore: ["**/multi-device/**", "**/app-state.test.ts", "**/auth-gate.test.ts", "**/*.android.test.ts", "**/push-notifications.test.ts", "**/notifications.test.ts"],
     },
     {
       name: "authenticated",

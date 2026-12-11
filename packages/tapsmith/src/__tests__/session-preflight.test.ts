@@ -3342,8 +3342,9 @@ describe('collectAnsweredSystemDialogs (PILOT-977)', () => {
     const [deadline, options] = vi.mocked(ctx.client.takeSystemDialogEvents).mock.calls[0] as unknown as [number, unknown];
     expect(deadline).toBeGreaterThan(0);
     expect(deadline).toBeLessThanOrEqual(5_000);
-    // Its agent answers dialogs as they come up: nothing is left over.
-    expect(options).toEqual({ answerLeftoverAlerts: false });
+    // Its agent answers dialogs as they come up; at a boundary it also
+    // closes a notification shade a test left pulled down (PILOT-1632).
+    expect(options).toEqual({ answerLeftoverAlerts: true });
   });
 
   describe('on iOS, an alert still up at the boundary is a leftover', () => {

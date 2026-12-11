@@ -751,6 +751,16 @@ class ActionExecutor {
         switch key.lowercased() {
         case "home":
             XCUIDevice.shared.press(.home)
+            // Until XCTest reports the app out of the front, reading it may
+            // snapshot a suspended app (CommandHandler.appIsInFront,
+            // PILOT-1632): wait for that, briefly.
+            let left = Date(timeIntervalSinceNow: 3)
+            while Date() < left {
+                var state = XCUIApplication.State.runningForeground
+                _ = ObjCExceptionCatcher.catchException { state = self.app.state }
+                if state != .runningForeground { break }
+                Thread.sleep(forTimeInterval: 0.1)
+            }
         case "volume_up", "volume_down":
             // Volume buttons are not available in the iOS Simulator.
             // On a real device this could use XCUIDevice.shared.press(.volumeUp/.volumeDown)

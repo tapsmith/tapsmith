@@ -85,11 +85,11 @@ const NATIVE_GETTERS: Record<string, Param[]> = {
   locator: [{ type: { options: { id: 'string', xpath: 'string', className: 'string' }, atLeastOne: true } }],
 };
 
-/** `device.systemAlert()`: the scope of the system's alert. */
-const SYSTEM_ALERT = 'systemAlert';
+/** `device.systemAlert()` and `device.notifications()`: the scopes of the system's alert and notifications. */
+const SCOPES = new Set(['systemAlert', 'notifications']);
 
-/** What a locator may call on `device`: its getters, and the system alert's scope. */
-const DEVICE_METHODS: Record<string, Param[]> = { ...NATIVE_GETTERS, [SYSTEM_ALERT]: [] };
+/** What a locator may call on `device`: its getters, and its scopes. */
+const DEVICE_METHODS: Record<string, Param[]> = { ...NATIVE_GETTERS, systemAlert: [], notifications: [] };
 
 const POSITIONS: Record<string, Param[]> = {
   first: [],
@@ -126,6 +126,7 @@ const ACTIONS = new Set([
 const EXAMPLE = 'Write a locator as in a test: device.getByRole("button", { name: "Login" }), '
   + 'device.getByText(), getByDescription(), getByPlaceholder(), getByLabel(), getByTestId(), '
   + 'device.systemAlert().getByRole("button", { name: "Allow", exact: true }) for a system alert, '
+  + 'device.notifications().getByText() for a notification, '
   + 'or webview.getByText() and friends, chained as in a test';
 
 class LocatorError extends Error {
@@ -156,7 +157,7 @@ function fail(ctx: Pick<Context, 'source' | 'noun'>, reason: string, at?: { star
 export type Built =
   | { kind: 'device' }
   | { kind: 'webviewRoot' }
-  /** `device.systemAlert()`: a scope whose getters build native locators. */
+  /** `device.systemAlert()` or `device.notifications()`: a scope whose getters build native locators. */
   | { kind: 'systemAlertRoot'; scope: LocatorScope }
   | { kind: 'native'; handle: ElementHandle }
   | { kind: 'webview'; locator: WebViewLocator };
@@ -348,10 +349,10 @@ function call(target: Built, method: string, node: CallExpression, ctx: Context)
   }
 
   const args = buildArgs(node.arguments, params, method, ctx, node);
-  if (target.kind === 'device' && method === SYSTEM_ALERT) {
+  if (target.kind === 'device' && SCOPES.has(method)) {
     if (ctx.dry) return { kind: 'systemAlertRoot', scope: undefined as unknown as LocatorScope };
     if (!ctx.device) throw new Error('internal: a locator was built with no device');
-    return { kind: 'systemAlertRoot', scope: ctx.device.systemAlert() };
+    return { kind: 'systemAlertRoot', scope: method === 'notifications' ? ctx.device.notifications() : ctx.device.systemAlert() };
   }
   if (ctx.dry) {
     const kind = target.kind === 'device' || target.kind === 'native' || target.kind === 'systemAlertRoot' ? 'native' : 'webview';

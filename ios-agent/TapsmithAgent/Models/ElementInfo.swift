@@ -35,6 +35,9 @@ struct ElementSelector {
     /// Whether the selector searches the system alert rather than the app.
     var searchesSystemAlert: Bool { scope == SystemAlertScope.name }
 
+    /// The SpringBoard place the selector searches instead of the app, if any.
+    var springBoardScope: SpringBoardScope? { SpringBoardScope.named(scope) }
+
     /// Whether a role selector filters by name, as a string or a RegExp.
     var hasNameFilter: Bool { name != nil || nameRegex != nil }
 

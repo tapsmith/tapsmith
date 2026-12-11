@@ -54,6 +54,7 @@ import {
   systemAlertHint,
   systemAlertScopeMissHint,
   systemAlertApostropheNote,
+  notificationsScopeMissHint,
   withinBudget,
 } from './locator-miss-hint.js';
 import { ANDROID_EDIT_TEXT_CLASSES, elementAccessibleName } from './accessible-name.js';
@@ -1854,9 +1855,11 @@ export class ElementHandle {
    * windows like any other and keep them.
    */
   _refuseOnIosSystemAlert(method: string): void {
-    if (this._selector.scope !== 'systemAlert' || this._options.platform !== 'ios') return;
+    const scope = this._selector.scope;
+    if (!scope || this._options.platform !== 'ios') return;
+    const what = scope === 'notifications' ? 'a notification\'s elements (device.notifications())' : 'a system alert\'s elements (device.systemAlert())';
     throw new Error(
-      `${method} does not work on a system alert's elements (device.systemAlert()) on iOS: ` +
+      `${method} does not work on ${what} on iOS: ` +
         'they can be found, read and asserted on, and tapped with tap().',
     );
   }
@@ -1900,6 +1903,10 @@ export class ElementHandle {
     // app's hints (near misses, the picker, an alert covering it) do not apply.
     if (this._selector.scope === 'systemAlert' && !this._options.andHandle && !this._options.orHandle) {
       return `. ${await systemAlertScopeMissHint(this._client, this._options.platform, signal, Math.min(SYSTEM_ALERT_BUDGET_MS, budgetMs))}${systemAlertApostropheNote(this._selector)}`;
+    }
+    // A device.notifications() locator searched the system's notifications.
+    if (this._selector.scope === 'notifications' && !this._options.andHandle && !this._options.orHandle) {
+      return `. ${notificationsScopeMissHint(this._options.platform)}`;
     }
     // On iOS a SpringBoard alert hides the whole app from locators, so the
     // miss may be the alert's, whatever the locator. One call after the

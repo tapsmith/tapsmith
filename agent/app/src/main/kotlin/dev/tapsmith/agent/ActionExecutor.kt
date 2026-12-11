@@ -774,7 +774,15 @@ class ActionExecutor(
             val wr = Rect()
             window.getBoundsInScreen(wr)
             val windowBox = HierarchyAttributes.Box(wr.left, wr.top, wr.right, wr.bottom)
-            if (NonAppNodes.excludesWindow(window.type, window.isFocused, window.isActive, windowBox, displayWidth, displayHeight) {
+            if (NonAppNodes.excludesWindow(
+                    window.type,
+                    window.isFocused,
+                    window.isActive,
+                    windowBox,
+                    displayWidth,
+                    displayHeight,
+                    { ElementFinder.holdsNotificationStack(root) },
+                ) {
                     root.packageName
                 }
             ) {

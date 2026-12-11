@@ -25,7 +25,8 @@ class NonAppNodesTest {
         packageName: String? = systemUi,
         displayWidth: Int = 1080,
         displayHeight: Int = 2400,
-    ) = NonAppNodes.excludesWindow(type, focused, active, bounds, displayWidth, displayHeight) { packageName }
+        holdsNotifications: Boolean = false,
+    ) = NonAppNodes.excludesWindow(type, focused, active, bounds, displayWidth, displayHeight, { holdsNotifications }) { packageName }
 
     @Test
     fun `the input method window never matches, focused or not`() {
@@ -49,10 +50,84 @@ class NonAppNodesTest {
         assertEquals(false, excludes(AccessibilityWindowInfo.TYPE_SYSTEM, fullScreen, active = true))
     }
 
+    // The notification shade's window cut to a heads-up notification, as
+    // measured on API 36 (PILOT-864): bar-shaped upright, not when turned.
+    private val headsUp = Box(42, 0, 1038, 375)
+
     @Test
-    fun `a heads-up notification (System UI, unfocused, not a bar) matches`() {
+    fun `a heads-up notification never matches an app locator, upright or turned`() {
+        assertEquals(true, excludes(AccessibilityWindowInfo.TYPE_SYSTEM, headsUp, holdsNotifications = true))
+        assertEquals(
+            true,
+            excludes(
+                AccessibilityWindowInfo.TYPE_SYSTEM,
+                Box(600, 0, 1800, 500),
+                displayWidth = 2400,
+                displayHeight = 1080,
+                holdsNotifications = true,
+            ),
+        )
+        // Pulled down, the shade is focused and active, and matches.
+        assertEquals(
+            false,
+            excludes(AccessibilityWindowInfo.TYPE_SYSTEM, fullScreen, focused = true, active = true, holdsNotifications = true),
+        )
+        // Another package's window is not System UI's.
+        assertEquals(
+            false,
+            excludes(AccessibilityWindowInfo.TYPE_SYSTEM, fullScreen, packageName = "com.example.app", holdsNotifications = true),
+        )
+    }
+
+    @Test
+    fun `a System UI window that is neither a bar nor notifications matches`() {
         assertEquals(false, excludes(AccessibilityWindowInfo.TYPE_SYSTEM, fullScreen))
         assertEquals(false, excludes(AccessibilityWindowInfo.TYPE_SYSTEM, Box(0, 63, 1080, 700)))
+    }
+
+    // device.notifications() (PILOT-1632): which windows its locators search.
+    private fun notificationsWindow(
+        holdsNotifications: Boolean,
+        focused: Boolean = false,
+        active: Boolean = false,
+        type: Int = AccessibilityWindowInfo.TYPE_SYSTEM,
+        packageName: String? = systemUi,
+    ) = NonAppNodes.isNotificationsWindow(type, focused, active, { holdsNotifications }) { packageName }
+
+    @Test
+    fun `notifications search System UI's notification window, pulled down or showing a heads-up notification`() {
+        assertEquals(true, notificationsWindow(holdsNotifications = true))
+        assertEquals(true, notificationsWindow(holdsNotifications = true, focused = true, active = true))
+        // Pulled down: the quick settings panel too.
+        assertEquals(true, notificationsWindow(holdsNotifications = false, focused = true, active = true))
+        // The status and navigation bars.
+        assertEquals(false, notificationsWindow(holdsNotifications = false))
+    }
+
+    @Test
+    fun `the shade is pulled down when System UI's notification window has focus`() {
+        val shade = { focused: Boolean, active: Boolean, holds: Boolean, pkg: String? ->
+            NonAppNodes.isPulledDownShade(AccessibilityWindowInfo.TYPE_SYSTEM, focused, active, { holds }) { pkg }
+        }
+        assertEquals(true, shade(true, true, true, systemUi))
+        assertEquals(true, shade(false, true, true, systemUi))
+        // A heads-up notification: the same window, not focused.
+        assertEquals(false, shade(false, false, true, systemUi))
+        // A focused System UI dialog with no notification list (the power menu).
+        assertEquals(false, shade(true, true, false, systemUi))
+        assertEquals(false, shade(true, true, true, "com.example.app"))
+        assertEquals(
+            false,
+            NonAppNodes.isPulledDownShade(AccessibilityWindowInfo.TYPE_APPLICATION, true, true, { true }) { systemUi },
+        )
+    }
+
+    @Test
+    fun `notifications never search the app, another package, or the keyboard`() {
+        assertEquals(false, notificationsWindow(true, packageName = "com.example.app"))
+        assertEquals(false, notificationsWindow(true, packageName = null))
+        assertEquals(false, notificationsWindow(true, focused = true, type = AccessibilityWindowInfo.TYPE_APPLICATION))
+        assertEquals(false, notificationsWindow(true, type = AccessibilityWindowInfo.TYPE_INPUT_METHOD))
     }
 
     @Test
@@ -134,5 +209,74 @@ class NonAppNodesTest {
         assertEquals(true, 3 in search)
         assertEquals(true, 42 in search)
         assertEquals(true, 1 in ElementFinder.searchOnly(emptySet()))
+    }
+
+    // closeShade: a pulled-down shade left by a test (PILOT-1632).
+
+    private fun closeShade(
+        dismissClosesAll: Boolean,
+        openStates: List<Boolean>,
+        cancelled: Boolean = false,
+    ): Pair<Int, Int> {
+        var reads = 0
+        var sent = 0
+        val presses =
+            NonAppNodes.closeShade(
+                dismissClosesAll,
+                isOpen = { openStates.getOrElse(reads++) { openStates.last() } },
+                checkpoint = { if (cancelled) throw CommandCancelledException("cancelled") },
+                press = { sent++ },
+                settle = {},
+            )
+        assertEquals(sent, presses)
+        return presses to reads
+    }
+
+    @Test
+    fun closeShadeSendsNothingWhenTheShadeIsClosed() {
+        assertEquals(0 to 1, closeShade(dismissClosesAll = false, openStates = listOf(false)))
+        assertEquals(0 to 1, closeShade(dismissClosesAll = true, openStates = listOf(false)))
+    }
+
+    @Test
+    fun closeShadeDismissesOnceOnApi31Plus() {
+        assertEquals(1 to 1, closeShade(dismissClosesAll = true, openStates = listOf(true)))
+    }
+
+    @Test
+    fun closeShadePressesBackOnceWhenOneBackClosesIt() {
+        assertEquals(1 to 2, closeShade(dismissClosesAll = false, openStates = listOf(true, false)))
+    }
+
+    @Test
+    fun closeShadePressesBackAgainWhenQuickSettingsWereExpanded() {
+        // The first Back only collapses quick settings; the shade is still down.
+        assertEquals(2 to 3, closeShade(dismissClosesAll = false, openStates = listOf(true, true, false)))
+    }
+
+    @Test
+    fun closeShadeStopsAfterABoundedNumberOfBackPresses() {
+        val (presses, reads) = closeShade(dismissClosesAll = false, openStates = listOf(true))
+        assertEquals(NonAppNodes.MAX_SHADE_BACK_PRESSES, presses)
+        assertEquals(NonAppNodes.MAX_SHADE_BACK_PRESSES, reads)
+    }
+
+    @Test
+    fun closeShadeSendsNothingOnceItsCommandIsCancelled() {
+        for (dismissClosesAll in listOf(true, false)) {
+            var sent = 0
+            try {
+                NonAppNodes.closeShade(
+                    dismissClosesAll,
+                    isOpen = { true },
+                    checkpoint = { throw CommandCancelledException("cancelled") },
+                    press = { sent++ },
+                    settle = {},
+                )
+                throw AssertionError("expected CommandCancelledException")
+            } catch (_: CommandCancelledException) {
+            }
+            assertEquals(0, sent)
+        }
     }
 }

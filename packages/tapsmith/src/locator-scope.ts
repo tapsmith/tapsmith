@@ -1,6 +1,7 @@
 /**
  * Locators that search somewhere other than the app under test:
- * `device.systemAlert()` returns one for the system's alert.
+ * `device.systemAlert()` returns one for the system's alert, and
+ * `device.notifications()` one for the system's notifications.
  *
  * Like Playwright's `frameLocator()`, a scope is not a locator itself: it
  * only builds them. Each getter builds the same ElementHandle the device's
@@ -26,7 +27,7 @@ import {
   type SelectorScope,
 } from './selectors.js';
 
-/** The getBy* methods of a place locators can search: see {@link Device.systemAlert}. */
+/** The getBy* methods of a place locators can search: see {@link Device.systemAlert} and {@link Device.notifications}. */
 export class LocatorScope {
   /** @internal */
   private readonly _build: (selector: Selector) => ElementHandle;

@@ -109,6 +109,31 @@ expect("the refusal names screenshot() for an element screenshot",
 expect("a command with no SDK name keeps its own",
        SystemAlertScope.refusal(method: "touchDown").hasPrefix("touchDown does not work"))
 
+// The locators of `device.notifications()` (PILOT-1632): a scope of their own.
+let notificationsScope = SpringBoardScope.notifications
+expect("a selector scoped to the notifications is theirs, not the alert's",
+       SpringBoardScope.of(["scope": "notifications", "text": "Ada"]) == notificationsScope
+           && !SystemAlertScope.isScoped(["scope": "notifications", "text": "Ada"]))
+expect("so is an element id their finder handed out, and a gesture's nested selector",
+       SpringBoardScope.of(["elementId": notificationsScope.idPrefix + "abc"]) == notificationsScope
+           && SpringBoardScope.of(["selector": ["scope": "notifications", "text": "Ada"]]) == notificationsScope)
+expect("the alert's selectors stay the alert's, and the app's are neither",
+       SpringBoardScope.of(["scope": "systemAlert", "text": "Allow"]) == .systemAlert
+           && SpringBoardScope.of(["text": "Ada"]) == nil
+           && SpringBoardScope.of(["elementId": "abc"]) == nil)
+expect("the two scopes' ids never overlap",
+       !notificationsScope.idPrefix.hasPrefix(SpringBoardScope.systemAlert.idPrefix)
+           && !SpringBoardScope.systemAlert.idPrefix.hasPrefix(notificationsScope.idPrefix))
+expect("nothing on screen reads as no match for the notifications only",
+       notificationsScope.isNone(AgentError.elementNotFound(notificationsScope.noneMessage))
+           && !SystemAlertScope.isNoAlert(AgentError.elementNotFound(notificationsScope.noneMessage))
+           && !notificationsScope.isNone(AgentError.elementNotFound(SystemAlertScope.noAlertMessage)))
+expect("the notifications' refusal names them",
+       notificationsScope.refusal(method: "longPress").hasPrefix("longPress() does not work on a notification's elements (device.notifications())"))
+expect("a selector's scope name finds its scope",
+       SpringBoardScope.named("notifications") == notificationsScope && SpringBoardScope.named(nil) == nil
+           && SpringBoardScope.named("app") == nil)
+
 do {
     var queue = SystemAlertEvents(capacity: 3)
     expect("an empty queue takes nothing", queue.take().isEmpty)

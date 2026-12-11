@@ -718,6 +718,30 @@ export class Device {
     return new LocatorScope((selector) => this._handle(selector), 'systemAlert');
   }
 
+  /**
+   * Locators for the system's notifications: a banner on screen now, and
+   * the notification list once it is open ({@link openNotifications}).
+   * `await device.notifications().getByText("New message from Ada").tap()`
+   * taps a notification on iOS and Android alike.
+   *
+   * - **iOS** (simulator and device): SpringBoard's notification banners and
+   *   Notification Center. The app's own locators cannot see them.
+   * - **Android**: System UI's heads-up notifications and the notification
+   *   shade. The app's own locators do not match a heads-up notification;
+   *   they do match the shade once it is pulled down.
+   *
+   * Locators built here auto-wait like any other, so
+   * `expect(device.notifications().getByText("Order shipped")).toBeVisible()`
+   * waits for the banner. An iOS banner goes away after about 5 seconds:
+   * tap it straight after waiting for it, or open Notification Center to
+   * find one that has gone. On iOS a notification's elements can be tapped
+   * and read; other actions on them (typing, swipes, long presses) are
+   * refused.
+   */
+  notifications(): LocatorScope {
+    return new LocatorScope((selector) => this._handle(selector), 'notifications');
+  }
+
   /** @internal */
   private _handle(selector: Selector): ElementHandle {
     const traceCapture = this._traceCollector ? {
@@ -1360,11 +1384,29 @@ export class Device {
       'Send push failed', { detail: pushDetail(notification) });
   }
 
-  /** Open the notification shade. Does nothing on iOS. @platform android */
+  /**
+   * Open the notification list: the notification shade on Android, and
+   * Notification Center on iOS (a swipe down from the screen's top-left
+   * corner). iOS waits for it to open; Android returns once the shade is
+   * told to open, so read it with auto-waiting locators. Find a
+   * notification in it with {@link notifications}; tapping one closes the
+   * list, or close it with {@link closeNotifications}.
+   */
   async openNotifications(): Promise<void> {
     return this._tracedAction('openNotifications', 'device', undefined,
       () => this._client.openNotifications(),
       'Open notifications failed');
+  }
+
+  /**
+   * Close the notification list {@link openNotifications} opened (Android:
+   * the shade, or the quick settings panel; iOS: Notification Center), back
+   * to the app. Does nothing when it is not open.
+   */
+  async closeNotifications(): Promise<void> {
+    return this._tracedAction('closeNotifications', 'device', undefined,
+      () => this._client.closeNotifications(),
+      'Close notifications failed');
   }
 
   /** Open the quick settings panel. Does nothing on iOS. @platform android */

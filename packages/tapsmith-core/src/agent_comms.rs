@@ -685,6 +685,11 @@ pub enum AgentCommand {
         timeout_ms: Option<u64>,
     },
     HideKeyboard {},
+    /// iOS: open Notification Center (`device.openNotifications()`,
+    /// PILOT-1632). Android opens the shade over adb instead.
+    OpenNotifications {},
+    /// iOS: close Notification Center (`device.closeNotifications()`).
+    CloseNotifications {},
     IsKeyboardShown {},
     /// Whether the touch just made may have done nothing but close the
     /// keyboard (PILOT-1495). Sent only after an iOS answer that said
@@ -696,7 +701,8 @@ pub enum AgentCommand {
     TakeSystemDialogEvents {
         /// First answer any system alert still up, as a leftover: the caller
         /// is at a test boundary (a test has ended, or an app reset is about
-        /// to begin). Only the iOS agent reads it.
+        /// to begin). The Android agent then closes a notification shade a
+        /// test left pulled down (PILOT-1632).
         answer_leftover_alerts: bool,
     },
     /// The SpringBoard alert covering the app, if any (iOS).
@@ -786,6 +792,8 @@ impl AgentCommand {
             AgentCommand::OpenDeepLink { .. } => "openDeepLink",
             AgentCommand::AcceptOpenInAppDialog { .. } => "acceptOpenInAppDialog",
             AgentCommand::HideKeyboard {} => "hideKeyboard",
+            AgentCommand::OpenNotifications {} => "openNotifications",
+            AgentCommand::CloseNotifications {} => "closeNotifications",
             AgentCommand::IsKeyboardShown {} => "isKeyboardShown",
             AgentCommand::KeyboardAfterTouch {} => "keyboardAfterTouch",
             AgentCommand::TakeSystemDialogEvents { .. } => "takeSystemDialogEvents",
@@ -1198,6 +1206,8 @@ impl AgentCommand {
                 ("acceptOpenInAppDialog", p)
             }
             AgentCommand::HideKeyboard {} => ("hideKeyboard", json!({})),
+            AgentCommand::OpenNotifications {} => ("openNotifications", json!({})),
+            AgentCommand::CloseNotifications {} => ("closeNotifications", json!({})),
             AgentCommand::IsKeyboardShown {} => ("isKeyboardShown", json!({})),
             AgentCommand::KeyboardAfterTouch {} => ("keyboardAfterTouch", json!({})),
             AgentCommand::TakeSystemDialogEvents {
