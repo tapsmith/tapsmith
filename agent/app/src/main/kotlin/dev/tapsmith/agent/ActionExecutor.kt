@@ -2,10 +2,12 @@ package dev.tapsmith.agent
 
 import android.app.Instrumentation
 import android.graphics.Rect
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.Direction
 import androidx.test.uiautomator.StaleObjectException
@@ -1085,13 +1087,46 @@ class ActionExecutor(
     }
 
     /**
-     * Send a key press event.
+     * Send a key press event. Enter in a focused single-line text field takes
+     * the field's keyboard action instead ([ImeEnter]; PILOT-527).
      */
     fun pressKey(key: String) {
         val keyCode = resolveKeyCode(key)
+        if (pressEnterInFocusedField(keyCode)) return
         if (!input.pressKey(keyCode)) {
             throw ActionFailedException("Failed to press key: $key")
         }
+    }
+
+    /**
+     * Run the focused text field's keyboard action for Enter when [ImeEnter]
+     * says it applies. False (send the key event) when it does not, or when
+     * the field turns the action down.
+     */
+    private fun pressEnterInFocusedField(keyCode: Int): Boolean {
+        if (Build.VERSION.SDK_INT < ImeEnter.MIN_SDK || keyCode != KeyEvent.KEYCODE_ENTER) return false
+        val node =
+            try {
+                instrumentation.uiAutomation.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            } catch (e: Exception) {
+                Log.w(TAG, "pressKey: could not read the focused element; sending the key", e)
+                null
+            } ?: return false
+        val field =
+            ImeEnter.Field(
+                editable = node.isEditable,
+                multiLine = node.isMultiLine,
+                advertisesImeEnter =
+                    node.actionList.any {
+                        it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
+                    },
+                availableExtraData = node.availableExtraData.orEmpty(),
+            )
+        if (!ImeEnter.applies(keyCode, Build.VERSION.SDK_INT, field)) return false
+        CommandCancellation.checkpoint()
+        val performed = node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+        if (!performed) Log.w(TAG, "pressKey: the focused field refused its keyboard action; sending the key")
+        return performed
     }
 
     private fun parseDirection(direction: String): Direction =
