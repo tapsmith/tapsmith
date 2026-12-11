@@ -1072,7 +1072,13 @@ class CommandHandler {
                 // on a notification only as a hint to swipe it ("Open"
                 // slides in; measured on iOS 26.4, and nothing on 18.5): a
                 // swipe to the right across it opens it, as a user's does.
+                // On a loaded host SpringBoard can take the swipe as a short
+                // drag and only reveal "Open" (QA: 2 in 12 on iOS 26.4): the
+                // list then stays up, so swipe once more.
                 try swipeAcross(frame, what: "Opening the notification")
+                if !SpringBoardNotifications.waitForList(open: false, timeout: SpringBoardNotifications.openTimeout) {
+                    try swipeAcross(frame, what: "Opening the notification")
+                }
             } else {
                 try touchScreen(at: CGPoint(x: frame.midX, y: frame.midY), what: "Tapping the notification")
             }
@@ -4650,6 +4656,8 @@ enum SpringBoardNotifications {
     static let notificationViewId = "NotificationShortLookView"
     /// How long Notification Center may take to open or close after a swipe.
     static let settleTimeout: TimeInterval = 3
+    /// How long a notification swiped open in Notification Center may take to close the list.
+    static let openTimeout: TimeInterval = 2
     /// How long Notification Center's slide takes to come to rest once its window is up.
     static let slideSettle: TimeInterval = 0.6
 

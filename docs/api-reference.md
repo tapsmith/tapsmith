@@ -227,7 +227,7 @@ Banners don't stay:
 
 Notifications from one app can be grouped into a stack: tapping a stack expands it instead of opening the app. A notification's text is matched as shown: on iOS its title and body are separate texts, so `getByText()` matches either.
 
-On iOS, `tap()` on a notification in Notification Center swipes it to the right, which opens it: Notification Center takes a plain tap on a notification only as a hint to swipe it. A banner is tapped. If a test ends with Notification Center still open, Tapsmith closes it before the next test. A notification's elements can be found, read and tapped. Other actions on them (typing, `longPress()`, `doubleTap()`, swipes, `scroll()`, `scrollIntoView()`, `dragTo()`, element screenshots) fail with an error saying so. A trace step that acted on a notification shows its nodes in the step's hierarchy, after the app's.
+On iOS, `tap()` on a notification in Notification Center swipes it to the right, which opens it: Notification Center takes a plain tap on a notification only as a hint to swipe it. A banner is tapped. If a test ends with the notification list still open (Notification Center on iOS; on Android the pulled-down shade or quick settings), Tapsmith closes it before the next test. A notification's elements can be found, read and tapped. Other actions on them (typing, `longPress()`, `doubleTap()`, swipes, `scroll()`, `scrollIntoView()`, `dragTo()`, element screenshots) fail with an error saying so. A trace step that acted on a notification shows its nodes in the step's hierarchy, after the app's.
 
 ### Strict mode
 
@@ -791,7 +791,7 @@ await device.pressHome();
 
 ### `device.openNotifications(): Promise<void>`
 
-Open the notification list: pull down the notification shade on Android, or open Notification Center on iOS (a swipe down from the top-left corner of the screen, simulator and physical device). On iOS it first lets a banner at the top of the screen go (up to about 7 seconds; a banner takes the swipe), then waits for Notification Center to open, and does nothing when it is already open. On Android it returns once the shade is told to open, which can still be sliding down: find a notification in it with an auto-waiting locator of [`device.notifications()`](api-reference.md#devicenotifications-locatorscope) (an action or an `expect`), not a one-off `isVisible()` or `count()`. Tapping a notification opens its app and closes the list.
+Open the notification list: pull down the notification shade on Android, or open Notification Center on iOS (a swipe down from the top-left corner of the screen, simulator and physical device). On iOS it first lets a banner at the top of the screen go (a banner takes the swipe, so this can add up to about 7 seconds, and more on a loaded machine), then waits for Notification Center to open, and does nothing when it is already open. On Android it returns once the shade is told to open, which can still be sliding down: find a notification in it with an auto-waiting locator of [`device.notifications()`](api-reference.md#devicenotifications-locatorscope) (an action or an `expect`), not a one-off `isVisible()` or `count()`. Tapping a notification opens its app and closes the list.
 
 ```typescript
 await device.openNotifications();
