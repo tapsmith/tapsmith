@@ -23,6 +23,7 @@ import type { LocatorScope } from '../locator-scope.js';
 import type { Selector } from '../selectors.js';
 import type { WebViewHandle } from '../webview-handle.js';
 import type { WebViewLocator } from '../webview-locator.js';
+import { tagFailureKind } from '../telemetry.js';
 
 export interface LocatorRoots {
   /** The device `device.…` locators are built on. Building does no I/O. */
@@ -136,6 +137,7 @@ class LocatorError extends Error {
     readonly at: number | undefined,
   ) {
     super(message);
+    tagFailureKind(this, 'locator');
   }
 }
 

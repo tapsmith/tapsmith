@@ -44,6 +44,7 @@ vi.mock('../port-utils.js', async (importOriginal) => ({
 
 const { startDaemon, closeAllClients, ensureConnected, ensurePlatformTarget, getAllDaemonAddresses } = await import('../mcp/connection.js');
 const { mcpDaemonLogPath } = await import('../mcp/port-file.js');
+const { classifySetupFailure } = await import('../telemetry.js');
 const { claimDevice, releaseSessionClaims } = await import('../device-claims.js');
 
 class FakeDaemon extends EventEmitter {
@@ -114,6 +115,8 @@ describe('ensureConnected', () => {
     expect(message).toContain('Error: tapsmith-core refused to start: mitmproxy not found');
     expect(message).toContain(`Daemon log: ${mcpDaemonLogPath()}`);
     expect(message).not.toContain('Is tapsmith-core installed?');
+    // A daemon that would not start is infrastructure for telemetry, as on the CLI (PILOT-1633).
+    expect(classifySetupFailure(err, 'device')).toBe('infrastructure');
   });
 
   // A daemon that answers the readiness probe but not a ping — stale, wedged,

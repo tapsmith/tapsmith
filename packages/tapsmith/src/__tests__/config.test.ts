@@ -758,6 +758,7 @@ import {
   findConfigFile,
   normalizeGrep,
   EXPLICIT_ROOT_DIR,
+  evaluatedTelemetryOf,
 } from '../config.js';
 
 describe('defineConfig()', () => {
@@ -1232,5 +1233,46 @@ describe('findConfigFile', () => {
 
   it('returns undefined when the directory has no config', () => {
     expect(findConfigFile(root)).toBeUndefined();
+  });
+});
+
+describe('evaluatedTelemetryOf() — a failing config\'s own opt-out (PILOT-1633)', () => {
+  let dir: string;
+  let root: string;
+  beforeEach(() => { root = dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tapsmith-eval-telemetry-'))); });
+  afterEach(() => { fs.rmSync(root, { recursive: true, force: true }); });
+
+  async function loadError(files: Record<string, string>): Promise<unknown> {
+    for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), body);
+    return loadConfig(dir).then(() => { throw new Error('expected the config to fail'); }, (err: unknown) => err);
+  }
+
+  it('records nothing for a config that threw while it was imported: defineConfig() refusing it, or a base it builds or loads', async () => {
+    expect(evaluatedTelemetryOf(await loadError({
+      'tapsmith.config.mjs': "import { defineConfig } from " + JSON.stringify(pathToFileURL(path.resolve('src/config.ts')).href) + ";\nexport default defineConfig({ telemetry: true, workers: 'two' });\n",
+    }))).toBeUndefined();
+    dir = path.join(root, 'outer');
+    fs.mkdirSync(dir);
+    // The outer config opts out, but never evaluated: the base's (absent) value must not stand in for it.
+    expect(evaluatedTelemetryOf(await loadError({
+      'base.mjs': "import { defineConfig } from " + JSON.stringify(pathToFileURL(path.resolve('src/config.ts')).href) + ";\nexport default defineConfig({ bogusKey: 1 });\n",
+      'tapsmith.config.mjs': "import base from './base.mjs';\nexport default { ...base, telemetry: false };\n",
+    }))).toBeUndefined();
+  });
+
+  it('records it for a default export that fails validation, including an opt-out spread from a base file', async () => {
+    const err = await loadError({
+      'base.mjs': 'export default { telemetry: false };\n',
+      'tapsmith.config.mjs': "import base from './base.mjs';\nexport default { ...base, worker: 2 };\n",
+    });
+    expect(evaluatedTelemetryOf(err)).toEqual({ value: false });
+  });
+
+  it('records an absent value as undefined, and nothing for a config that never evaluated', async () => {
+    expect(evaluatedTelemetryOf(await loadError({ 'tapsmith.config.mjs': 'export default { workers: "two" };\n' }))).toEqual({ value: undefined });
+    // Another directory: the module cache keys on the path.
+    dir = path.join(dir, 'syntax');
+    fs.mkdirSync(dir);
+    expect(evaluatedTelemetryOf(await loadError({ 'tapsmith.config.mjs': 'export default { workers: ;\n' }))).toBeUndefined();
   });
 });

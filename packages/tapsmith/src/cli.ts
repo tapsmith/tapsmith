@@ -10,14 +10,14 @@
 import * as path from 'node:path';
 import * as fs from 'node:fs';
 import { claimBanner, printsBanner, runCli, type CliHandlers, type TestCommandArgs } from './cli-program.js';
-import { loadConfig, configPathOf, tapsmithExecCommand, normalizeGrep, resolveDeviceGroup, primaryDevicePin, pinnedDeviceSerials, deviceGroupSize, assignGroupMemberDevices, isExplicitWorkers, isTapsmithNotInstalledError, isConfigValidationError, configLoadFailureOf, configDependenciesOf, type DeviceGroupEntry, type TapsmithConfig } from './config.js';
+import { loadConfig, configPathOf, tapsmithExecCommand, normalizeGrep, resolveDeviceGroup, primaryDevicePin, pinnedDeviceSerials, deviceGroupSize, assignGroupMemberDevices, isExplicitWorkers, isTapsmithNotInstalledError, isConfigValidationError, configLoadFailureOf, configDependenciesOf, evaluatedTelemetryOf, type DeviceGroupEntry, type TapsmithConfig } from './config.js';
 import figlet from 'figlet';
 import { TapsmithGrpcClient } from './grpc-client.js';
 import { Device } from './device.js';
 import { runTestFile, loadFailureResult, collectResults, type RunDevice, type TestResult, type SuiteResult } from './runner.js';
 import { runFileWithSessionRecovery } from './file-recovery.js';
 import { runnerClaimsUnhandledRejection } from './unhandled-errors.js';
-import { telemetry, readSdkVersion, ensureSessionEnv } from './telemetry.js';
+import { telemetry, readSdkVersion, ensureSessionEnv, classifySetupFailure, tagFailureKind, telemetryPlatformOf, type FailureKind, type RunMode } from './telemetry.js';
 import { beginOutputRun } from './output-ledger.js';
 import { createReporters, ReporterDispatcher, ReporterLoadError, type FullResult } from './reporter.js';
 import { ensureSessionReady } from './session-preflight.js';
@@ -102,6 +102,46 @@ const RED = '\x1b[31m';
 const YELLOW = '\x1b[33m';
 
 let activeLaunchProgress: LaunchProgressSink | undefined;
+
+// ─── Setup-failure telemetry (PILOT-1633) ───
+
+/**
+ * What the `test` command knows, so far, for a `tapsmith setup failed` event:
+ * a run that ends before its first test file. Undefined outside a run (any
+ * other command, `--list`). `started` is set once a file runs — or, for UI
+ * and watch mode, once the session is up — after which a failure is no
+ * longer a setup failure.
+ */
+let runSetup: {
+  mode: RunMode;
+  config?: TapsmithConfig;
+  platform?: 'android' | 'ios';
+  /** The category of the setup step under way, for an error nothing recognises (see `classifySetupFailure`). */
+  fallback?: FailureKind;
+  started: boolean;
+} | undefined;
+
+/**
+ * Report this run's setup failure, if it is one: the `test` command is
+ * running and no file has started. Once per invocation (the client keeps
+ * the count). Never throws. Without a loaded config, the `telemetry` value
+ * the failing config was evaluated with, if any, decides the opt-out.
+ */
+function reportSetupFailure(err: unknown, platform?: 'android' | 'ios'): void {
+  const setup = runSetup;
+  if (!setup || setup.started) return;
+  try {
+    const event = { mode: setup.mode, platform: platform ?? setup.platform, failureKind: classifySetupFailure(err, setup.fallback) };
+    if (setup.config) {
+      telemetry.recordSetupFailed(setup.config, event);
+    } else {
+      const evaluated = evaluatedTelemetryOf(err);
+      telemetry.recordSetupFailed(undefined, event, evaluated ? { unloadedConfig: { telemetry: evaluated.value } } : {});
+    }
+  } catch {
+    // Telemetry never surfaces.
+  }
+}
 
 function red(s: string): string {
   return `${RED}${s}${RESET}`;
@@ -494,7 +534,7 @@ async function ensureDaemonRunning(
     }
     progress?.fail('daemon', started.cause);
     // Thrown, not exited: a multi-target run goes on without this target.
-    throw new Error(started.message);
+    throw tagFailureKind(new Error(started.message), 'infrastructure');
   }
 
   const version = (await newClient.ping()).version;
@@ -651,7 +691,7 @@ async function setupSequentialDeviceClaimed(
     progress?.fail('primary-device', 'no online device found');
     // Devices that are there but held by other sessions are named: the user
     // stops one, rather than looking for a device problem they do not have.
-    throw new Error(noOnlineDeviceMessage({ ...cfg, avdMissingOnCi: target.avdMissingOnCi }, listAdbDevices(), androidToolchainBlocker()) + heldDevicesNote(withoutHeldDevices(listConnectedDeviceSerials()).held));
+    throw tagFailureKind(new Error(noOnlineDeviceMessage({ ...cfg, avdMissingOnCi: target.avdMissingOnCi }, listAdbDevices(), androidToolchainBlocker()) + heldDevicesNote(withoutHeldDevices(listConnectedDeviceSerials()).held)), 'device');
   }
 
   cfg.device = target.selectedSerial;
@@ -700,7 +740,7 @@ async function setupSequentialDeviceClaimed(
       async () => {
         // requireXctestrun throws the "build the agent" error when there is no build.
         const { iosXctestrunPath } = await resolveAgentArtifacts(cfg, deviceSerial, undefined, { requireXctestrun: true });
-        if (!iosXctestrunPath) throw new Error(`No iOS agent build found for ${deviceSerial}. Run \`tapsmith ios build-agent\` first.`);
+        if (!iosXctestrunPath) throw tagFailureKind(new Error(`No iOS agent build found for ${deviceSerial}. Run \`tapsmith ios build-agent\` first.`), 'infrastructure');
         return iosXctestrunPath;
       },
       undefined,
@@ -716,7 +756,7 @@ async function setupSequentialDeviceClaimed(
       console.error(`\x1b[31m✗ ${failure.lines[0]}\x1b[0m`);
       for (const line of failure.lines.slice(1)) console.error(`  ${line}`);
       console.error();
-      throw new Error(failure.error);
+      throw tagFailureKind(new Error(failure.error), 'device');
     }
     if (trust.outcome === 'ok' && trust.replaced) {
       const note = 'Replaced a Tapsmith runner on the device that could not launch with the local build.';
@@ -2104,16 +2144,28 @@ async function reloadUiConfig(args: TestCommandArgs, configPath: string): Promis
 }
 
 async function runTestCommand(args: TestCommandArgs): Promise<void> {
+  // `--list` runs nothing, so it has no setup to fail.
+  if (!args.list) {
+    runSetup = {
+      mode: args.ui ? 'ui' : args.watch ? 'watch' : (args.workers ?? 1) > 1 ? 'test-parallel' : 'test',
+      started: false,
+    };
+  }
   // Load config
   // UI mode reloads the config when it changes: a fresh load records the
   // files to watch.
   const config = await loadConfig(undefined, args.config, { fresh: args.ui });
+  if (runSetup) runSetup.config = config;
   const configPath = configPathOf(config);
   // No config file: a project not set up yet, with no app to test. Say how
   // to set it up, before finding files or a device the defaults would send
   // the run looking for (PILOT-784). A missing --config file already threw.
   if (configPath === undefined) {
     console.error(red(noConfigFoundMessage(config.rootDir, await tapsmithExecCommand(config.rootDir))));
+    // A setup failure (PILOT-1633): with no config file there is no config
+    // opt-out to honour, only the environment and the machine switch.
+    reportSetupFailure(tagFailureKind(new Error('no config file'), 'config'));
+    await telemetry.flush();
     process.exit(1);
   }
   applyCliConfigOverrides(config, args);
@@ -2507,6 +2559,12 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
       suites: loadFailures.map((result) => ({ name: '', tests: [result], suites: [], durationMs: 0 })),
     });
     console.error(red(`No tests ran: ${fileCount} test file${fileCount === 1 ? '' : 's'} failed to load.`));
+    // Nothing ran: a setup failure, categorised by the first file's error.
+    // The platform of the project the file belongs to: a config may set it only in its projects.
+    const failedFile = loadFailures[0]!;
+    const owner = projects.find((p) => failedFile.filePath && p.testFiles.includes(failedFile.filePath));
+    reportSetupFailure(failedFile.error, telemetryPlatformOf(owner?.effectiveConfig ?? config));
+    await telemetry.flush();
     process.exit(1);
   }
 
@@ -2594,6 +2652,11 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
   // For single-bucket runs this is identical to the root config.
   const initialProject = projects.find((p) => p.testFiles.length > 0) ?? projects[0];
   const initialEffectiveConfig = initialProject.effectiveConfig;
+  if (runSetup) {
+    // The workers the run will actually use decide parallel or not.
+    if (!args.ui && !args.watch) runSetup.mode = effectiveWorkers > 1 ? 'test-parallel' : 'test';
+    runSetup.platform = telemetryPlatformOf(initialEffectiveConfig);
+  }
   const shouldShowLaunchProgress = args.ui || !args.watch;
   // Empty blob output directories here: after every argument refusal (a
   // refused run must not cost the previous blob) and before any device
@@ -2667,6 +2730,10 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
   const zeroMatchFilterMessage = lastFailedApplied
     ? 'No tests ran: every test that failed in the last run was filtered out, or has another title now.'
     : 'No tests ran: every selected test was filtered out. Check your --grep / --grep-invert pattern (it matches against the full "describe > test" name).';
+
+  // From here the run sets its devices up: an error nothing recognises is a
+  // device failure (the daemon, agent, install and launch steps mark theirs).
+  if (runSetup) runSetup.fallback = 'device';
 
   // ─── Parallel mode ───
   // UI and watch modes handle their own execution — skip the dispatcher path.
@@ -2830,6 +2897,7 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
         const unshown = launchProgress && rowsAreFinal ? unshownPart(message, launchProgress.shownFailures()) : message;
         if (unshown) console.error(red(unshown));
         if (!toleratesTargetFailure) {
+          reportSetupFailure(err, telemetryPlatformOf(candidate.effectiveConfig));
           sequentialExitCode = 1;
           return;
         }
@@ -2973,6 +3041,8 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
         launchProgress,
       });
 
+      // The session is up: what goes wrong from here is not a setup failure.
+      if (runSetup) runSetup.started = true;
       // Keep alive until user exits
       const cleanupAndExit = () => {
         uiServer.close();
@@ -2996,6 +3066,8 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
     if (args.watch) {
       if (!currentSequentialState || !client || !device) throw new Error('internal: watch mode without a started device');
       const { runWatchMode } = await import('./watch.js');
+      // The session is up: what goes wrong from here is not a setup failure.
+      if (runSetup) runSetup.started = true;
 
       const watchScreenshotDir =
         config.screenshot !== 'never'
@@ -3201,6 +3273,7 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
           // prepared state — never a hand-built claim. Each session's
           // prepared state is consumed exactly once, by the first file.
           reporter.onTestFileStart(file);
+          if (runSetup) runSetup.started = true;
 
           const projectGrepRe = normalizeGrep(project.grep);
           const projectGrepInvertRe = normalizeGrep(project.grepInvert);
@@ -3240,6 +3313,14 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
       }
     }
 
+    // Every target failed to start, so no file ran: the run never got past
+    // its setup (a multi-target run reports each file failed instead of
+    // ending, PILOT-400).
+    const firstFailedTarget = [...failedTargets][0];
+    if (firstFailedTarget) {
+      const failedProject = projects.find((p) => p.deviceSignature === firstFailedTarget[0]);
+      reportSetupFailure(firstFailedTarget[1], failedProject && telemetryPlatformOf(failedProject.effectiveConfig));
+    }
     const totalDurationMs = Date.now() - sequentialStart;
     const hasFailed = allResults.some((r) => r.status === 'failed');
     const fullResult: FullResult = {
@@ -3388,6 +3469,21 @@ main().catch(async (err) => {
     const { isDispatcherShuttingDown } = await import('./dispatcher.js');
     if (isDispatcherShuttingDown()) return;
   } catch { /* dispatcher not loaded — fall through */ }
+
+  // An error that ends a run before its first test file is a setup failure
+  // (PILOT-1633): a config that will not load, no device, a parallel run
+  // whose workers could not start. Bounded: the flush waits at most 750 ms.
+  if (runSetup && !runSetup.started) {
+    let parallelStarted = false;
+    try {
+      const { dispatcherHasStartedAFile } = await import('./dispatcher.js');
+      parallelStarted = dispatcherHasStartedAFile();
+    } catch { /* dispatcher not loaded — no parallel run started */ }
+    if (!parallelStarted) {
+      reportSetupFailure(err);
+      await telemetry.flush();
+    }
+  }
 
   activeLaunchProgress?.finish();
   const shownFailures = launchRowsShareStderr() ? activeLaunchProgress?.shownFailures() : undefined;

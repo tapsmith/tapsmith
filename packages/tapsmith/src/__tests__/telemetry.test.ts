@@ -9,14 +9,33 @@ import {
   telemetryNoticeText,
   readSdkVersion,
   ensureSessionEnv,
+  classifyFailure,
+  tagFailureKind,
+  carryFailureKind,
+  FAILURE_KINDS,
+  telemetryPlatformOf,
+  knownFailureKind,
+  classifySetupFailure,
   isAllowedEndpoint,
   TELEMETRY_DOCS_URL,
   type TelemetryPayload,
   type TelemetryRunEvent,
 } from '../telemetry.js';
+import { ConfigValidationError, TapsmithNotInstalledError } from '../config.js';
+import { EmulatorBootTimeoutError, EmulatorExitedError } from '../emulator.js';
+import { DeviceClaimedError, type DeviceClaim } from '../device-claims.js';
+import { ListDevicesError } from '../list-devices.js';
+import { LaunchSetupError, pinnedWorkerDevices, noTargetCouldStart } from '../dispatcher.js';
+import { BlockingDialogError, AppUnderTestDialogError } from '../session-preflight.js';
+import { StrictModeViolationError } from '../element-handle.js';
+import { expect as tapsmithExpect } from '../expect.js';
+import { runBounded } from '../run-bounded.js';
+import { TestAbortedError } from '../abort.js';
+import { canonicalLocatorSource } from '../mcp/locator-eval.js';
 
 const RUN: TelemetryRunEvent = {
   mode: 'test', platform: 'android', devices: 1, tests: 3, passed: 2, failed: 1, skipped: 0, durationMs: 1234,
+  failureKind: 'locator', failureKinds: ['locator'], hookFailed: false,
 };
 
 /**
@@ -33,7 +52,9 @@ const INSTALL_PROPERTY_KEYS = [...COMMON_PROPERTY_KEYS].sort();
 const RUN_PROPERTY_KEYS = [
   ...COMMON_PROPERTY_KEYS,
   'mode', 'platform', 'devices', 'tests', 'passed', 'failed', 'skipped', 'duration_ms',
+  'failure_kind', 'failure_kinds', 'hook_failed',
 ].sort();
+const SETUP_FAILED_PROPERTY_KEYS = [...COMMON_PROPERTY_KEYS, 'mode', 'platform', 'failure_kind'].sort();
 
 let tempDir: string;
 let stateFile: string;
@@ -222,6 +243,9 @@ describe('Telemetry.recordRun()', () => {
         failed: 1,
         skipped: 0,
         duration_ms: 1234,
+        failure_kind: 'locator',
+        failure_kinds: ['locator'],
+        hook_failed: false,
       },
     });
     expect(Date.parse(run.body.timestamp)).not.toBeNaN();
@@ -582,7 +606,10 @@ describe('runEventFromResults()', () => {
       { mode: 'ui', platform: 'ios', devices: 2 },
       1234.6,
     );
-    expect(event).toEqual({ mode: 'ui', platform: 'ios', devices: 2, tests: 4, passed: 2, failed: 1, skipped: 1, durationMs: 1235 });
+    expect(event).toEqual({
+      mode: 'ui', platform: 'ios', devices: 2, tests: 4, passed: 2, failed: 1, skipped: 1, durationMs: 1235,
+      failureKind: 'user_code', failureKinds: ['user_code'], hookFailed: false,
+    });
   });
 });
 
@@ -699,6 +726,16 @@ describe('first-run notice visibility (PILOT-330 review)', () => {
     expect(notices).toHaveLength(2);
   });
 
+  it('prints it at most once per process even when "shown" cannot be persisted (PILOT-1633)', () => {
+    const notices: string[] = [];
+    const hidden = make({ notices, noticeVisible: false });
+    expect(hidden.printNoticeIfFirstRun({})).toBe(true);
+    // A setup failure after the CLI's own notice must not print it again.
+    hidden.recordSetupFailed({}, { mode: 'test', failureKind: 'device' });
+    expect(hidden.printNoticeIfFirstRun({})).toBe(false);
+    expect(notices).toHaveLength(1);
+  });
+
   it('never throws when the notice sink is broken', () => {
     const t = new Telemetry({
       stateFile,
@@ -710,5 +747,337 @@ describe('first-run notice visibility (PILOT-330 review)', () => {
     });
     expect(() => t.printNoticeIfFirstRun({})).not.toThrow();
     expect(t.printNoticeIfFirstRun({})).toBe(false);
+  });
+});
+
+// ─── Failure categories (PILOT-1633) ───
+
+async function caught(fn: () => unknown): Promise<unknown> {
+  try {
+    await fn();
+  } catch (err) {
+    return err;
+  }
+  throw new Error('expected a throw');
+}
+
+const HOLDER: DeviceClaim = {
+  device: 'emulator-5554',
+  session: { id: 's', pid: 1, command: 'tapsmith test', cwd: '/x' },
+  claimantPid: 1,
+  holders: [1],
+  claimedAt: new Date(0).toISOString(),
+} as unknown as DeviceClaim;
+
+describe('classifyFailure()', () => {
+  it('config: an invalid config, Tapsmith missing from the project, a config that would not import', () => {
+    expect(classifyFailure(new ConfigValidationError(['workers must be a number']))).toBe('config');
+    expect(classifyFailure(new TapsmithNotInstalledError('/p/tapsmith.config.ts', { command: 'npm', args: [], display: 'npm i -D tapsmith' }, undefined))).toBe('config');
+    // Another copy of config.ts (a config loaded through tsx): recognised by code, not class.
+    expect(classifyFailure(Object.assign(new Error('x'), { code: 'TAPSMITH_INVALID_CONFIG' }))).toBe('config');
+    const unloadable = new Error('Unexpected token');
+    (unloadable as unknown as Record<symbol, unknown>)[Symbol.for('tapsmith.configLoadFailure')] = { configPath: '/p/c.ts' };
+    expect(classifyFailure(unloadable)).toBe('config');
+  });
+
+  it('device: an emulator that never booted or exited, a device claimed by another session, devices that could not be listed', () => {
+    expect(classifyFailure(new EmulatorBootTimeoutError('boot timed out'))).toBe('device');
+    expect(classifyFailure(new EmulatorExitedError('emulator exited'))).toBe('device');
+    expect(classifyFailure(new DeviceClaimedError('emulator-5554', HOLDER))).toBe('device');
+    expect(classifyFailure(new ListDevicesError('DAEMON', 'no daemon', 'reinstall'))).toBe('device');
+  });
+
+  it('app_launch: an install or launch step\'s failure; a LaunchSetupError says nothing by its name alone', () => {
+    expect(classifyFailure(tagFailureKind(new Error('Failed to launch app: x'), 'app_launch'))).toBe('app_launch');
+    expect(classifyFailure(new LaunchSetupError('Could not list devices', { cause: new ListDevicesError('X', 'm', 'f') }))).toBe('device');
+    expect(classifyFailure(new LaunchSetupError('Failed to start UI server: EADDRINUSE'))).toBe('user_code');
+  });
+
+  it('no device target could start: the first target\'s setup category, a programming error staying user_code', () => {
+    // Untagged: the device-setup fallback decides, as for a single target.
+    expect(classifySetupFailure(noTargetCouldStart([{ label: 'a', err: new Error('simctl boot failed') }]), 'device')).toBe('device');
+    expect(classifySetupFailure(noTargetCouldStart([{ label: 'a', err: tagFailureKind(new Error('x'), 'app_launch') }]), 'device')).toBe('app_launch');
+    // A Tapsmith bug, rewrapped by the device setup and then by the wrapper.
+    const bug = carryFailureKind(new TypeError('cannot read x'), new Error('emulator-5554: cannot read x'));
+    expect(classifySetupFailure(noTargetCouldStart([{ label: 'a', err: bug }]), 'device')).toBe('user_code');
+    // The first target's tag wins over an infrastructure signature in a later target's text.
+    const mixed = noTargetCouldStart([
+      { label: 'a', err: tagFailureKind(new Error('Device x is in use'), 'device') },
+      { label: 'b', err: new Error('14 UNAVAILABLE: no connection') },
+    ]);
+    expect(classifySetupFailure(mixed, 'device')).toBe('device');
+  });
+
+  it('a parallel run\'s start failure says what failed rather than falling back to app_launch', async () => {
+    const pinMissing = await caught(() => pinnedWorkerDevices([{ name: 'a', device: 'emulator-5556' }], [], false, []));
+    expect(classifyFailure(pinMissing)).toBe('device');
+    // A worker's start error crosses IPC as text plus its category; "No worker could start" carries it.
+    const workerError = tagFailureKind(new Error('Failed to start agent: x'), 'infrastructure');
+    expect(classifyFailure(carryFailureKind(workerError, new LaunchSetupError('No worker could start: x', { cause: workerError }), 'app_launch'))).toBe('infrastructure');
+  });
+
+  it('passes a worker\'s start category across IPC only when it is known, so the parent\'s app_launch fallback still applies', () => {
+    expect(knownFailureKind(new Error('Metro is not running'))).toBeUndefined();
+    expect(knownFailureKind(tagFailureKind(new Error('x'), 'device'))).toBe('device');
+    // What the parent then builds from an untagged worker error (dispatcher's "No worker could start").
+    const metro = new Error('Metro is not running');
+    expect(classifyFailure(carryFailureKind(metro, new LaunchSetupError('No worker could start: Metro is not running', { cause: metro }), 'app_launch'))).toBe('app_launch');
+  });
+
+  it('infrastructure: the runner\'s recoverable infrastructure signatures', () => {
+    expect(classifyFailure(new Error('Agent connection dropped while waiting'))).toBe('infrastructure');
+    expect(classifyFailure(new Error('14 UNAVAILABLE: No connection established'))).toBe('infrastructure');
+  });
+
+  it('dialog: a system dialog that kept coming back, the app under test\'s own dialog', () => {
+    expect(classifyFailure(new BlockingDialogError('a dialog'))).toBe('dialog');
+    expect(classifyFailure(new AppUnderTestDialogError('ANR'))).toBe('dialog');
+  });
+
+  it('locator: an MCP locator string that does not parse', async () => {
+    expect(classifyFailure(await caught(() => canonicalLocatorSource('device.getByNothing(')))).toBe('locator');
+  });
+
+  it('strict_mode: a locator that matched more than one element', () => {
+    expect(classifyFailure(new StrictModeViolationError('2 elements', []))).toBe('strict_mode');
+    // Brand-based, so a copy of element-handle.ts loaded twice still counts.
+    const copy = new Error('strict');
+    (copy as unknown as Record<symbol, unknown>)[Symbol.for('tapsmith.StrictModeViolationError')] = true;
+    expect(classifyFailure(copy)).toBe('strict_mode');
+  });
+
+  it('assertion: expect() failures, including expect.poll()', async () => {
+    expect(classifyFailure(await caught(() => tapsmithExpect(1).toBe(2)))).toBe('assertion');
+    expect(classifyFailure(await caught(() => tapsmithExpect.poll(() => 1, { timeout: 10 }).toBe(2)))).toBe('assertion');
+  });
+
+  it('timeout: the test (or hook) timeout', async () => {
+    const err = await caught(() => runBounded(() => new Promise<never>(() => undefined), {
+      subject: 'Test', timeoutMs: 5, token: { closed: false }, closeOnSettle: false, traceCollector: null,
+    }));
+    expect(classifyFailure(err)).toBe('timeout');
+  });
+
+  it('user_code: anything it does not recognise, user error classes and non-errors included', () => {
+    class CheckoutError extends Error {}
+    expect(classifyFailure(new CheckoutError('card declined'))).toBe('user_code');
+    expect(classifyFailure(new TypeError('x is undefined'))).toBe('user_code');
+    expect(classifyFailure('a string')).toBe('user_code');
+    expect(classifyFailure(undefined)).toBe('user_code');
+    expect(classifyFailure(null)).toBe('user_code');
+  });
+
+  it('looks through causes (a hook error copy, a wrapper), stops on a cycle, and survives a throwing getter', () => {
+    expect(classifyFailure(new Error('beforeEach hook failed', { cause: tagFailureKind(new Error('x'), 'locator') }))).toBe('locator');
+    const a = new Error('a');
+    const b = new Error('b', { cause: a });
+    (a as { cause?: unknown }).cause = b;
+    expect(classifyFailure(a)).toBe('user_code');
+    const hostile = new Error('h');
+    Object.defineProperty(hostile, 'cause', { get() { throw new Error('boom'); } });
+    expect(classifyFailure(hostile)).toBe('user_code');
+  });
+
+  it('an explicit tag wins over the infrastructure patterns, and carryFailureKind copies it to a rewrap', () => {
+    expect(classifyFailure(tagFailureKind(new Error('Agent command timed out'), 'app_launch'))).toBe('app_launch');
+    const rewrapped = carryFailureKind(new EmulatorBootTimeoutError('x'), new Error('emulator-5554: x'));
+    expect(classifyFailure(rewrapped)).toBe('device');
+    expect(classifyFailure(carryFailureKind(new Error('plain'), new Error('plain again')))).toBe('user_code');
+  });
+
+  it('a tag is invisible: not in the message, the stack, or JSON', () => {
+    const err = tagFailureKind(new Error('secret message'), 'locator');
+    expect(Object.keys(err)).toEqual([]);
+    expect(JSON.stringify(err)).toBe('{}');
+    expect(err.message).toBe('secret message');
+  });
+
+  it('every category in FAILURE_KINDS is covered above', () => {
+    expect([...FAILURE_KINDS].sort()).toEqual(
+      ['app_launch', 'assertion', 'config', 'device', 'dialog', 'infrastructure', 'locator', 'strict_mode', 'timeout', 'user_code'],
+    );
+  });
+});
+
+describe('runEventFromResults() failure categories (PILOT-1633)', () => {
+  const base = { mode: 'test' as const, platform: 'android' as const, devices: 1 };
+
+  it('reports the most common category and every distinct one, sorted', () => {
+    const event = runEventFromResults([
+      { status: 'failed', durationMs: 1, error: tagFailureKind(new Error('a'), 'locator') },
+      { status: 'failed', durationMs: 1, error: tagFailureKind(new Error('b'), 'locator') },
+      { status: 'failed', durationMs: 1, error: tagFailureKind(new Error('c'), 'app_launch') },
+      { status: 'passed', durationMs: 1 },
+    ], base, 10);
+    expect(event.failureKind).toBe('locator');
+    expect(event.failureKinds).toEqual(['app_launch', 'locator']);
+  });
+
+  it('breaks a tie alphabetically, so the same results always give the same answer', () => {
+    const event = runEventFromResults([
+      { status: 'failed', durationMs: 1, error: tagFailureKind(new Error('a'), 'timeout') },
+      { status: 'failed', durationMs: 1, error: tagFailureKind(new Error('b'), 'assertion') },
+    ], base, 10);
+    expect(event.failureKind).toBe('assertion');
+  });
+
+  it('omits both when nothing failed, and gives a user stop no category', () => {
+    expect(runEventFromResults([{ status: 'passed', durationMs: 1 }], base, 1)).not.toHaveProperty('failureKind');
+    const stopped = runEventFromResults([{ status: 'failed', durationMs: 1, error: new TestAbortedError() }], base, 1);
+    expect(stopped.failed).toBe(1);
+    expect(stopped).not.toHaveProperty('failureKind');
+    expect(stopped).not.toHaveProperty('failureKinds');
+  });
+
+  it('carries hookFailed', () => {
+    expect(runEventFromResults([], base, 1, { hookFailed: true }).hookFailed).toBe(true);
+    expect(runEventFromResults([], base, 1).hookFailed).toBe(false);
+  });
+
+  it('never puts an error message on the wire', async () => {
+    const { fn, calls } = fakeFetch();
+    const t = make({ fetchFn: fn });
+    const secret = 'SECRET-locator-text-and-path /Users/me/app';
+    class SecretError extends Error {}
+    t.recordRun({}, runEventFromResults([
+      { status: 'failed', durationMs: 1, error: new SecretError(secret) },
+      { status: 'failed', durationMs: 1, error: tagFailureKind(new Error(secret), 'locator') },
+    ], base, 1));
+    t.recordSetupFailed({}, { mode: 'test', platform: 'android', failureKind: classifyFailure(new SecretError(secret)) });
+    await t.flush();
+    const wire = calls.map((c) => JSON.stringify(c.body)).join('\n');
+    expect(wire).not.toContain('SECRET');
+    expect(wire).not.toContain('SecretError');
+    expect(wire).not.toContain('/Users/me');
+  });
+});
+
+describe('Telemetry.recordSetupFailed() (PILOT-1633)', () => {
+  it('sends "tapsmith setup failed" with exactly the documented fields', async () => {
+    const { fn, calls } = fakeFetch();
+    const t = make({ fetchFn: fn });
+    t.recordSetupFailed({}, { mode: 'test-parallel', platform: 'ios', failureKind: 'device' });
+    await t.flush();
+    const event = calls.find((c) => c.body.event === 'tapsmith setup failed')!;
+    expect(Object.keys(event.body).sort()).toEqual(PAYLOAD_KEYS);
+    expect(Object.keys(event.body.properties).sort()).toEqual(SETUP_FAILED_PROPERTY_KEYS);
+    expect(event.body.properties).toMatchObject({ mode: 'test-parallel', platform: 'ios', failure_kind: 'device' });
+    // Like a run, the first event of a fresh machine also counts the install.
+    expect(calls.map((c) => c.body.event)).toContain('tapsmith install');
+  });
+
+  it('leaves platform out when it was never known', async () => {
+    const { fn, calls } = fakeFetch();
+    const t = make({ fetchFn: fn });
+    t.recordSetupFailed({}, { mode: 'ui', failureKind: 'config' });
+    await t.flush();
+    const event = calls.find((c) => c.body.event === 'tapsmith setup failed')!;
+    expect(event.body.properties).not.toHaveProperty('platform');
+    expect(event.body.properties).toMatchObject({ mode: 'ui', failure_kind: 'config' });
+  });
+
+  it('prints the first-run notice before sending, since the run may have failed before its entry point printed it', async () => {
+    const notices: string[] = [];
+    const { fn } = fakeFetch();
+    const t = make({ fetchFn: fn, notices });
+    t.recordSetupFailed({}, { mode: 'test', failureKind: 'config' });
+    await t.flush();
+    expect(notices).toHaveLength(1);
+    // Opted out: neither the notice nor the event.
+    const quiet: string[] = [];
+    make({ notices: quiet }).recordSetupFailed({ telemetry: false }, { mode: 'test', failureKind: 'config' });
+    expect(quiet).toEqual([]);
+  });
+
+  it('sends at most once per process', async () => {
+    const { fn, calls } = fakeFetch();
+    const t = make({ fetchFn: fn });
+    t.recordSetupFailed({}, { mode: 'mcp', platform: 'android', failureKind: 'device' });
+    t.recordSetupFailed({}, { mode: 'mcp', platform: 'android', failureKind: 'infrastructure' });
+    await t.flush();
+    expect(calls.filter((c) => c.body.event === 'tapsmith setup failed')).toHaveLength(1);
+  });
+
+  it('sends nothing when telemetry is off by env, config, DO_NOT_TRACK or the machine switch', async () => {
+    for (const [env, config] of [
+      [{ TAPSMITH_TELEMETRY: '0' }, {}],
+      [{ DO_NOT_TRACK: '1' }, {}],
+      [{}, { telemetry: false }],
+    ] as const) {
+      const { fn } = fakeFetch();
+      const t = make({ fetchFn: fn, env: { ...env } });
+      t.recordSetupFailed(config, { mode: 'test', platform: 'android', failureKind: 'device' });
+      await t.flush();
+      expect(fn).not.toHaveBeenCalled();
+    }
+    const { fn } = fakeFetch();
+    const t = make({ fetchFn: fn });
+    t.setMachineEnabled(false);
+    t.recordSetupFailed({}, { mode: 'test', platform: 'android', failureKind: 'device' });
+    await t.flush();
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it('prints rather than sends under TAPSMITH_TELEMETRY_DEBUG', async () => {
+    const { fn } = fakeFetch();
+    const debug: string[] = [];
+    const t = new Telemetry({
+      stateFile, endpoint: 'https://collector.test/v1/events', env: { TAPSMITH_TELEMETRY_DEBUG: '1' },
+      fetchFn: fn, sdkVersion: '9.9.9', apiKey: 'phc_test', writeNotice: () => undefined, writeDebug: (text) => debug.push(text),
+    });
+    t.recordSetupFailed({}, { mode: 'test', platform: 'android', failureKind: 'device' });
+    await t.flush();
+    expect(fn).not.toHaveBeenCalled();
+    const events = debug.map((line) => (JSON.parse(line.slice('[telemetry] '.length)) as TelemetryPayload));
+    expect(events.map((e) => e.event)).toEqual(['tapsmith install', 'tapsmith setup failed']);
+    expect(Object.keys(events[1].properties).sort()).toEqual(SETUP_FAILED_PROPERTY_KEYS);
+  });
+
+  it('with no loaded config, sends only when the config was evaluated and did not opt out', async () => {
+    const sent = async (opts: { unloadedConfig?: { telemetry?: unknown } }) => {
+      const { fn, calls } = fakeFetch();
+      const t = make({ fetchFn: fn });
+      t.recordSetupFailed(undefined, { mode: 'test', failureKind: 'config' }, opts);
+      await t.flush();
+      return calls.some((c) => c.body.event === 'tapsmith setup failed');
+    };
+    expect(await sent({ unloadedConfig: {} })).toBe(true);
+    expect(await sent({ unloadedConfig: { telemetry: true } })).toBe(true);
+    expect(await sent({ unloadedConfig: { telemetry: false } })).toBe(false);
+    // An invalid value cannot be read as "on".
+    expect(await sent({ unloadedConfig: { telemetry: 'false' } })).toBe(false);
+    // Never evaluated (a syntax error, an import that threw): its opt-out is unknowable.
+    expect(await sent({})).toBe(false);
+  });
+
+  it('never throws, even when the collector is unreachable', async () => {
+    const t = make({ fetchFn: (async () => { throw new Error('offline'); }) as unknown as typeof fetch });
+    expect(() => t.recordSetupFailed({}, { mode: 'test', failureKind: 'device' })).not.toThrow();
+    await expect(t.flush()).resolves.toBeUndefined();
+  });
+});
+
+describe('telemetryPlatformOf() (PILOT-1633)', () => {
+  it('uses platform, else iOS for an iOS-only field, else Android', () => {
+    expect(telemetryPlatformOf({ platform: 'ios' })).toBe('ios');
+    expect(telemetryPlatformOf({ platform: 'android', app: 'x.app' })).toBe('android');
+    expect(telemetryPlatformOf({ simulator: 'iPhone 16' })).toBe('ios');
+    expect(telemetryPlatformOf({})).toBe('android');
+  });
+});
+
+describe('classifySetupFailure() (PILOT-1633)', () => {
+  it('falls back to the setup step\'s category for what nothing recognises, but keeps a recognised one and a programming error', () => {
+    expect(classifySetupFailure(new Error('No iOS simulator found matching \'iPhone 99\''), 'device')).toBe('device');
+    expect(classifySetupFailure(tagFailureKind(new Error('x'), 'app_launch'), 'device')).toBe('app_launch');
+    expect(classifySetupFailure(new Error('14 UNAVAILABLE'), 'device')).toBe('infrastructure');
+    expect(classifySetupFailure(new TypeError('cannot read x of undefined'), 'device')).toBe('user_code');
+    // Rewrapped as device setup does (openDeviceSession's label, an install or agent step with its fallback).
+    const bug = new TypeError('cannot read x of undefined');
+    expect(classifySetupFailure(carryFailureKind(bug, new Error('emulator-5554: cannot read x of undefined')), 'device')).toBe('user_code');
+    expect(classifySetupFailure(carryFailureKind(bug, new Error('Failed to start agent: x'), 'infrastructure'), 'device')).toBe('user_code');
+    // A malformed tool output's JSON.parse is the environment's fault, as the dispatcher counts it.
+    expect(classifySetupFailure(new SyntaxError('Unexpected token < in JSON'), 'device')).toBe('device');
+    expect(classifySetupFailure(new Error('x'), undefined)).toBe('user_code');
   });
 });

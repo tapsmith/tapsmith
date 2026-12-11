@@ -8,6 +8,7 @@ import { busyMachine, hostLoad, type HostLoad } from './host-load.js';
 import type { TestResult, SuiteResult, RunOptions } from './runner.js';
 import type { GrepFilters } from './test-filter.js';
 import { allTestMatchPatterns, normalizeGrep, type AppResetMode, type AppResetScope, type TapsmithConfig } from './config.js';
+import type { FailureKind } from './telemetry.js';
 
 // ─── Main → Worker messages ───
 
@@ -180,7 +181,8 @@ export interface FileRetryMessage {
 export interface WorkerErrorMessage {
   type: 'error'
   workerId: number
-  error: { message: string; stack?: string }
+  /** `failureKind`: the error's telemetry category, which its text cannot carry across the process boundary. */
+  error: { message: string; stack?: string; failureKind?: FailureKind }
 }
 
 export type WorkerToMainMessage =

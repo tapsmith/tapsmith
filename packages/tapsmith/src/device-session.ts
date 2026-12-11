@@ -50,6 +50,7 @@ import { verifiedBuilds } from './installed-builds.js';
 import { describeGrpcStatus, startFailureMessage } from './start-failure.js';
 import { awaitDaemonStart, captureDaemonOutput, daemonStartFailure, spawnDaemonBinary, type DaemonStartFailed, type DaemonStartOutcome } from './daemon-start.js';
 import { DaemonClaimedError, claimDeviceOrThrow, daemonDriverElsewhere, releaseDeviceClaim, type SessionIdentity } from './device-claims.js';
+import { carryFailureKind, tagFailureKind } from './telemetry.js';
 
 /**
  * Budget for each idle wait of a fresh emulator's warm-up launch. An app that
@@ -378,7 +379,7 @@ export async function resolveAgentArtifacts(
       // The resolved path shows the rootDir a relative `iosXctestrun` was
       // resolved against.
       const source = config.iosXctestrun ? '`iosXctestrun`' : 'TAPSMITH_IOS_XCTESTRUN';
-      throw new Error(resolve.describeMissingExplicitXctestrun(iosXctestrunPath, source));
+      throw tagFailureKind(new Error(resolve.describeMissingExplicitXctestrun(iosXctestrunPath, source)), 'config');
     }
     const stale = resolve.staleExplicitXctestrunWarning(iosXctestrunPath);
     if (stale) process.stderr.write(`[tapsmith] ${stale}\n`);
@@ -390,7 +391,7 @@ export async function resolveAgentArtifacts(
       const { findDeviceXctestrun, describeMissingDeviceXctestrun } = await import('./ios-device-resolve.js');
       iosXctestrunPath = findDeviceXctestrun(config.rootDir);
       if (!iosXctestrunPath && options.requireXctestrun) {
-        throw new Error(describeMissingDeviceXctestrun(config.rootDir));
+        throw tagFailureKind(new Error(describeMissingDeviceXctestrun(config.rootDir)), 'infrastructure');
       }
     } else {
       const { ensureSimulatorAgent } = await import('./ios-simulator-build.js');
@@ -498,7 +499,7 @@ async function installAppUnderTest(
         const message = absentAndroidAppMessage(config.package, serial);
         phase('install', 'start', `checking whether ${config.package} is installed`);
         phase('install', 'fail', message);
-        throw new Error(message);
+        throw tagFailureKind(new Error(message), 'app_launch');
       }
       progress('app install skipped');
       phase('install', 'skip', 'no Android APK configured');
@@ -534,7 +535,7 @@ async function installAppUnderTest(
     } catch (err) {
       phase('install', 'fail', `failed to install ${path.basename(resolvedApk)}`);
       timing('failed');
-      throw new Error(`Failed to install app APK: ${err instanceof Error ? err.message : String(err)}`);
+      throw carryFailureKind(err, new Error(`Failed to install app APK: ${err instanceof Error ? err.message : String(err)}`), 'app_launch');
     }
     progress('app install complete');
     phase('install', 'complete', `installed ${path.basename(resolvedApk)}`);
@@ -565,7 +566,7 @@ async function installAppUnderTest(
     } catch (err) {
       phase('install', 'fail', `failed to install ${path.basename(resolvedApp)}`);
       timing('failed');
-      throw new Error(`Failed to install iOS app: ${err instanceof Error ? err.message : String(err)}`);
+      throw carryFailureKind(err, new Error(`Failed to install iOS app: ${err instanceof Error ? err.message : String(err)}`), 'app_launch');
     }
     progress('app install complete');
     phase('install', 'complete', `installed ${path.basename(resolvedApp)} on ${serial}`);
@@ -605,7 +606,7 @@ async function installAppUnderTest(
     (err: unknown) => {
       phase('install', 'fail', `failed to install ${path.basename(resolvedApp)}`);
       timing('failed');
-      throw new Error(`Failed to install iOS app: ${err instanceof Error ? err.message : String(err)}`);
+      throw carryFailureKind(err, new Error(`Failed to install iOS app: ${err instanceof Error ? err.message : String(err)}`), 'app_launch');
     },
   );
   // The caller awaits this only after resolving the agent artifacts, which
@@ -805,7 +806,7 @@ export async function reinstallChangedBuild(
     session.prepared = await launchConfiguredApp(session.context, 'launch after reinstall', { freshInstall: false });
   } catch (err) {
     session.prepared = undefined;
-    throw new Error(`${session.label}: ${message}, but failed to launch it: ${err instanceof Error ? err.message : String(err)}`);
+    throw carryFailureKind(err, new Error(`${session.label}: ${message}, but failed to launch it: ${err instanceof Error ? err.message : String(err)}`), 'app_launch');
   }
   session.context.notices.push({ kind: 'app-reinstalled', title: name, message: `${message}.`, timestamp: Date.now() });
   return { reinstalled: true, message, durationMs: Date.now() - started };
@@ -872,7 +873,7 @@ export async function openDeviceSession(
   const ready = await client.waitForReady(opts.connectTimeoutMs ?? 10_000);
   if (!ready) {
     if (!opts.client) client.close();
-    throw new Error(`${label}: Failed to connect to daemon at ${spec.daemonAddress}`);
+    throw tagFailureKind(new Error(`${label}: Failed to connect to daemon at ${spec.daemonAddress}`), 'infrastructure');
   }
 
   const device = new Device(client, config);
@@ -1108,7 +1109,7 @@ export async function openDeviceSession(
         message = await missingAndroidAgentError(message, artifacts, config.rootDir).catch(() => undefined) ?? message;
       }
       phase('agent', 'fail', message);
-      throw new Error(`Failed to start agent: ${message}`);
+      throw carryFailureKind(err, new Error(`Failed to start agent: ${message}`), 'infrastructure');
     }
     progress('agent connected');
     phase('agent', 'complete', 'agent connected');
@@ -1137,7 +1138,7 @@ export async function openDeviceSession(
         });
       } catch (err) {
         phase('launch', 'fail', `failed to launch ${config.package}`);
-        throw new Error(`Failed to launch app: ${err instanceof Error ? err.message : String(err)}`);
+        throw carryFailureKind(err, new Error(`Failed to launch app: ${err instanceof Error ? err.message : String(err)}`), 'app_launch');
       }
       progress('app launched');
       // Said before any test waits on a locator (PILOT-1533); the notice gives the rest.
@@ -1168,7 +1169,7 @@ export async function openDeviceSession(
     await closeDeviceSession(session);
     if (claimed && !opts.adopt) releaseDeviceClaim(spec.serial, opts.claimSession);
     const message = err instanceof Error ? err.message : String(err);
-    throw new Error(message.startsWith(label) ? message : `${label}: ${message}`);
+    throw carryFailureKind(err, new Error(message.startsWith(label) ? message : `${label}: ${message}`));
   }
 }
 

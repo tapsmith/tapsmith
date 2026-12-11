@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { TapsmithGrpcClient } from '../grpc-client.js';
 import { WebViewHandle, type WebViewLocatorProbe } from '../webview-handle.js';
 import { isStrictModeViolation } from '../element-handle.js';
+import { classifyFailure } from '../telemetry.js';
 import { expect as texpect } from '../expect.js';
 
 const TIMEOUT_MS = 400;
@@ -179,6 +180,12 @@ describe('WebView strict mode (PILOT-227)', () => {
       await expect(handle.getByText('Missing').click()).rejects.toThrow(
         `Timed out waiting for "text=Missing" in WebView (${TIMEOUT_MS}ms)`,
       );
+    });
+
+    it('counts the miss as a locator failure for telemetry (PILOT-1633)', async () => {
+      const { handle } = makeHandle([]);
+      const err = await handle.getByText('Missing').click().catch((e: unknown) => e);
+      expect(classifyFailure(err)).toBe('locator');
     });
   });
 

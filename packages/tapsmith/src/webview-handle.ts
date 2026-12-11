@@ -15,6 +15,7 @@ import { extractStack } from './trace/trace-collector.js';
 import type { WebKitInspectorClient } from './webkit-inspector.js';
 import { unknownWebViewRoleMessage, webViewRolesFor, deepQueryAllJs, deepQueryJs, withDomHelpers } from './webview-dom-js.js';
 import { assertTextArg } from './selectors.js';
+import { carryFailureKind } from './telemetry.js';
 
 const WEB_SOCKET_CONNECT_TIMEOUT_MS = 5_000;
 const WEBVIEW_CLOSE_RPC_TIMEOUT_MS = 2_000;
@@ -636,10 +637,11 @@ export class WebViewHandle {
       if (found) return;
       await sleep(nextDelay(deadline));
     }
-    throw new Error(
+    // A locator miss for telemetry, unless the last read failed for a reason of its own.
+    throw carryFailureKind(lastReadError, new Error(
       `Timed out waiting for selector "${selector}" in WebView (${timeout}ms)`,
       lastReadError === undefined ? undefined : { cause: lastReadError },
-    );
+    ), 'locator');
   }
 
   /**
@@ -754,10 +756,11 @@ export class WebViewHandle {
       if (Date.now() >= deadline) break;
       await sleep(nextDelay(deadline));
     }
-    throw new Error(
+    // A locator miss for telemetry, unless the last read failed for a reason of its own.
+    throw carryFailureKind(lastReadError, new Error(
       `Timed out waiting for "${loc._selector}" in WebView (${timeout}ms)`,
       lastReadError === undefined ? undefined : { cause: lastReadError },
-    );
+    ), 'locator');
   }
 
   /**

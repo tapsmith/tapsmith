@@ -604,6 +604,7 @@ function resolveInvocation(root: Command, written: string[], mode: { strict: boo
 const NOT_COMMANDS: Array<{ text: string; files: string[]; reason: string; lineIncludes?: string }> = [
   { text: 'tapsmith run', files: ['docs/telemetry.md', 'packages/tapsmith/src/telemetry.ts'], reason: 'telemetry event name' },
   { text: 'tapsmith install', files: ['docs/telemetry.md', 'packages/tapsmith/src/telemetry.ts'], reason: 'telemetry event name' },
+  { text: 'tapsmith setup failed', files: ['docs/telemetry.md', 'packages/tapsmith/src/telemetry.ts'], reason: 'telemetry event name' },
   { text: 'tapsmith show-trace t.zip --force-install', files: ['docs/api-reference.md'], reason: 'the documented example of a refused flag' },
   { text: 'tapsmith test --device --workers 2', files: ['docs/api-reference.md'], reason: 'the documented example of a value flag given a flag' },
   { text: 'tapsmith setup-ios-device', files: ['docs/api-reference.md'], reason: 'the 0.5.0 name in the iOS rename table (PILOT-271)', lineIncludes: '| `tapsmith ios ' },

@@ -29,6 +29,7 @@ import {
   releaseDeviceClaim,
   withoutHeldDevices,
 } from '../device-claims.js';
+import { tagFailureKind } from '../telemetry.js';
 
 const DEFAULT_ADDRESS = 'localhost:50051';
 
@@ -221,9 +222,9 @@ export async function ensureConnected(device?: string): Promise<TapsmithGrpcClie
   if (_connections.length === 0) {
     // Why, in the tool result: few MCP clients show the server's stderr,
     // where these reasons used to be the only place they appeared (PILOT-463).
-    throw new Error(_discoveryFailures.length > 0
+    throw tagFailureKind(new Error(_discoveryFailures.length > 0
       ? withDetail('No Tapsmith daemon is available', _discoveryFailures.flatMap((m) => m.split('\n')))
-      : 'No Tapsmith daemon is available: the session closed while one was starting.');
+      : 'No Tapsmith daemon is available: the session closed while one was starting.'), 'infrastructure');
   }
 
   _ready = true;
@@ -1454,7 +1455,7 @@ async function ensurePrimaryTarget(
     discardDaemon(conn);
     await refreshDeviceIndex();
     const targetMiss = target && configTargetMissMessageFor(target, platform ?? target.platform, { visible, all, unusable }, exclude);
-    throw new Error(targetMiss || noDeviceMessageWithClaims(all, platform, wanted, visible, uiHeldDevices(), pinSource, unusable));
+    throw tagFailureKind(new Error(targetMiss || noDeviceMessageWithClaims(all, platform, wanted, visible, uiHeldDevices(), pinSource, unusable)), 'device');
   }
 
   conn.claimedBy = key;
@@ -2531,7 +2532,7 @@ async function startAgentFromConfig(
 
   const fail = (what: string, msg: string): void => {
     log(`Warning: ${what} (${describeGrpcStatus(msg)}). Device tools may not work.`);
-    if (options?.required) throw new Error(`Failed to start the agent on ${options.serial ?? 'this device'}: ${msg}`);
+    if (options?.required) throw tagFailureKind(new Error(`Failed to start the agent on ${options.serial ?? 'this device'}: ${msg}`), 'infrastructure');
   };
 
   const rootDir = config?.rootDir ?? process.cwd();

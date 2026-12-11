@@ -12,6 +12,7 @@ import { appDependsOn, appDependsOnTapsmithHooks } from './init-detect.js';
 import { devClientLaunchUrl, devClientScheme, devServerPorts, devServerRouteHint, devServerUrlForDevice, findDevServer, inspectDevBuild, reverseDevServerPort, type DevServerFetch, type HostAdb } from './dev-client.js';
 import { devClientScreen, METRO_DEV_CLIENT_DOCS, type DevClientScreen } from './dev-screen.js';
 import { systemAlertAnswerCall } from './system-alert-call.js';
+import { carryFailureKind, tagFailureKind } from './telemetry.js';
 
 type SessionDevice = Pick<Device, '_sessionLaunches' | 'startAgent' | 'terminateApp' | 'launchApp' | 'restartApp' | 'waitForIdle' | 'currentPackage' | 'getByText' | 'locator' | 'pressBack' | 'clearAppData' | 'restoreAppState' | 'openDeepLink' | 'getAppState' | '_resetApp'>
 type SessionClient = Pick<TapsmithGrpcClient, 'ping' | 'getUiHierarchy' | 'takeSystemDialogEvents' | 'waitForAppReady'>
@@ -581,17 +582,29 @@ interface IosForegroundProbeTiming {
   retryDelayMs: number
 }
 
-/** Another package's system dialog that kept coming back past the dismissal
+/** @internal — exported for unit testing.
+ *  Another package's system dialog that kept coming back past the dismissal
  *  budget. Terminal for {@link ensureSessionReady}: a recovery round cannot
  *  clear a dialog the inline dismissals could not, and costs an agent restart. */
-class BlockingDialogError extends Error {}
+export class BlockingDialogError extends Error {
+  constructor(message?: string) {
+    super(message);
+    tagFailureKind(this, 'dialog');
+  }
+}
 
-/** A dialog that is (or may be) the app under test's own: its ANR or crash
+/** @internal — exported for unit testing.
+ *  A dialog that is (or may be) the app under test's own: its ANR or crash
  *  dialog, or one whose owner could not be read. Not handled inline, and not
  *  terminal: {@link ensureSessionReady}'s recovery clears it, relaunches the
  *  app and reports the recovery, which is what makes a before-test preflight
  *  retry the file. */
-class AppUnderTestDialogError extends Error {}
+export class AppUnderTestDialogError extends Error {
+  constructor(message?: string) {
+    super(message);
+    tagFailureKind(this, 'dialog');
+  }
+}
 
 /** Dismissals of blocking system dialogs within one
  *  {@link ensureSessionReady} call, so a dialog that keeps coming back ends
@@ -817,9 +830,11 @@ async function ensureSessionReadyInner(
       }
     }
 
-    throw new Error(
+    // Keeps the last error's category (a dialog, say) for telemetry; one
+    // nothing recognises is the app's session not coming up: app_launch.
+    throw carryFailureKind(lastError, new Error(
       `${ctx.label}: session preflight failed during ${phase}: ${formatError(lastError)}`,
-    );
+    ), 'app_launch');
   });
 }
 

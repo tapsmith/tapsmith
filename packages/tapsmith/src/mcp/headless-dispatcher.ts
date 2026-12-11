@@ -23,10 +23,10 @@ import { knownInstalledBuilds, rememberInstalledBuilds } from '../installed-buil
 import { knownCaptureFailures, rememberCaptureFailures } from '../capture-warnings.js';
 import { knownStaleBuildWarnings, rememberStaleBuildWarnings } from '../stale-build-warnings.js';
 import { foldBackCapabilities } from '../app-reset.js';
-import { telemetry } from '../telemetry.js';
+import { telemetry, classifyFailure, classifySetupFailure, tagFailureKind, telemetryPlatformOf, type FailureKind } from '../telemetry.js';
 import { ensurePlatformTarget, platformTargetIsLive, type PlatformTarget } from './connection.js';
 import { beginOutputRun } from '../output-ledger.js';
-import { deviceGroupNames, deviceGroupSize, pinnedDeviceSerials, primaryDevicePin, resolveDeviceGroup, type TapsmithConfig } from '../config.js';
+import { evaluatedTelemetryOf, deviceGroupNames, deviceGroupSize, pinnedDeviceSerials, primaryDevicePin, resolveDeviceGroup, type TapsmithConfig } from '../config.js';
 import { deviceGroupSignature, deviceSignature } from '../project.js';
 import type {
   TestDispatcher,
@@ -170,6 +170,14 @@ export class HeadlessTestDispatcher implements TestDispatcher {
   private _targets = new Map<string, PlatformTarget>();
   /** Why a platform has no target, kept so a run for it can say so. */
   private _targetErrors = new Map<string, string>();
+  /** The {@link FailureKind} of each `_targetErrors` entry, for telemetry. */
+  private _targetErrorKinds = new Map<string, FailureKind>();
+  /** Why the config failed to load, for telemetry's category and opt-out check. */
+  private _configLoadError: unknown = null;
+  /** Set once a file has reached a run child: later failures are not setup failures. */
+  private _fileRanThisSession = false;
+  /** The first file of the current run request that failed before a child ran it. */
+  private _runSetupFailure: { kind: FailureKind; platform?: 'android' | 'ios' } | undefined;
   /**
    * Platforms already retried during the current run request, so a stuck one is
    * not retried per file. Cleared when a new request arrives — see
@@ -270,6 +278,12 @@ export class HeadlessTestDispatcher implements TestDispatcher {
     this._retriedTargets.clear();
     // Each run scans the test files afresh (PILOT-1013).
     this._scanNetworkApis.newRun();
+    // A config that would not load leaves no file to run, so the request ends
+    // here without reaching a file: a setup failure for telemetry.
+    if (!this._config && this._configLoadError) {
+      this._noteSetupFailure(classifyFailure(this._configLoadError), undefined);
+      this._reportSetupFailure();
+    }
   }
 
   async runFiles(files: string[], options?: { testFilter?: string; project?: string }): Promise<TestRunResult> {
@@ -570,6 +584,7 @@ export class HeadlessTestDispatcher implements TestDispatcher {
    * Always a fresh synthetic result — falling back to _lastRunEnd would
    * report the PREVIOUS run's outcome. */
   private _endRunState(): void {
+    this._reportSetupFailure();
     if (this._isRunning) endTestRun();
     this._isRunning = false;
     this._stopRequested = false;
@@ -1018,6 +1033,7 @@ export class HeadlessTestDispatcher implements TestDispatcher {
   private async _resolvePlatformTargets(config: TapsmithConfig | null): Promise<void> {
     this._targets.clear();
     this._targetErrors.clear();
+    this._targetErrorKinds.clear();
     this._retriedTargets.clear();
     if (!config) return;
 
@@ -1153,6 +1169,7 @@ export class HeadlessTestDispatcher implements TestDispatcher {
       const target = await ensurePlatformTarget(pin ? { ...effective, device: pin } : effective, pin ? 'run_tests' : 'config');
       this._targets.set(key, target);
       this._targetErrors.delete(key);
+      this._targetErrorKinds.delete(key);
       this._deviceSerial ??= target.deviceSerial;
       log(`Using ${key === DEFAULT_PLATFORM_KEY ? 'device' : `${key} device`} ${target.deviceSerial} via ${target.address}`);
       for (const m of target.members ?? []) log(`  group member ${m.name}: ${m.deviceSerial} via ${m.address}`);
@@ -1161,6 +1178,8 @@ export class HeadlessTestDispatcher implements TestDispatcher {
       // gRPC status reads in words.
       const message = startFailureMessage(err);
       this._targetErrors.set(key, message);
+      // Resolving a target is the device setup: what nothing recognises is a device failure.
+      this._targetErrorKinds.set(key, classifySetupFailure(err, 'device'));
       log(`Warning: ${key === DEFAULT_PLATFORM_KEY ? 'device' : key} setup failed: ${message}`);
     }
   }
@@ -1304,6 +1323,7 @@ export class HeadlessTestDispatcher implements TestDispatcher {
     log(`Daemon at ${target.address} is gone; re-resolving the ${key === DEFAULT_PLATFORM_KEY ? 'device' : key} target`);
     this._targets.delete(key);
     this._targetErrors.set(key, `The daemon at ${target.address} stopped responding.`);
+    this._targetErrorKinds.set(key, 'infrastructure');
     this._retriedTargets.delete(key);
   }
 
@@ -1489,6 +1509,7 @@ export class HeadlessTestDispatcher implements TestDispatcher {
     testFilter?: string,
   ): Promise<RunFileChildResult> {
     if (!this._serializedConfig) {
+      this._noteSetupFailure(this._configLoadError ? classifyFailure(this._configLoadError) : 'config', undefined);
       throw new Error('No Tapsmith config is loaded, so there is nothing to run against.');
     }
 
@@ -1497,17 +1518,30 @@ export class HeadlessTestDispatcher implements TestDispatcher {
     // may have added the test the grep selects (PILOT-730).
     const grep = this._grepFiltersFor(projectName);
 
-    const target = await this._ensureTargetForProject(projectName);
-    const serializedConfig = this._configForProject(projectName);
     // The primary's group name comes from the project's config (`use.devices`
     // is project-level); the child takes the names as given.
     const runProject = projectName ? this._projects.find((p) => p.name === projectName) : undefined;
+    let target: PlatformTarget;
+    try {
+      target = await this._ensureTargetForProject(projectName);
+    } catch (err) {
+      const key = platformKeyForProject(this._projects, projectName, this._config?.platform);
+      const effective = runProject?.effectiveConfig ?? this._config;
+      this._noteSetupFailure(
+        // A session-wide request may fail on another key's error (selectPlatformTarget).
+        this._targetErrorKinds.get(key) ?? [...this._targetErrorKinds.values()][0] ?? classifyFailure(err),
+        effective ? telemetryPlatformOf(effective) : undefined,
+      );
+      throw err;
+    }
+    const serializedConfig = this._configForProject(projectName);
     const deviceName = resolveDeviceGroup(runProject?.effectiveConfig ?? this._config ?? {})[0].name;
 
     const networkApisInRun = await this._networkApisInRun();
     this._beginOutputRun();
     const scripts = this._scripts!;
     return new Promise((resolve, reject) => {
+      this._fileRanThisSession = true;
       const child = fork(scripts.watchRunScript, [], {
         stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
         ...(scripts.tsxBin ? { execPath: scripts.tsxBin } : {}),
@@ -1699,6 +1733,35 @@ export class HeadlessTestDispatcher implements TestDispatcher {
     );
   }
 
+  // ─── Setup-failure telemetry (PILOT-1633) ───
+
+  /** Note why a file of this run request could not reach a run child. The first one counts. */
+  private _noteSetupFailure(kind: FailureKind, platform: 'android' | 'ios' | undefined): void {
+    this._runSetupFailure ??= { kind, ...(platform ? { platform } : {}) };
+  }
+
+  /**
+   * A run request in which no file reached a run child, in a session where
+   * none ever has, is a run that ended before its first file: report it as
+   * `tapsmith setup failed`. The client sends it at most once per server.
+   */
+  private _reportSetupFailure(): void {
+    const failure = this._runSetupFailure;
+    this._runSetupFailure = undefined;
+    if (!failure || this._fileRanThisSession) return;
+    try {
+      const event = { mode: 'mcp' as const, platform: failure.platform, failureKind: failure.kind };
+      if (this._config) {
+        telemetry.recordSetupFailed(this._config, event);
+      } else {
+        const evaluated = evaluatedTelemetryOf(this._configLoadError);
+        telemetry.recordSetupFailed(undefined, event, evaluated ? { unloadedConfig: { telemetry: evaluated.value } } : {});
+      }
+    } catch {
+      // Telemetry never surfaces.
+    }
+  }
+
   // ─── Config discovery ───
 
   private async _loadConfigWithFallback(): Promise<import('../config.js').TapsmithConfig | null> {
@@ -1711,6 +1774,7 @@ export class HeadlessTestDispatcher implements TestDispatcher {
         // that no MCP client ever reads.
         this._configWarning = result.warning ?? null;
         this._configError = null;
+        this._configLoadError = null;
         if (result.configPath) log(`Using config: ${path.relative(process.cwd(), result.configPath) || result.configPath}`);
         if (result.warning) log(`Warning: ${result.warning}`);
         return result.config;
@@ -1720,6 +1784,7 @@ export class HeadlessTestDispatcher implements TestDispatcher {
         this._configPath = null;
         this._configWarning = `Failed to load the Tapsmith config: ${message}\nRestart the MCP server once it is fixed; the load is not retried within a session.`;
         this._configError = message;
+        this._configLoadError = err;
         log(`Warning: failed to load config: ${message}`);
         return null;
       });
@@ -1842,7 +1907,7 @@ export function selectPlatformTarget(
     if (anyReason) throw new Error(anyReason);
   }
 
-  throw new Error(`No device is configured for ${key === DEFAULT_PLATFORM_KEY ? 'this session' : key}.`);
+  throw tagFailureKind(new Error(`No device is configured for ${key === DEFAULT_PLATFORM_KEY ? 'this session' : key}.`), 'device');
 }
 
 /**

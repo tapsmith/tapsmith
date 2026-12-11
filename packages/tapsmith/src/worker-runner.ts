@@ -34,7 +34,7 @@ import {
 } from './device-session.js';
 import { createActionProgressMessenger } from './action-progress-renderer.js';
 import type { TapsmithReporter } from './reporter.js';
-import { telemetry } from './telemetry.js';
+import { telemetry, knownFailureKind } from './telemetry.js';
 import { describeGrpcStatus } from './start-failure.js';
 
 
@@ -376,7 +376,8 @@ process.on('message', async (msg: MainToWorkerMessage) => {
     send({
       type: 'error',
       workerId,
-      error: { message: error.message, stack: error.stack },
+      error: { message: error.message, stack: error.stack, failureKind: knownFailureKind(error) },
     });
   }
 });
+

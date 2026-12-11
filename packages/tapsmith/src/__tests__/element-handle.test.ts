@@ -6,6 +6,7 @@ import { ElementHandle, StrictModeViolationError, isStrictModeViolation, buildSt
 import { TraceCollector, type TraceCapture } from '../trace/trace-collector.js';
 import type { AnyTraceEvent, ActionTraceEvent } from '../trace/types.js';
 import { isAbortError, TestAbortedError } from '../abort.js';
+import { classifyFailure } from '../telemetry.js';
 import { type Selector, _text, _textContains, _role, _className, _id, _testId, _contentDesc, _xpath, formatSelector, selectorToProto } from '../selectors.js';
 import type {
   TapsmithGrpcClient,
@@ -1108,6 +1109,19 @@ describe('tap()', () => {
     const client = makeMockClient({ findElements });
     const handle = new ElementHandle(client, _text('Submit'), 500);
     await expect(handle.tap()).rejects.toThrow(/is disabled/);
+  });
+
+  it('marks its auto-wait deadline errors as locator failures for telemetry (PILOT-1633)', async () => {
+    const disabled = makeMockClient({ findElements: vi.fn(async () => makeFindElementsResponse([makeElementInfo({ enabled: false })])) });
+    const disabledErr = await new ElementHandle(disabled, _text('Submit'), 300).tap().catch((e: unknown) => e);
+    expect(classifyFailure(disabledErr)).toBe('locator');
+    const missing = makeMockClient({ findElements: vi.fn(async () => makeFindElementsResponse([])) });
+    const missingErr = await withFakeClock(5000, () => new ElementHandle(missing, _text('Save'), 2000).tap()).catch((e: unknown) => e);
+    expect((missingErr as Error).message).toMatch(/was not found after waiting/);
+    expect(classifyFailure(missingErr)).toBe('locator');
+    const neverVisible = await withFakeClock(5000, () => new ElementHandle(missing, _text('Welcome'), 2000).waitFor({ state: 'visible', timeout: 1000 })).catch((e: unknown) => e);
+    expect((neverVisible as Error).message).toMatch(/did not reach state "visible"/);
+    expect(classifyFailure(neverVisible)).toBe('locator');
   });
 
   it('reports "not found", not "disabled", when the element was disabled for a tick and then vanished (review follow-up)', async () => {

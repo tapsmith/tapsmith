@@ -249,8 +249,9 @@ export interface TapsmithConfig {
 
   /**
    * Anonymous usage telemetry (default true). Tapsmith reports one event per
-   * test-file run — run mode, platform, pass/fail counts, SDK/Node/OS
-   * versions — under a random per-machine id. It never sends test names,
+   * test-file run — run mode, platform, pass/fail counts, failure categories,
+   * SDK/Node/OS versions — and one when a run fails before its first test
+   * file, under a random per-machine id. It never sends test names,
    * locators, app identifiers, or file paths. Set `false` to opt out; the
    * `TAPSMITH_TELEMETRY=0` environment variable does the same without a
    * config change. See `docs/telemetry.md`.
@@ -589,6 +590,42 @@ export class ConfigValidationError extends Error {
 /** By code, not class: the error may come from another copy of this module (a config loaded through tsx). */
 export function isConfigValidationError(err: unknown): err is ConfigValidationError {
   return err instanceof Error && (err as { code?: unknown }).code === 'TAPSMITH_INVALID_CONFIG';
+}
+
+// Symbol.for: the error may come from another copy of this module.
+const EVALUATED_TELEMETRY = Symbol.for('tapsmith.configTelemetry');
+
+/**
+ * Record on a validation error the `telemetry` value of the config object it
+ * was raised for: only ever a config file's own default export, checked after
+ * the file was imported. A config that fails validation never loads, so this
+ * is the only way to honour its opt-out when reporting the failure
+ * (telemetry's `tapsmith setup failed`). Returns `err`.
+ */
+function withEvaluatedTelemetry(err: unknown, raw: unknown): unknown {
+  if (isConfigValidationError(err) && !(EVALUATED_TELEMETRY in err) && isPlainObject(raw)) {
+    Object.defineProperty(err, EVALUATED_TELEMETRY, {
+      value: { value: (raw as { telemetry?: unknown }).telemetry },
+      enumerable: false,
+      configurable: true,
+    });
+  }
+  return err;
+}
+
+function withoutEvaluatedTelemetry(err: unknown): unknown {
+  if (isConfigValidationError(err) && EVALUATED_TELEMETRY in err) delete (err as unknown as Record<symbol, unknown>)[EVALUATED_TELEMETRY];
+  return err;
+}
+
+/**
+ * The `telemetry` value of the config a validation error was raised for, when
+ * the config was evaluated far enough to have one; `undefined` when it never
+ * was (a syntax error, an import that threw, no config object at all).
+ */
+export function evaluatedTelemetryOf(err: unknown): { value: unknown } | undefined {
+  if (!isConfigValidationError(err)) return undefined;
+  return (err as unknown as Record<symbol, { value: unknown } | undefined>)[EVALUATED_TELEMETRY];
 }
 
 function invalid(source: string, issue: string): ConfigValidationError {
@@ -1320,7 +1357,7 @@ function configFromModule(mod: Record<string, unknown>, configPath: string): Par
     );
   }
   const issues = configShapeIssues(config);
-  if (issues.length > 0) throw new ConfigValidationError(issues, { configPath });
+  if (issues.length > 0) throw withEvaluatedTelemetry(new ConfigValidationError(issues, { configPath }), config);
   return config as Partial<TapsmithConfig>;
 }
 
@@ -1774,7 +1811,10 @@ async function importConfigModule(configPath: string, fresh?: FreshLoad): Promis
   } catch (err) {
     // `defineConfig`'s own checks throw while the config is imported: say
     // which file, the way load-time validation does, not as a load failure.
-    const traced = withConfigFile(err, configPath);
+    // Whatever threw while the config was imported, the config itself never
+    // finished evaluating: a value recorded on the error belongs to some other
+    // object (a base config it loads or builds), not to this config's opt-out.
+    const traced = withoutEvaluatedTelemetry(withConfigFile(err, configPath));
     if (traced !== err) throw traced;
     throw await explainMissingTapsmith(configPath, err);
   }
@@ -2368,7 +2408,7 @@ async function loadConfigFile(configPath: string, root: string, options: LoadCon
         raw,
       );
     } catch (err) {
-      throw withConfigFile(err, configPath);
+      throw withEvaluatedTelemetry(withConfigFile(err, configPath), original);
     }
   } catch (err) {
     throw dependencies ? withDependencies(err, dependencies) : err;

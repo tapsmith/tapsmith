@@ -4,9 +4,10 @@
  * Without usage numbers there is no way to tell five users from five
  * thousand, so nothing to prioritise against. This module reports the
  * minimum needed for that: one event per test-file run (which run mode,
- * which platform, how many tests passed/failed, how long it took) plus a
- * one-off `install` event when a machine's anonymous id is first created,
- * each stamped with the SDK, Node and OS versions.
+ * which platform, how many tests passed/failed, which category of failure,
+ * how long it took), one event when a run fails before its first test file,
+ * plus a one-off `install` event when a machine's anonymous id is first
+ * created, each stamped with the SDK, Node and OS versions.
  *
  * What is deliberately NOT collected: test names, locators, app or package
  * identifiers, file paths, device serials, hostnames, usernames, IP-derived
@@ -29,6 +30,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { TapsmithConfig } from './config.js';
+import { isRecoverableInfrastructureError } from './worker-protocol.js';
 
 // ─── Types ───
 
@@ -38,6 +40,31 @@ import type { TapsmithConfig } from './config.js';
  * MCP re-runs all go through the UI worker and so count as `ui`.
  */
 export type RunMode = 'test' | 'test-parallel' | 'ui' | 'watch' | 'mcp';
+
+/**
+ * Why a test (or a run's setup) failed, as a closed category. Computed by
+ * {@link classifyFailure} from the error's type and, for `infrastructure`,
+ * the runner's list of infrastructure-failure signatures in its message; never
+ * sent as anything but one of these words: user error class names, messages,
+ * locators and stacks stay on the machine.
+ */
+export type FailureKind =
+  | 'config'
+  | 'device'
+  | 'app_launch'
+  | 'infrastructure'
+  | 'dialog'
+  | 'locator'
+  | 'strict_mode'
+  | 'assertion'
+  | 'timeout'
+  | 'user_code';
+
+/** Every {@link FailureKind}, in documentation order. */
+export const FAILURE_KINDS: readonly FailureKind[] = [
+  'config', 'device', 'app_launch', 'infrastructure', 'dialog',
+  'locator', 'strict_mode', 'assertion', 'timeout', 'user_code',
+];
 
 /** What a completed test-file run reports. Counts only — never names. */
 export interface TelemetryRunEvent {
@@ -50,6 +77,20 @@ export interface TelemetryRunEvent {
   failed: number;
   skipped: number;
   durationMs: number;
+  /** The most common category among the failed tests; absent when none failed. */
+  failureKind?: FailureKind;
+  /** Every distinct category among the failed tests, sorted; absent when none failed. */
+  failureKinds?: FailureKind[];
+  /** Whether a hook (before or after) of the file failed. */
+  hookFailed: boolean;
+}
+
+/** What a run that ended before its first test file reports. */
+export interface TelemetrySetupFailedEvent {
+  mode: RunMode;
+  /** Absent when the failure came before a platform was known (a config that would not load). */
+  platform?: 'android' | 'ios';
+  failureKind: FailureKind;
 }
 
 /**
@@ -61,7 +102,7 @@ export interface TelemetryRunEvent {
 export interface TelemetryPayload {
   /** PostHog project token — public by design, like every PostHog client key. */
   api_key: string;
-  event: 'tapsmith install' | 'tapsmith run';
+  event: 'tapsmith install' | 'tapsmith run' | 'tapsmith setup failed';
   /** Random UUID stored in `~/.tapsmith/telemetry.json`; not derived from anything. */
   distinct_id: string;
   timestamp: string;
@@ -84,15 +125,19 @@ export interface TelemetryProperties {
   $geoip_disable: true;
   /** Anonymous events: no person profile is ever built for the id. */
   $process_person_profile: false;
-  // `tapsmith run` only:
+  // "tapsmith run" and "tapsmith setup failed":
   mode?: RunMode;
   platform?: 'android' | 'ios';
+  failure_kind?: FailureKind;
+  // "tapsmith run" only:
   devices?: number;
   tests?: number;
   passed?: number;
   failed?: number;
   skipped?: number;
   duration_ms?: number;
+  failure_kinds?: FailureKind[];
+  hook_failed?: boolean;
 }
 
 interface TelemetryState {
@@ -276,6 +321,10 @@ export class Telemetry {
   private _installAttempted = false;
   private readonly _pending = new Set<Promise<void>>();
   private _consecutiveFailures = 0;
+  /** True once this process has reported a setup failure: one per invocation. */
+  private _setupFailedReported = false;
+  /** True once this process has printed the notice, whether or not the flag could be persisted. */
+  private _noticePrinted = false;
 
   constructor(opts: TelemetryOptions = {}) {
     this._env = opts.env ?? process.env;
@@ -360,9 +409,10 @@ export class Telemetry {
    */
   printNoticeIfFirstRun(config: Pick<TapsmithConfig, 'telemetry'> | undefined): boolean {
     try {
-      if (!this.isEnabled(config)) return false;
+      if (!this.isEnabled(config) || this._noticePrinted) return false;
       const state = this._peekState() ?? { createdAt: new Date().toISOString(), noticeShown: false };
       if (state.noticeShown) return false;
+      this._noticePrinted = true;
       this._writeNotice(telemetryNoticeText());
       // Only burn the once-per-machine flag when the notice actually reached a
       // person. An MCP server whose stderr is the host's log leaves it unset,
@@ -385,6 +435,48 @@ export class Telemetry {
     try {
       this._maybeSendInstall();
       this._send(this._payload('run', run));
+    } catch {
+      // Telemetry never surfaces.
+    }
+  }
+
+  /**
+   * Report a run that ended before its first test file: no device, a daemon
+   * or agent that would not start, a config that would not load. At most
+   * once per process, however many places notice the same failure; the entry
+   * point that decides the run is over (the CLI, the MCP server) is the only
+   * caller, so that is once per invocation — and, like
+   * {@link printNoticeIfFirstRun}, it must never be called from a forked
+   * child, since it prints the first-run notice if that has not been shown.
+   * Fire-and-forget like {@link recordRun}.
+   *
+   * `config` is the loaded config. When the config itself could not be
+   * loaded, pass instead the `telemetry` value it was evaluated with, if it
+   * got that far (a validation error records it: `evaluatedTelemetryOf`) as
+   * `unloadedConfig`: the event is then sent only if that value is absent or
+   * `true`. A config that never evaluated (a syntax error, an import that
+   * threw) has an opt-out that cannot be read, so with neither nothing is
+   * sent.
+   */
+  recordSetupFailed(
+    config: Pick<TapsmithConfig, 'telemetry'> | undefined,
+    event: TelemetrySetupFailedEvent,
+    opts: { unloadedConfig?: { telemetry?: unknown } } = {},
+  ): void {
+    if (this._setupFailedReported) return;
+    try {
+      if (!config) {
+        const evaluated = opts.unloadedConfig?.telemetry;
+        if (!opts.unloadedConfig || (evaluated !== undefined && evaluated !== true)) return;
+      }
+      if (!this.isEnabled(config)) return;
+      this._setupFailedReported = true;
+      // The run may have failed before its entry point printed the
+      // first-run notice; nobody should learn about telemetry from a network
+      // log, so it is printed now if it never has been.
+      this.printNoticeIfFirstRun(config);
+      this._maybeSendInstall();
+      this._send(this._payload('setup-failed', undefined, event));
     } catch {
       // Telemetry never surfaces.
     }
@@ -416,7 +508,11 @@ export class Telemetry {
 
   // ─── Internals ───
 
-  private _payload(event: 'install' | 'run', run?: TelemetryRunEvent): TelemetryPayload {
+  private _payload(
+    event: 'install' | 'run' | 'setup-failed',
+    run?: TelemetryRunEvent,
+    setup?: TelemetrySetupFailedEvent,
+  ): TelemetryPayload {
     const sdkVersion = this._sdkVersion ?? (this._sdkVersion = readSdkVersion());
     const properties: TelemetryProperties = {
       session_id: this.sessionId(),
@@ -439,10 +535,18 @@ export class Telemetry {
       properties.failed = run.failed;
       properties.skipped = run.skipped;
       properties.duration_ms = run.durationMs;
+      if (run.failureKind) properties.failure_kind = run.failureKind;
+      if (run.failureKinds && run.failureKinds.length > 0) properties.failure_kinds = [...run.failureKinds];
+      properties.hook_failed = run.hookFailed;
+    }
+    if (setup) {
+      properties.mode = setup.mode;
+      if (setup.platform) properties.platform = setup.platform;
+      properties.failure_kind = setup.failureKind;
     }
     return {
       api_key: this._apiKey,
-      event: event === 'run' ? 'tapsmith run' : 'tapsmith install',
+      event: event === 'run' ? 'tapsmith run' : event === 'setup-failed' ? 'tapsmith setup failed' : 'tapsmith install',
       distinct_id: this._ensureId(),
       timestamp: new Date().toISOString(),
       properties,
@@ -619,7 +723,8 @@ export function telemetryNoticeText(): string {
   return [
     '',
     'Tapsmith collects anonymous usage data to guide development: SDK, Node and OS',
-    'versions, platform (Android/iOS), run mode, and pass/fail counts per run.',
+    'versions, platform (Android/iOS), run mode, pass/fail counts and failure',
+    'categories per run, and the category of a run that fails to start.',
     'It never sends test names, locators, app identifiers, or file paths.',
     'Opt out with `tapsmith telemetry disable`, TAPSMITH_TELEMETRY=0, or',
     '`telemetry: false` in tapsmith.config.ts. `tapsmith telemetry status` shows the',
@@ -628,21 +733,206 @@ export function telemetryNoticeText(): string {
   ].join('\n') + '\n';
 }
 
-/** Build the run event for a finished file from its results. */
+/**
+ * Build the run event for a finished file from its results. Each failed
+ * test's error is reduced to its {@link FailureKind} here; nothing else of it
+ * is kept. A test the user stopped is counted as failed, as reporters count
+ * it, but has no category: a stop is not a failure of the test or its setup.
+ */
 export function runEventFromResults(
-  results: ReadonlyArray<{ status: 'passed' | 'failed' | 'skipped'; durationMs: number }>,
+  results: ReadonlyArray<{ status: 'passed' | 'failed' | 'skipped'; durationMs: number; error?: unknown }>,
   base: Pick<TelemetryRunEvent, 'mode' | 'platform' | 'devices'>,
   durationMs: number,
+  extras: { hookFailed?: boolean } = {},
 ): TelemetryRunEvent {
   let passed = 0;
   let failed = 0;
   let skipped = 0;
+  const kindCounts = new Map<FailureKind, number>();
   for (const r of results) {
     if (r.status === 'passed') passed++;
-    else if (r.status === 'failed') failed++;
-    else skipped++;
+    else if (r.status === 'failed') {
+      failed++;
+      if (isUserStop(r.error)) continue;
+      const kind = classifyFailure(r.error);
+      kindCounts.set(kind, (kindCounts.get(kind) ?? 0) + 1);
+    } else skipped++;
   }
-  return { ...base, tests: results.length, passed, failed, skipped, durationMs: Math.round(durationMs) };
+  const event: TelemetryRunEvent = {
+    ...base, tests: results.length, passed, failed, skipped, durationMs: Math.round(durationMs),
+    hookFailed: extras.hookFailed === true,
+  };
+  if (kindCounts.size > 0) {
+    const kinds = [...kindCounts.keys()].sort();
+    // The most common; a tie goes to the first alphabetically, so the same
+    // results always give the same answer.
+    event.failureKind = kinds.reduce((best, k) => (kindCounts.get(k)! > kindCounts.get(best)! ? k : best));
+    event.failureKinds = kinds;
+  }
+  return event;
+}
+
+/**
+ * The platform a config targets, for a setup-failure event: its `platform`,
+ * else iOS when it names an iOS-only field, else Android — as the runner's
+ * `platform` fixture resolves it, without that fixture's refusal of the
+ * ambiguous case.
+ */
+export function telemetryPlatformOf(
+  config: Pick<TapsmithConfig, 'platform' | 'app' | 'simulator' | 'iosXctestrun'>,
+): 'android' | 'ios' {
+  if (config.platform) return config.platform;
+  return config.app != null || config.simulator != null || config.iosXctestrun != null ? 'ios' : 'android';
+}
+
+// ─── Failure categories ───
+
+/**
+ * Where an error carries its {@link FailureKind}. `Symbol.for`, like the
+ * SDK's other brands, so an error from another copy of the module (a config
+ * or test file loaded through tsx) still carries it. Invisible in messages,
+ * stacks and `JSON.stringify`.
+ */
+const FAILURE_KIND_BRAND = Symbol.for('tapsmith.failureKind');
+const STRICT_MODE_VIOLATION_BRAND = Symbol.for('tapsmith.StrictModeViolationError');
+const RUNNER_TIMEOUT_BRAND = Symbol.for('tapsmith.RunnerTimeoutError');
+const ABORT_ERROR_BRAND = Symbol.for('tapsmith.AbortError');
+const CONFIG_LOAD_FAILURE_BRAND = Symbol.for('tapsmith.configLoadFailure');
+const CONFIG_ERROR_CODES = new Set(['TAPSMITH_INVALID_CONFIG', 'TAPSMITH_NOT_INSTALLED']);
+/** How far down an error's `cause` chain to look: wrappers are one or two deep. */
+const MAX_CAUSE_DEPTH = 5;
+
+/**
+ * Mark `err` as a failure of `kind`, for {@link classifyFailure}. Returns it,
+ * so a throw site reads `throw tagFailureKind(new Error(…), 'locator')`.
+ * A primitive or frozen error is returned unmarked.
+ */
+export function tagFailureKind<T>(err: T, kind: FailureKind): T {
+  if ((typeof err === 'object' && err !== null) || typeof err === 'function') {
+    try {
+      Object.defineProperty(err, FAILURE_KIND_BRAND, { value: kind, configurable: true, enumerable: false, writable: true });
+    } catch { /* frozen: unmarked */ }
+  }
+  return err;
+}
+
+/**
+ * Give `to` (an error that rewraps `from`'s message without keeping it as its
+ * `cause`) the category `from` is classified as — or, when `from` says
+ * nothing more specific than `user_code`, `fallback` (the step that failed,
+ * as the rewrapping site knows it). Returns `to`.
+ */
+export function carryFailureKind<T>(from: unknown, to: T, fallback?: FailureKind): T {
+  const kind = classifyFailure(from);
+  if (kind !== 'user_code') return tagFailureKind(to, kind);
+  // A bug in Tapsmith is not the failure of the step it happened in: no
+  // fallback, and the original kept as the cause, so
+  // {@link classifySetupFailure} still sees it through the rewrap.
+  if (isProgrammingError(from)) {
+    if (typeof to === 'object' && to !== null && (to as { cause?: unknown }).cause === undefined) {
+      try {
+        Object.defineProperty(to, 'cause', { value: from, configurable: true, enumerable: false, writable: true });
+      } catch { /* frozen: left as is */ }
+    }
+    return to;
+  }
+  return fallback ? tagFailureKind(to, fallback) : to;
+}
+
+/**
+ * A JavaScript engine error: a bug, not a failure of the device or the
+ * environment. Not `SyntaxError`, which a `JSON.parse` of malformed tool
+ * output throws (the same rule as the dispatcher's `isProgrammingError`).
+ */
+function isProgrammingError(err: unknown): boolean {
+  return err instanceof TypeError || err instanceof ReferenceError || err instanceof RangeError;
+}
+
+function explicitKind(err: unknown): FailureKind | undefined {
+  if (typeof err !== 'object' || err === null) return undefined;
+  const kind = (err as Record<symbol, unknown>)[FAILURE_KIND_BRAND];
+  return typeof kind === 'string' && (FAILURE_KINDS as readonly string[]).includes(kind) ? kind as FailureKind : undefined;
+}
+
+function isUserStop(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as Record<symbol, unknown>)[ABORT_ERROR_BRAND] === true;
+}
+
+/** The category one error, without its causes, says it is; `undefined` if it says nothing. */
+function directKind(err: object): FailureKind | undefined {
+  const explicit = explicitKind(err);
+  if (explicit) return explicit;
+  const brands = err as Record<symbol, unknown>;
+  const code = (err as { code?: unknown }).code;
+  if ((typeof code === 'string' && CONFIG_ERROR_CODES.has(code)) || brands[CONFIG_LOAD_FAILURE_BRAND] !== undefined) return 'config';
+  if (brands[STRICT_MODE_VIOLATION_BRAND] === true) return 'strict_mode';
+  if (brands[RUNNER_TIMEOUT_BRAND] === true) return 'timeout';
+  // The runner's own list of recoverable infrastructure failures (agent
+  // disconnected, daemon unavailable), matched as the retry logic matches it.
+  if (err instanceof Error && isRecoverableInfrastructureError(err)) return 'infrastructure';
+  return undefined;
+}
+
+/**
+ * The {@link FailureKind} of a test's or a run's failure. Decided by what the
+ * error *is* — a category its throw site marked it with, a brand or code the
+ * SDK's own error types carry, or the runner's existing list of
+ * infrastructure-failure signatures (matched in the message, so an error of
+ * the user's own that carries one, such as ECONNREFUSED, counts as
+ * `infrastructure`) — looking through its `cause` chain for a wrapper's
+ * reason. Anything else it does not recognise, a user's own error types
+ * included, is `user_code`. Only the category leaves the machine: never
+ * the message, the stack, a locator or an error class name.
+ */
+export function classifyFailure(err: unknown): FailureKind {
+  let current: unknown = err;
+  const seen = new Set<unknown>();
+  for (let depth = 0; depth <= MAX_CAUSE_DEPTH; depth++) {
+    if (typeof current !== 'object' || current === null || seen.has(current)) break;
+    seen.add(current);
+    try {
+      const kind = directKind(current);
+      if (kind) return kind;
+      current = (current as { cause?: unknown }).cause;
+    } catch {
+      // A hostile getter: classify with what is known so far.
+      break;
+    }
+  }
+  return 'user_code';
+}
+
+
+/**
+ * {@link classifyFailure} for a run's setup, with the category of the setup
+ * step it failed in as the fallback: an error nothing recognises during the
+ * device setup is a `device` failure, since the steps with their own category
+ * (daemon and agent `infrastructure`, install and launch `app_launch`, config)
+ * mark their errors. A JavaScript programming error (`TypeError` and the like,
+ * a bug), on the error or along its cause chain, stays `user_code`.
+ */
+export function classifySetupFailure(err: unknown, fallback: FailureKind | undefined): FailureKind {
+  const kind = classifyFailure(err);
+  if (kind !== 'user_code' || !fallback) return kind;
+  // A programming error anywhere along the cause chain (a rewrap keeps it as
+  // the cause: {@link carryFailureKind}).
+  let current: unknown = err;
+  for (let depth = 0; depth <= MAX_CAUSE_DEPTH && typeof current === 'object' && current !== null; depth++) {
+    if (isProgrammingError(current)) return kind;
+    try { current = (current as { cause?: unknown }).cause; } catch { break; }
+  }
+  return fallback;
+}
+
+/**
+ * {@link classifyFailure}, but `undefined` for `user_code`: for passing a
+ * category across a process boundary as a tag, where an error nothing
+ * recognises must say nothing, so the receiving side's wrapper (a parallel
+ * run's "No worker could start", `app_launch`) still decides.
+ */
+export function knownFailureKind(err: unknown): FailureKind | undefined {
+  const kind = classifyFailure(err);
+  return kind === 'user_code' ? undefined : kind;
 }
 
 // ─── Process-wide client ───
