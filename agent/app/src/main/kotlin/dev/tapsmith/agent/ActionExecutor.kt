@@ -1125,7 +1125,11 @@ class ActionExecutor(
         if (!ImeEnter.applies(keyCode, Build.VERSION.SDK_INT, field)) return false
         CommandCancellation.checkpoint()
         val performed = node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-        if (!performed) Log.w(TAG, "pressKey: the focused field refused its keyboard action; sending the key")
+        if (performed) {
+            Log.d(TAG, "pressKey: Enter ran the focused field's keyboard action")
+        } else {
+            Log.w(TAG, "pressKey: the focused field refused its keyboard action; sending the key")
+        }
         return performed
     }
 
