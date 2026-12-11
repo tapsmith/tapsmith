@@ -154,7 +154,7 @@ async fn main() -> Result<()> {
     let startup_ppid = signal::parent_pid();
 
     // Install the ring crypto provider for rustls (required for MITM proxy TLS).
-    rustls::crypto::ring::default_provider()
+    mitm_ca::crypto_provider()
         .install_default()
         .expect("Failed to install rustls crypto provider");
 

@@ -157,6 +157,12 @@
       enabled: false,
     },
     {
+      description: "The test app's lockfile moves with those hand-done Expo upgrades: a free refresh resolves react-dom past the react version Expo pins and fails (ERESOLVE)",
+      matchFileNames: ['test-app/**'],
+      matchUpdateTypes: ['lockFileMaintenance'],
+      enabled: false,
+    },
+    {
       description: 'Type definitions track the oldest supported Node (engines: >=22.12.0)',
       matchPackageNames: ['@types/node'],
       allowedVersions: '<23',

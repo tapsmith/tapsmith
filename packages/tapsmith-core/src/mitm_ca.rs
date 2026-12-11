@@ -26,6 +26,19 @@ const TAPSMITH_DIR: &str = ".tapsmith";
 const CA_CERT_FILENAME: &str = "ca.pem";
 const CA_KEY_FILENAME: &str = "ca-key.pem";
 
+/// The rustls crypto provider the MITM proxy's TLS runs on, backed by *ring*.
+///
+/// rustls 0.23.48 deprecated `ring::default_provider()` because *ring* has no
+/// post-quantum key exchange. The proxy only terminates TLS for the device
+/// under test on the local machine and re-originates it to the app's servers,
+/// so classical key exchange is fine here, and *ring* keeps the daemon free of
+/// the C/CMake toolchain the `aws-lc-rs` provider would add to every build and
+/// cross-compile.
+#[allow(deprecated)]
+pub fn crypto_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::ring::default_provider()
+}
+
 /// MITM certificate authority that generates per-host TLS certificates.
 pub struct MitmAuthority {
     /// DER of the CA certificate exactly as persisted in `ca.pem` (the one
@@ -368,7 +381,7 @@ mod tests {
 
     #[tokio::test]
     async fn leaf_certs_chain_to_persisted_ca_after_reload() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = crypto_provider().install_default();
 
         let dir = tempfile::tempdir().unwrap();
         let cert_path = dir.path().join("ca.pem");
@@ -386,7 +399,7 @@ mod tests {
 
     #[tokio::test]
     async fn server_config_for_host_generates_and_caches() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = crypto_provider().install_default();
 
         let dir = tempfile::tempdir().unwrap();
         let cert_path = dir.path().join("ca.pem");
