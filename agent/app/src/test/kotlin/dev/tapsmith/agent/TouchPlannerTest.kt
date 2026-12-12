@@ -180,6 +180,44 @@ class TouchPlannerTest {
     }
 
     @Test
+    fun `a clear verdict from a slow pass is checked again and sees a cover that came up meanwhile`() {
+        // The first pass's reads take 400 ms (a busy app); a dialog comes up
+        // 100 ms in, after the windows were read, and stays until 1 s.
+        var firstPass = true
+        screen.windowsAt = { now ->
+            if (firstPass) {
+                firstPass = false
+                clock.nowMs += 400
+                listOf(APP)
+            } else if (now in 100 until 1_000) {
+                listOf(APP, DIALOG)
+            } else {
+                listOf(APP)
+            }
+        }
+        val plan = planner.plan(target, BUTTON, budget(), LABELLED)
+        assertEquals(TouchPlan.Point(540, 855), plan)
+        assertTrue("waited out the dialog, at ${clock.nowMs}", clock.nowMs >= 1_000)
+    }
+
+    @Test
+    fun `quick passes are not checked again`() {
+        planner.plan(target, BUTTON, budget(), LABELLED)
+        assertEquals(1, target.reads)
+    }
+
+    @Test
+    fun `an app too busy for any quick pass is still touched after a bounded number of checks`() {
+        screen.windowsAt = {
+            clock.nowMs += 400
+            listOf(APP)
+        }
+        val plan = planner.plan(target, BUTTON, budget(), LABELLED)
+        assertEquals(TouchPlan.Point(540, 855), plan)
+        assertEquals(1 + TouchPlanner.MAX_SLOW_PASS_RECHECKS, target.reads)
+    }
+
+    @Test
     fun `a cover that outlasts the budget fails naming it, with how long it was waited out`() {
         target.readAt = { snapshot(LOW) }
         keyboardUntil(Long.MAX_VALUE)
