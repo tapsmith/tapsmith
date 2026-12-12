@@ -415,6 +415,9 @@ object OcclusionAnalyzer {
         // The loading-overlay check walks more widely; its own allowance
         // keeps it from starving the touchable-cover search.
         val loadingReader = BudgetedReader(MAX_NODES_VISITED)
+        // So does the screen-wide overlay check, which re-reads what the
+        // touchable-cover search just read.
+        val overlayReader = BudgetedReader(MAX_NODES_VISITED)
 
         val ownLevel = levels.firstOrNull()?.takeIf(::isSplitControl)
         for (level in levels.asReversed()) {
@@ -429,7 +432,7 @@ object OcclusionAnalyzer {
                     return Verdict.Covered("a loading overlay (${sibling.describe()})", CoverKind.LOADING)
                 }
                 if (overlaysIn != null) {
-                    val overlay = searchScreenOverlay(sibling, x, y, overlaysIn, reader)
+                    val overlay = searchScreenOverlay(sibling, x, y, overlaysIn, overlayReader)
                     if (overlay != null && !(level === ownLevel && level.branch.bounds.contains(overlay.bounds))) {
                         return Verdict.Covered("an overlay (${overlay.describe()})", CoverKind.OVERLAY)
                     }

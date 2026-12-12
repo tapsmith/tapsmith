@@ -999,6 +999,22 @@ class OcclusionAnalyzerTest {
     }
 
     @Test
+    fun `the overlay search does not use up the search for nearer covers`() {
+        // A nameless full-screen host with many children away from the point:
+        // the control search and the overlay search both read them, and the
+        // second must not stop the search from reaching the control drawn
+        // over the target lower down.
+        val host = FakeNode(screen, drawingOrder = 2)
+        repeat(OcclusionAnalyzer.MAX_NODES_VISITED / 2) { host.add(FakeNode(Box(0, 0, 10, 10))) }
+        val button = FakeNode(Box(40, 780, 1040, 930), drawingOrder = 1, takesTouches = true)
+        val undo = FakeNode(Box(40, 780, 1040, 930), drawingOrder = 2, takesTouches = true, name = "button \"Undo\"")
+        root(FakeNode(screen, drawingOrder = 1).add(button, undo), host)
+        val verdict = analyze(button, plainViewsTakeTouches = true)
+        assertCoveredBy(verdict, "button \"Undo\"")
+        assertEquals(OcclusionAnalyzer.CoverKind.CONTROL, coverKind(verdict))
+    }
+
+    @Test
     fun `a nameless screen-wide view is no cover`() {
         // A library's pointerEvents="box-none" host (portals, toasts) laid
         // over every screen: it looks like this, and passes touches through.

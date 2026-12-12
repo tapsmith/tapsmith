@@ -199,6 +199,9 @@ class TouchPlanner(
                     if (now - passStart > SLOW_PASS_MS && slowPassRechecks < MAX_SLOW_PASS_RECHECKS) {
                         slowPassRechecks++
                         log("the check took ${now - passStart}ms; checking again before touching")
+                        // As after a wait: a replacement rendered into an
+                        // unlabelled target meanwhile is not touched.
+                        armContentCheck(snapshot)
                         continue
                     }
                     return TouchPlan.Point(verdict.x, verdict.y)

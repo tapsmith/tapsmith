@@ -356,6 +356,42 @@ class TouchPlannerTest {
     }
 
     @Test
+    fun `an unlabelled container whose content changes during a slow-pass recheck is not touched`() {
+        // The first pass's reads take 400 ms; the container shows other
+        // content by the time the recheck reads it.
+        screen.windowsAt = {
+            clock.nowMs += 400
+            listOf(APP)
+        }
+        target.readAt = { now ->
+            snapshot(
+                BUTTON,
+                contentDescription = null,
+                className = "android.view.ViewGroup",
+                content =
+                    if (now <
+                        300
+                    ) {
+                        "Old action"
+                    } else {
+                        "New action"
+                    },
+            )
+        }
+        assertThrows<TargetChangedException> { planner.plan(target, BUTTON, budget(), UNLABELLED) }
+    }
+
+    @Test
+    fun `an unlabelled container whose content stays the same through a slow-pass recheck is touched`() {
+        screen.windowsAt = {
+            clock.nowMs += 400
+            listOf(APP)
+        }
+        target.readAt = { snapshot(BUTTON, contentDescription = null, className = "android.view.ViewGroup", content = "Old action") }
+        assertEquals(TouchPlan.Point(540, 855), planner.plan(target, BUTTON, budget(), UNLABELLED))
+    }
+
+    @Test
     fun `an unlabelled container reused while it is off screen is not touched`() {
         target.readAt = { now ->
             snapshot(
