@@ -94,12 +94,27 @@ do {
 do {
     var usual = UsualPass()
     expect("no usual pass before any is recorded", usual.seconds == nil)
-    usual.record(0.2)
-    expect("the first pass recorded is the usual one", usual.seconds == 0.2)
+    usual.record(0.1)
+    expect("a quick first pass is the usual one", usual.seconds == 0.1)
     for _ in 0..<20 { usual.record(0.05) }
     expect("the usual pass follows the app as it gets quicker", usual.seconds.map { $0 < 0.06 } == true)
     usual.record(2)
     expect("one stalled pass does not make every later slow pass usual", usual.seconds.map { $0 < 0.5 } == true)
+}
+do {
+    // The first pass of a session is often a cold, slow one.
+    var usual = UsualPass()
+    usual.record(1.5)
+    for _ in 0..<3 { usual.record(0.1) }
+    var clock = TouchPlanClock(start: t0, timeoutMs: 5000)
+    expect("a slow first pass does not hide a later slow pass",
+           clock.shouldCheckClearAgain(passStart: at(0), at: at(0.4), usualPass: usual.seconds))
+    // …and a screen whose every pass is slow still becomes usual.
+    var large = UsualPass()
+    for _ in 0..<10 { large.record(0.3) }
+    var later = TouchPlanClock(start: t0, timeoutMs: 5000)
+    expect("a large screen's usual pass is learned",
+           !later.shouldCheckClearAgain(passStart: at(0), at: at(0.4), usualPass: large.seconds))
 }
 
 print(failures == 0 ? "ALL OK" : "\(failures) FAILED")

@@ -20,7 +20,7 @@ struct TouchPlanClock {
     /// fallback — independent of the budget, so a zero budget still settles
     /// and a long one does not stall.
     static let unlocatedSettleSeconds: TimeInterval = 1
-    /// A pass slower than this, and than twice this app's usual pass
+    /// A pass slower than this, and than twice the usual pass
     /// (`UsualPass`), read a screen that may have changed while it ran: a
     /// cover that came up meanwhile (an overlay sliding in as a screen opens,
     /// PILOT-1639) is not in it, so a clear verdict from it is checked again,
@@ -69,7 +69,7 @@ struct TouchPlanClock {
 
     /// Called on each clear verdict: whether the pass that began at
     /// `passStart` and ended at `now` was slow enough to check again first,
-    /// against this app's `usualPass` (nil before any was recorded).
+    /// against the session's `usualPass` (nil before any was recorded).
     mutating func shouldCheckClearAgain(passStart: Date, at now: Date, usualPass: TimeInterval?) -> Bool {
         let slowerThan = max(Self.slowPassSeconds, 2 * (usualPass ?? 0))
         guard now.timeIntervalSince(passStart) > slowerThan,
@@ -87,15 +87,17 @@ struct TouchPlanClock {
     }
 }
 
-/// How long a touch-plan pass usually takes in this app: a moving average of
-/// recent passes, each counted as at most twice the average so far, so one
-/// stalled pass does not make every later slow pass look usual.
+/// How long a touch-plan pass usually takes in this agent session: a moving
+/// average of recent passes, each counted as at most twice the average so
+/// far, so one stalled pass does not make every later slow pass look usual.
+/// The first counts as at most `TouchPlanClock.slowPassSeconds`: the first
+/// pass of a session is often a cold, slow one.
 struct UsualPass {
     private(set) var seconds: TimeInterval?
 
     mutating func record(_ pass: TimeInterval) {
         guard let usual = seconds else {
-            seconds = pass
+            seconds = min(pass, TouchPlanClock.slowPassSeconds)
             return
         }
         seconds = usual * 0.8 + min(pass, 2 * usual) * 0.2

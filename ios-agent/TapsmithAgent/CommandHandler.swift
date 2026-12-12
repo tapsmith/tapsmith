@@ -1401,6 +1401,9 @@ class CommandHandler {
         case offScreen
     }
 
+    /// How long a touch-plan pass usually takes in this session (`planTouch`).
+    private var usualPass = UsualPass()
+
     /// Decide where a touch on `element` can land, waiting up to `timeoutMs`
     /// for anything covering it to go away (Playwright waits out a click's
     /// intercepting element the same way). Throws ELEMENT_COVERED, naming the
@@ -1415,9 +1418,6 @@ class CommandHandler {
     ///
     /// **Cost** per pass: `isHittable` (one hit-test IPC), one `snapshot()`
     /// of the element plus one of the app.
-    /// How long a touch-plan pass usually takes in this app (`planTouch`).
-    private var usualPass = UsualPass()
-
     private func planTouch(
         _ element: ElementInfo,
         timeoutMs: Int64,
