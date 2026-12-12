@@ -50,6 +50,23 @@ import XCTest
 ///   one listed before it, outside its ancestors and in its window, counts
 ///   too (PILOT-1630), when it holds nothing but plain views, images, texts
 ///   and the indicator.
+/// - **A screen-wide overlay** (PILOT-1639), when XCUITest says the element
+///   is not hittable: a plain view (`.other`) painted after the target over
+///   the touch point, with a name of its own (a label or an identifier — a
+///   React Native `testID`), spanning at least `overlayMinWidth` of its
+///   window's width and `overlayMinHeight` of its height. The "Please wait"
+///   view an app lays over a screen while it works, with no spinner and no
+///   control in it, takes the touch. Both conditions keep out what passes
+///   touches through and fools the hit test the same way (see
+///   `interactiveTypes`): a `pointerEvents="none"` sheen over one button is
+///   not screen-wide, and the full-screen wrappers React Native and its
+///   libraries lay over every screen have no name. Such an overlay is
+///   listed before a screen's header and body (it starts above them), so
+///   one listed before the target counts too, shaped as for loading
+///   overlays (PILOT-1630): holding nothing but plain views, images and
+///   texts, and at least one text (a backdrop or background listed before
+///   the content is drawn under it, and holds none). The cost: a named, screen-wide view that does let touches
+///   through holds taps under it until it goes, or fails them as covered.
 struct OcclusionAnalyzer {
     /// What the snapshot says about the target.
     enum Verdict: Equatable {
@@ -111,6 +128,16 @@ struct OcclusionAnalyzer {
     /// A keyboard whose frame ends this close to the bottom of the screen is
     /// docked; the strip below it (globe / dictation row) belongs to it.
     static let dockedKeyboardSlack: CGFloat = 120
+
+    /// Least share of its window's width a plain view must span to be a
+    /// screen-wide overlay (PILOT-1639): short of the whole width only by
+    /// insets (a landscape safe area, a margin).
+    static let overlayMinWidth: CGFloat = 0.9
+
+    /// Least share of its window's height a screen-wide overlay spans: one
+    /// over a screen's body under its header, or over the part of the screen
+    /// it has slid in over.
+    static let overlayMinHeight: CGFloat = 0.5
 
     /// The nodes, with an unloaded table row's contents placed at their row
     /// (`CellFrames`, PILOT-800): their snapshot frames are a placeholder on
@@ -284,6 +311,8 @@ struct OcclusionAnalyzer {
 
         var cover: Int?
         var loading: Int?
+        var overlay: Int?
+        let windowFrame = nodes[t].window.map { nodes[$0].frame } ?? screen
         for i in nodes[t].subtreeEnd..<nodes.count {
             let node = nodes[i]
             if let w = node.window, keyboardWindows.contains(w), !targetInKeyboard { continue }
@@ -299,6 +328,8 @@ struct OcclusionAnalyzer {
             } else if loading == nil, holdsProgressIndicator(i) {
                 // The outermost such view: what the overlay is.
                 loading = i
+            } else if overlay == nil, isScreenWideOverlay(i, in: windowFrame) {
+                overlay = i
             }
         }
         // iOS lists a view's children top to bottom, not in drawing order
@@ -306,20 +337,22 @@ struct OcclusionAnalyzer {
         // above the body's top edge comes before the body, and so before the
         // target. One listed before the target is a cover only when XCUITest
         // says the target is not hittable, and only when it is shaped like an
-        // overlay (`loadingOverlayListedBefore`): what is listed before the
+        // overlay (`overlayListedBefore`): what is listed before the
         // target is usually drawn under it, and an unhittable read is weak
         // evidence (the hooks marker on Xcode 26.6, a cached target).
-        if loading == nil, cover == nil, !isHittable,
-           let before = loadingOverlayListedBefore(t, at: point) {
-            loading = before
+        if loading == nil, cover == nil, overlay == nil, !isHittable,
+           let before = overlayListedBefore(t, at: point, window: windowFrame) {
+            if before.loading { loading = before.index } else { overlay = before.index }
         }
         // The topmost of the two is in the way: a control painted after the
         // overlay (or inside it: its Cancel button) is named, else the overlay.
         // For a hittable text input the hit test is trusted unless a loading
-        // overlay was found; then whichever of the two is on top is named.
-        if hittableInput, loading == nil { return .clear(point: point, visible: visible) }
-        if let cover, loading.map({ cover > $0 }) ?? true { return .covered(by: describe(nodes[cover])) }
+        // or screen-wide overlay was found (it fools the hit test the same
+        // way); then whichever is on top is named.
+        if hittableInput, loading == nil, overlay == nil { return .clear(point: point, visible: visible) }
+        if let cover, (loading ?? overlay).map({ cover > $0 }) ?? true { return .covered(by: describe(nodes[cover])) }
         if let loading { return .covered(by: "a loading overlay (\(describe(nodes[loading])))") }
+        if let overlay { return .covered(by: "an overlay (\(describe(nodes[overlay])))") }
         return .clear(point: point, visible: visible)
     }
 
@@ -371,6 +404,23 @@ struct OcclusionAnalyzer {
 
     static let progressTypes: Set<XCUIElement.ElementType> = [.activityIndicator, .progressIndicator]
 
+    /// Whether node `i` holds a text below it.
+    private func holdsText(_ i: Int) -> Bool {
+        (i + 1..<nodes[i].subtreeEnd).contains { nodes[$0].elementType == .staticText }
+    }
+
+    /// Whether node `i` is a screen-wide overlay in a window of `window`'s
+    /// frame (PILOT-1639): a named plain view spanning most of it. The caller
+    /// has checked it is painted after the target and over the touch point.
+    private func isScreenWideOverlay(_ i: Int, in window: CGRect) -> Bool {
+        let node = nodes[i]
+        guard node.elementType == .other, !(node.label.isEmpty && node.identifier.isEmpty) else { return false }
+        let over = clippedFrame(of: i).intersection(window)
+        return !over.isNull
+            && over.width >= window.width * Self.overlayMinWidth
+            && over.height >= window.height * Self.overlayMinHeight
+    }
+
     /// Whether node `i` is a progress indicator or holds a visible one inside
     /// its frame (PILOT-979).
     private func holdsProgressIndicator(_ i: Int) -> Bool {
@@ -387,14 +437,19 @@ struct OcclusionAnalyzer {
     static let overlayContentTypes = Set<XCUIElement.ElementType>([.other, .image, .staticText]).union(progressTypes)
 
     /// The outermost view listed before target `t` in its window, and not
-    /// one of its ancestors, that is a loading overlay over `point`: it
-    /// contains the point, is or holds a progress indicator, and holds
-    /// nothing else but plain views, images and texts. A layer drawn under
-    /// the target (a list with a "loading more" spinner under a sticky
-    /// button, the screen behind a sheet) holds a list, a cell or a control.
-    /// A window listed first is drawn under the target's. nil when there is
-    /// none.
-    private func loadingOverlayListedBefore(_ t: Int, at point: CGPoint) -> Int? {
+    /// one of its ancestors, that is an overlay over `point`: it contains the
+    /// point, holds nothing but plain views, images and texts, and is a
+    /// loading overlay (is or holds a progress indicator; `loading` true) or
+    /// a screen-wide overlay (`isScreenWideOverlay` in `window`, PILOT-1639:
+    /// a React Native "Please wait" view laid over a whole screen is listed
+    /// before the screen's header and body, which start below its top; it
+    /// must hold a text, since a named backdrop or background listed before
+    /// the content is drawn under it and holds none). A
+    /// layer drawn under the target (a list with a "loading more" spinner
+    /// under a sticky button, the screen behind a sheet) holds a list, a cell
+    /// or a control. A window listed first is drawn under the target's. nil
+    /// when there is none.
+    private func overlayListedBefore(_ t: Int, at point: CGPoint, window windowFrame: CGRect) -> (index: Int, loading: Bool)? {
         let window = nodes[t].window
         var i = 0
         while i < t {
@@ -409,9 +464,12 @@ struct OcclusionAnalyzer {
                 i = node.subtreeEnd
                 continue
             }
-            if !isScrollIndicator(node), !isTapsmithHooksMarker(node),
-               clippedFrame(of: i).contains(point), holdsProgressIndicator(i) {
-                return i
+            if !isScrollIndicator(node), !isTapsmithHooksMarker(node), clippedFrame(of: i).contains(point) {
+                if holdsProgressIndicator(i) { return (i, true) }
+                // A text in it too ("Please wait"), or in its own label when
+                // it is one accessible element: a backdrop or background
+                // listed before the content is drawn under it, and holds none.
+                if isScreenWideOverlay(i, in: windowFrame), holdsText(i) || !node.label.isEmpty { return (i, false) }
             }
             i += 1
         }

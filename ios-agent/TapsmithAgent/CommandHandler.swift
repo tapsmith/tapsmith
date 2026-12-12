@@ -1401,6 +1401,9 @@ class CommandHandler {
         case offScreen
     }
 
+    /// How long a touch-plan pass usually takes in this session (`planTouch`).
+    private var usualPass = UsualPass()
+
     /// Decide where a touch on `element` can land, waiting up to `timeoutMs`
     /// for anything covering it to go away (Playwright waits out a click's
     /// intercepting element the same way). Throws ELEMENT_COVERED, naming the
@@ -1427,6 +1430,7 @@ class CommandHandler {
             reserveSeconds: Double(max(0, reserveMs)) / 1000
         )
         while true {
+            let passStart = Date()
             let xcElem = try? getXCUIElement(element.elementId)
             let hittable = xcElem?.isHittable ?? false
             let read = occlusionVerdict(for: element, xcElem: xcElem, isHittable: hittable)
@@ -1437,6 +1441,16 @@ class CommandHandler {
             let hold = read?.hold ?? TapTiming.frameSpanningHold
             switch read?.verdict {
             case .clear(let point, let visible)?:
+                // A slow pass read the screen as it was when it began (the
+                // hit test first): look again, hit test included.
+                let now = Date()
+                let usual = usualPass.seconds
+                usualPass.record(now.timeIntervalSince(passStart))
+                if clock.shouldCheckClearAgain(passStart: passStart, at: now, usualPass: usual) {
+                    let ms = Int(now.timeIntervalSince(passStart) * 1000)
+                    NSLog("[TapsmithCommand] \(element.elementId): the check took \(ms)ms; checking again before touching")
+                    continue
+                }
                 return .point(point, visible: visible, hold: hold)
             case .unlocated(let point, let visible)?:
                 // Moved between the two reads (animating): read again for a

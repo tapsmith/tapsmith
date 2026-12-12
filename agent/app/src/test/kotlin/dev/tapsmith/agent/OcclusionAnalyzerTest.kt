@@ -965,6 +965,190 @@ class OcclusionAnalyzerTest {
         root(FakeNode(screen, drawingOrder = 1).add(button, undo), host)
         assertCoveredBy(analyze(button), "button \"Undo\"")
     }
+
+    // ─── Screen-wide overlays in React Native apps (PILOT-1639) ───
+
+    /** The "Please wait" view of the benchmark's R4 screen: a full-screen
+     *  Animated.View with a testID and onStartShouldSetResponder, holding a
+     *  text, laid over the screen after it opens. Nothing in it is clickable. */
+    private fun pleaseWait(
+        bounds: Box = screen,
+        named: Boolean = true,
+        drawingOrder: Int = 2,
+        isVisible: Boolean = true,
+    ) = FakeNode(bounds, drawingOrder = drawingOrder, isVisible = isVisible, isNamed = named, name = "element \"overlay\"")
+        .add(FakeNode(Box(400, 1180, 680, 1220), isNamed = true, name = "text \"Please wait\""))
+
+    private val continueButton get() = FakeNode(Box(42, 242, 1038, 368), drawingOrder = 1, takesTouches = true)
+
+    @Test
+    fun `a named screen-wide view over the target covers it in a React Native app`() {
+        val button = continueButton
+        root(FakeNode(screen).add(button, pleaseWait()))
+        val verdict = analyze(button, plainViewsTakeTouches = true)
+        assertCoveredBy(verdict, "an overlay (element \"overlay\")")
+        assertEquals(OcclusionAnalyzer.CoverKind.OVERLAY, coverKind(verdict))
+    }
+
+    @Test
+    fun `in an app where plain views let touches through a screen-wide view is no cover`() {
+        // Native, Compose, Flutter: a view that takes no touches passes them on.
+        val button = continueButton
+        root(FakeNode(screen).add(button, pleaseWait()))
+        assertClearAt(analyze(button), 540, 305)
+    }
+
+    @Test
+    fun `the overlay search does not use up the search for nearer covers`() {
+        // A nameless full-screen host with many children away from the point:
+        // the control search and the overlay search both read them, and the
+        // second must not stop the search from reaching the control drawn
+        // over the target lower down.
+        val host = FakeNode(screen, drawingOrder = 2)
+        repeat(OcclusionAnalyzer.MAX_NODES_VISITED / 2) { host.add(FakeNode(Box(0, 0, 10, 10))) }
+        val button = FakeNode(Box(40, 780, 1040, 930), drawingOrder = 1, takesTouches = true)
+        val undo = FakeNode(Box(40, 780, 1040, 930), drawingOrder = 2, takesTouches = true, name = "button \"Undo\"")
+        root(FakeNode(screen, drawingOrder = 1).add(button, undo), host)
+        val verdict = analyze(button, plainViewsTakeTouches = true)
+        assertCoveredBy(verdict, "button \"Undo\"")
+        assertEquals(OcclusionAnalyzer.CoverKind.CONTROL, coverKind(verdict))
+    }
+
+    @Test
+    fun `a nameless screen-wide view is no cover`() {
+        // A library's pointerEvents="box-none" host (portals, toasts) laid
+        // over every screen: it looks like this, and passes touches through.
+        val button = continueButton
+        root(FakeNode(screen).add(button, pleaseWait(named = false)))
+        assertClearAt(analyze(button, plainViewsTakeTouches = true), 540, 305)
+    }
+
+    @Test
+    fun `a named view over just the target is no cover`() {
+        // The test app's pointerEvents="none" sheen over one button.
+        val button = continueButton
+        val sheen = FakeNode(Box(42, 242, 1038, 368), drawingOrder = 2, isNamed = true, name = "element \"pass-through-overlay\"")
+        root(FakeNode(screen).add(button, sheen))
+        assertClearAt(analyze(button, plainViewsTakeTouches = true), 540, 305)
+    }
+
+    @Test
+    fun `a named view across the screen but short of half its height is no cover`() {
+        val button = continueButton
+        root(FakeNode(screen).add(button, pleaseWait(bounds = Box(0, 0, 1080, 1100))))
+        assertClearAt(analyze(button, plainViewsTakeTouches = true), 540, 305)
+    }
+
+    @Test
+    fun `a named view over most of the height but not the width is no cover`() {
+        val button = continueButton
+        root(FakeNode(screen).add(button, pleaseWait(bounds = Box(0, 0, 900, 2400))))
+        assertClearAt(analyze(button, plainViewsTakeTouches = true), 540, 305)
+    }
+
+    @Test
+    fun `an overlay over a screen's body under its header covers the target`() {
+        val button = FakeNode(Box(42, 400, 1038, 526), drawingOrder = 1, takesTouches = true)
+        root(FakeNode(screen).add(button, pleaseWait(bounds = Box(0, 300, 1080, 2200))))
+        assertCoveredBy(analyze(button, plainViewsTakeTouches = true), "an overlay (element \"overlay\")")
+    }
+
+    @Test
+    fun `an overlay still sliding in below the touch point is no cover yet`() {
+        val button = continueButton
+        root(FakeNode(screen).add(button, pleaseWait(bounds = Box(0, 1000, 1080, 2400))))
+        assertClearAt(analyze(button, plainViewsTakeTouches = true), 540, 305)
+    }
+
+    @Test
+    fun `an overlay that has slid in over the touch point covers the target`() {
+        val button = continueButton
+        root(FakeNode(screen).add(button, pleaseWait(bounds = Box(0, 200, 1080, 2400))))
+        assertCoveredBy(analyze(button, plainViewsTakeTouches = true), "an overlay (element \"overlay\")")
+    }
+
+    @Test
+    fun `a named overlay inside a nameless full-screen host covers the target`() {
+        val button = continueButton
+        val host = FakeNode(screen, drawingOrder = 2).add(pleaseWait(drawingOrder = 0))
+        root(FakeNode(screen).add(button, host))
+        assertCoveredBy(analyze(button, plainViewsTakeTouches = true), "an overlay (element \"overlay\")")
+    }
+
+    @Test
+    fun `a named screen-wide view painted before the target is no cover`() {
+        // A screen's background, or its root container with a testID.
+        val button = FakeNode(Box(42, 242, 1038, 368), drawingOrder = 2, takesTouches = true)
+        root(FakeNode(screen).add(pleaseWait(drawingOrder = 1), button))
+        assertClearAt(analyze(button, plainViewsTakeTouches = true), 540, 305)
+    }
+
+    @Test
+    fun `a named screen-wide ancestor is no cover`() {
+        val button = continueButton
+        root(FakeNode(screen, isNamed = true, name = "element \"screen\"").add(button))
+        assertClearAt(analyze(button, plainViewsTakeTouches = true), 540, 305)
+    }
+
+    @Test
+    fun `an invisible screen-wide overlay is no cover`() {
+        // Faded out (alpha 0) or hidden: Android reports it not visible.
+        val button = continueButton
+        root(FakeNode(screen).add(button, pleaseWait(isVisible = false)))
+        assertClearAt(analyze(button, plainViewsTakeTouches = true), 540, 305)
+    }
+
+    @Test
+    fun `a control in the overlay over the point is named before the overlay`() {
+        val button = continueButton
+        val cancel = FakeNode(Box(42, 242, 1038, 368), takesTouches = true, name = "button \"Cancel\"")
+        val overlay = pleaseWait().add(cancel)
+        root(FakeNode(screen).add(button, overlay))
+        val verdict = analyze(button, plainViewsTakeTouches = true)
+        assertCoveredBy(verdict, "button \"Cancel\"")
+        assertEquals(OcclusionAnalyzer.CoverKind.CONTROL, coverKind(verdict))
+    }
+
+    @Test
+    fun `an overlay holding a spinner is still named as a loading overlay`() {
+        val button = continueButton
+        val overlay = pleaseWait().add(FakeNode(Box(490, 1150, 590, 1250), isProgressIndicator = true))
+        root(FakeNode(screen).add(button, overlay))
+        val verdict = analyze(button, plainViewsTakeTouches = true)
+        assertCoveredBy(verdict, "a loading overlay (element \"overlay\")")
+        assertEquals(OcclusionAnalyzer.CoverKind.LOADING, coverKind(verdict))
+    }
+
+    @Test
+    fun `screen-wide is measured against the target's window`() {
+        // Split screen: the app's window is the top half of the display.
+        val window = WindowSpec(id = 1, kind = WindowKind.APPLICATION, layer = 0, bounds = Box(0, 0, 1080, 1180), title = "App")
+        val button = continueButton
+        root(FakeNode(Box(0, 0, 1080, 1180)).add(button, pleaseWait(bounds = Box(0, 0, 1080, 1180))))
+        assertCoveredBy(
+            analyze(button, windows = listOf(window), plainViewsTakeTouches = true),
+            "an overlay (element \"overlay\")",
+        )
+    }
+
+    @Test
+    fun `an overlay several levels up is found`() {
+        val button = continueButton
+        val form = FakeNode(Box(0, 200, 1080, 600), drawingOrder = 1).add(button)
+        val body = FakeNode(screen, drawingOrder = 1).add(form)
+        root(body, pleaseWait())
+        assertCoveredBy(analyze(button, plainViewsTakeTouches = true), "an overlay (element \"overlay\")")
+    }
+
+    @Test
+    fun `an empty wrapper filling a screen-wide container is not covered by its own sibling`() {
+        // The split-control exemption (PILOT-1447) holds for overlays too: a
+        // named view inside the target's bounds at its own level is part of it.
+        val target = FakeNode(screen, drawingOrder = 1, isNamed = true, name = "wrapper")
+        val surface = FakeNode(screen, drawingOrder = 2, isNamed = true, name = "surface")
+        root(FakeNode(screen).add(target, surface))
+        assertClearAt(analyze(target, plainViewsTakeTouches = true), 540, 1200)
+    }
 }
 
 /** The identity a resolved target is re-checked against before it is touched (PILOT-362). */
