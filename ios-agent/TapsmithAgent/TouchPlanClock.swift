@@ -20,6 +20,12 @@ struct TouchPlanClock {
     /// fallback — independent of the budget, so a zero budget still settles
     /// and a long one does not stall.
     static let unlocatedSettleSeconds: TimeInterval = 1
+    /// A pass slower than this read a screen that may have changed while it
+    /// ran: a cover that came up meanwhile (an overlay sliding in as a screen
+    /// opens, PILOT-1639) is not in it, so a clear verdict from it is checked
+    /// again, at most `maxSlowPassRechecks` times per plan.
+    static let slowPassSeconds: TimeInterval = 0.15
+    static let maxSlowPassRechecks = 2
 
     let deadline: Date
     let timeoutMs: Int64
@@ -29,6 +35,7 @@ struct TouchPlanClock {
     /// Time the caller still needs after acting starts (a long press's hold).
     let reserveSeconds: TimeInterval
     private var firstUnlocated: Date?
+    private var slowPassRechecks = 0
 
     init(start: Date, timeoutMs: Int64, readDeadline: Date? = nil, reserveSeconds: TimeInterval = 0) {
         self.timeoutMs = timeoutMs
@@ -54,6 +61,15 @@ struct TouchPlanClock {
         }
         // Older daemon: a zero budget is a single check on its default deadline.
         return timeoutMs > 0 && now.timeIntervalSince(deadline) > Self.lateSeconds
+    }
+
+    /// Called on each clear verdict: whether the pass that began at
+    /// `passStart` and ended at `now` was slow enough to check again first.
+    mutating func shouldCheckClearAgain(passStart: Date, at now: Date) -> Bool {
+        guard now.timeIntervalSince(passStart) > Self.slowPassSeconds,
+              slowPassRechecks < Self.maxSlowPassRechecks else { return false }
+        slowPassRechecks += 1
+        return true
     }
 
     /// Called on each unlocated check: whether the element has had its settle

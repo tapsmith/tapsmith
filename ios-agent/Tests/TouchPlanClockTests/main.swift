@@ -67,5 +67,21 @@ do {
            long.shouldFallBackWhenUnlocated(at: at(3.01)))
 }
 
+// Slow passes (PILOT-1639): a clear verdict from a pass slower than
+// slowPassSeconds read a screen that may have changed under it, so it is
+// checked again, at most maxSlowPassRechecks times per plan.
+do {
+    var clock = TouchPlanClock(start: t0, timeoutMs: 5000)
+    let slow = TouchPlanClock.slowPassSeconds
+    expect("a quick clear pass is not checked again",
+           !clock.shouldCheckClearAgain(passStart: at(0), at: at(slow * 0.5)))
+    for n in 1...TouchPlanClock.maxSlowPassRechecks {
+        expect("slow clear pass \(n) is checked again",
+               clock.shouldCheckClearAgain(passStart: at(0), at: at(slow + 0.01)))
+    }
+    expect("an app too busy for any quick pass is touched after a bounded number of checks",
+           !clock.shouldCheckClearAgain(passStart: at(0), at: at(slow + 0.01)))
+}
+
 print(failures == 0 ? "ALL OK" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)
