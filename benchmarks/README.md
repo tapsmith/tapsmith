@@ -66,6 +66,11 @@ node summarize.mjs results/<timestamp>-android-runs.json results/<timestamp>-ios
 Useful options:
 
 - `--tool tapsmith,maestro` and `--scenario S2,J1` to run a subset.
+- `--resume results/<file>-runs.json` carries on an interrupted timed run, with the same options.
+  It refuses if a tool's version has changed, skips every run the file already has, and first gives
+  each tool one untimed warm-up (the device may have been rebooted). A run that the environment
+  rather than the tool failed (a stalled device, say) can be moved by hand from `runs` to
+  `excluded`, with a reason; a resume then does it again.
 - `--verify`: each scenario once per tool, no warm-up, into `results/verify/`. Use it after changing
   a suite or the app.
 - `--runs 10`, `--reliability-runs 50`, `--warmup 1`: the defaults.

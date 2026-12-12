@@ -19,6 +19,12 @@ type RunsFile = {
   environment: Environment
   tools: Tool[]
   runs: Run[]
+  // Set when the run was carried on with --resume (after a device reboot, say): when, and the
+  // environment the rest ran in.
+  resumes?: { startedAt: string; environment: Environment }[]
+  // Runs taken out of `runs` by hand because the environment, not the tool, failed them (a stalled
+  // device, say), each with the reason. Summaries ignore them; the runs were then done again.
+  excluded?: (Run & { reason: string })[]
 }
 
 type Run = {

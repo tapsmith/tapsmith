@@ -6,6 +6,8 @@
 //   node run.mjs --platform ios --device <simulator UDID> --tool tapsmith,maestro --scenario S2,J1
 //   node run.mjs --platform android --device emulator-5554 --verify     (1 run each, no warm-up)
 //   node run.mjs --platform ios --device <UDID> --record --scenario J1  (screen recordings for videos)
+//   node run.mjs --platform android --device emulator-5554 --resume results/<file>-runs.json
+//     (carries on an interrupted timed run: same options, skips every run the file already has)
 //
 // Before every run, untimed: the tool's build of the app is installed, the app's data and
 // permissions are reset, and every tool's on-device agent is stopped. Runs interleave the tools
@@ -35,12 +37,14 @@ const { values: opts } = parseArgs({
     // baseline (about 1 core here: window server, wallpaper, menu-bar apps).
     "max-device-cpu": { type: "string", default: "0.5" },
     "max-other-cpu": { type: "string", default: "2" },
+    resume: { type: "string" },
   },
 })
 
 const platform = opts.platform
 if (platform !== "android" && platform !== "ios") fail("--platform android|ios is required")
 if (!opts.device) fail("--device <adb serial | simulator UDID> is required")
+if (opts.resume && (opts.verify || opts.record)) fail("--resume is for timed runs, not --verify or --record")
 const pick = (list, csv, key) => {
   if (!csv) return list
   const wanted = csv.split(",").map((s) => s.trim())
@@ -87,7 +91,7 @@ const logDir = path.join(BENCH, "logs", stamp)
 const outDir = opts.verify ? path.join(BENCH, "results", "verify") : opts.record ? path.join(BENCH, "videos", "raw", stamp) : path.join(BENCH, "results")
 mkdirSync(logDir, { recursive: true })
 mkdirSync(outDir, { recursive: true })
-const outFile = path.join(outDir, `${stamp}-${platform}-runs.json`)
+const outFile = opts.resume ? path.resolve(opts.resume) : path.join(outDir, `${stamp}-${platform}-runs.json`)
 
 const toolVersion = (tool) => {
   try {
@@ -96,7 +100,7 @@ const toolVersion = (tool) => {
     return "unknown"
   }
 }
-const record = {
+const record = opts.resume ? resumed() : {
   schemaVersion: 1,
   startedAt: new Date().toISOString(),
   finishedAt: null,
@@ -112,17 +116,42 @@ const record = {
 const save = () => writeFileSync(outFile, JSON.stringify(record, null, 2) + "\n")
 save()
 
+// Resuming: the same tools at the same versions on the same platform, or the runs wouldn't compare.
+// The device may have been rebooted since, so each resume records the environment it ran in.
+function resumed() {
+  const prior = JSON.parse(readFileSync(outFile, "utf8"))
+  if (prior.runs[0] && prior.runs[0].platform !== platform) fail(`${opts.resume} is a ${prior.runs[0].platform} run`)
+  for (const t of tools) {
+    const was = prior.tools.find((p) => p.id === t.id)
+    if (!was) fail(`${opts.resume} has no ${t.id} runs to resume`)
+    const now = toolVersion(t)
+    if (was.version !== now) fail(`${t.id} is ${now} now, but ${opts.resume} ran ${was.version}`)
+  }
+  prior.finishedAt = null
+  prior.resumes = [...(prior.resumes ?? []), { startedAt: new Date().toISOString(), environment: { ...describeHost(), [platform]: device.describe() } }]
+  return prior
+}
+const done = (tool, scenario, iteration) => record.runs.some((r) => r.tool === tool.id && r.scenario === scenario.id && r.iteration === iteration)
+
 const isUnsupported = (tool, scenario) => record.unsupported.some((u) => u.tool === tool.id && u.scenario === scenario.id)
 
 // Interleave: for each iteration, every scenario, every tool.
 const maxIterations = Math.max(...scenarios.map((s) => warmups + timedRuns(s)))
 log(`${platform} ${opts.device}: ${tools.map((t) => t.id).join(", ")} × ${scenarios.map((s) => s.id).join(", ")}`)
 log(`results → ${path.relative(BENCH, outFile)}, logs → ${path.relative(BENCH, logDir)}`)
+// A resume follows a break (often a device reboot), so each tool first gets one untimed run of the
+// next scenario it has to do, as the original run's warm-up did. Recorded as iteration -1.
+if (opts.resume) {
+  for (const tool of tools) {
+    const next = pending().find((p) => p.tool === tool)
+    if (next) await runOnce(tool, next.scenario, -1)
+  }
+}
 for (let iteration = 0; iteration < maxIterations; iteration++) {
   for (const scenario of scenarios) {
     if (iteration >= warmups + timedRuns(scenario)) continue
     for (const tool of tools) {
-      if (isUnsupported(tool, scenario)) continue
+      if (isUnsupported(tool, scenario) || done(tool, scenario, iteration)) continue
       await runOnce(tool, scenario, iteration)
     }
   }
@@ -131,9 +160,20 @@ record.finishedAt = new Date().toISOString()
 save()
 log("done")
 
+function pending() {
+  const list = []
+  for (let iteration = 0; iteration < maxIterations; iteration++) {
+    for (const scenario of scenarios) {
+      if (iteration >= warmups + timedRuns(scenario)) continue
+      for (const tool of tools) if (!isUnsupported(tool, scenario) && !done(tool, scenario, iteration)) list.push({ tool, scenario, iteration })
+    }
+  }
+  return list
+}
+
 async function runOnce(tool, scenario, iteration) {
   const warmup = iteration < warmups
-  const label = `${tool.id} ${scenario.id} #${warmup ? "warm-up" : iteration - warmups + 1}`
+  const label = `${tool.id} ${scenario.id} #${iteration < 0 ? "resume warm-up" : warmup ? "warm-up" : iteration - warmups + 1}`
   device.ensureBuild(tool.build)
   device.reset()
   // Wait for a quiet host: the device done with the last run, and no build or other emulator

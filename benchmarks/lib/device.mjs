@@ -5,8 +5,10 @@ import { existsSync, readFileSync } from "node:fs"
 import os from "node:os"
 import { APP_ID, appBuild } from "./tools.mjs"
 
+// Setup commands (adb, simctl, installs) get 2 minutes: a wedged device then stops the harness with
+// an error instead of hanging it.
 export const sh = (cmd, args, opts = {}) =>
-  execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], ...opts })
+  execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: 120_000, killSignal: "SIGKILL", ...opts })
 const quiet = (cmd, args) => {
   try {
     return sh(cmd, args)
