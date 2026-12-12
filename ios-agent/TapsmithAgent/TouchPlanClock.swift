@@ -20,10 +20,14 @@ struct TouchPlanClock {
     /// fallback — independent of the budget, so a zero budget still settles
     /// and a long one does not stall.
     static let unlocatedSettleSeconds: TimeInterval = 1
-    /// A pass slower than this read a screen that may have changed while it
-    /// ran: a cover that came up meanwhile (an overlay sliding in as a screen
-    /// opens, PILOT-1639) is not in it, so a clear verdict from it is checked
-    /// again, at most `maxSlowPassRechecks` times per plan.
+    /// A pass slower than this, and than twice this app's usual pass
+    /// (`UsualPass`), read a screen that may have changed while it ran: a
+    /// cover that came up meanwhile (an overlay sliding in as a screen opens,
+    /// PILOT-1639) is not in it, so a clear verdict from it is checked again,
+    /// at most `maxSlowPassRechecks` times per plan. Relative to the app's
+    /// usual pass because an iOS pass reads the whole tree afresh: on a large
+    /// screen every pass is slow, and checking each one again would only
+    /// double the cost of every touch.
     static let slowPassSeconds: TimeInterval = 0.15
     static let maxSlowPassRechecks = 2
 
@@ -64,9 +68,11 @@ struct TouchPlanClock {
     }
 
     /// Called on each clear verdict: whether the pass that began at
-    /// `passStart` and ended at `now` was slow enough to check again first.
-    mutating func shouldCheckClearAgain(passStart: Date, at now: Date) -> Bool {
-        guard now.timeIntervalSince(passStart) > Self.slowPassSeconds,
+    /// `passStart` and ended at `now` was slow enough to check again first,
+    /// against this app's `usualPass` (nil before any was recorded).
+    mutating func shouldCheckClearAgain(passStart: Date, at now: Date, usualPass: TimeInterval?) -> Bool {
+        let slowerThan = max(Self.slowPassSeconds, 2 * (usualPass ?? 0))
+        guard now.timeIntervalSince(passStart) > slowerThan,
               slowPassRechecks < Self.maxSlowPassRechecks else { return false }
         slowPassRechecks += 1
         return true
@@ -78,5 +84,20 @@ struct TouchPlanClock {
         let since = firstUnlocated ?? now
         firstUnlocated = since
         return now.timeIntervalSince(since) >= Self.unlocatedSettleSeconds
+    }
+}
+
+/// How long a touch-plan pass usually takes in this app: a moving average of
+/// recent passes, each counted as at most twice the average so far, so one
+/// stalled pass does not make every later slow pass look usual.
+struct UsualPass {
+    private(set) var seconds: TimeInterval?
+
+    mutating func record(_ pass: TimeInterval) {
+        guard let usual = seconds else {
+            seconds = pass
+            return
+        }
+        seconds = usual * 0.8 + min(pass, 2 * usual) * 0.2
     }
 }

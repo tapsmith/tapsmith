@@ -1415,6 +1415,9 @@ class CommandHandler {
     ///
     /// **Cost** per pass: `isHittable` (one hit-test IPC), one `snapshot()`
     /// of the element plus one of the app.
+    /// How long a touch-plan pass usually takes in this app (`planTouch`).
+    private var usualPass = UsualPass()
+
     private func planTouch(
         _ element: ElementInfo,
         timeoutMs: Int64,
@@ -1441,7 +1444,9 @@ class CommandHandler {
                 // A slow pass read the screen as it was when it began (the
                 // hit test first): look again, hit test included.
                 let now = Date()
-                if clock.shouldCheckClearAgain(passStart: passStart, at: now) {
+                let usual = usualPass.seconds
+                usualPass.record(now.timeIntervalSince(passStart))
+                if clock.shouldCheckClearAgain(passStart: passStart, at: now, usualPass: usual) {
                     let ms = Int(now.timeIntervalSince(passStart) * 1000)
                     NSLog("[TapsmithCommand] \(element.elementId): the check took \(ms)ms; checking again before touching")
                     continue
