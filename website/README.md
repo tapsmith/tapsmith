@@ -71,4 +71,6 @@ curl "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/analy
           GROUP BY referrer ORDER BY views DESC"
 ```
 
+`analytics/grafana-dashboard.json` is a Grafana dashboard over this dataset: totals, views over time, top pages, referrers, countries, `utm_source` campaigns, 404s with their referrers, and what bots fetch. To use it, install the [Altinity plugin for ClickHouse](https://grafana.com/grafana/plugins/vertamedia-clickhouse-datasource/) and add a data source of that type as [Cloudflare describes](https://developers.cloudflare.com/analytics/analytics-engine/grafana/): the SQL API URL above, every auth toggle off, and an `Authorization: Bearer <token>` custom header. Then import the JSON under Dashboards → New → Import and pick that data source.
+
 Rows are kept for 3 months.
