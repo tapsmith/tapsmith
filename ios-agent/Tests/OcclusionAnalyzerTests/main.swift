@@ -1262,6 +1262,12 @@ checkPoint("a named screen-wide layer listed before that holds a control is draw
            analyzer(r4DeviceRows(overlayContent: [(10, .button, "Menu", "", R(16, 300, 100, 40))]))
                .analyze(r4Continue, isHittable: false),
            CGPoint(x: 201, y: 154))
+checkPoint("a named backdrop listed before the content, holding no text, is drawn under it",
+           analyzer(r4DeviceRows(overlayContent: [])).analyze(r4Continue, isHittable: false),
+           CGPoint(x: 201, y: 154))
+checkPoint("…nor a named background holding only an image",
+           analyzer(r4DeviceRows(overlayContent: [(10, .image, "", "", screen)])).analyze(r4Continue, isHittable: false),
+           CGPoint(x: 201, y: 154))
 checkPoint("a nameless screen-wide view listed before the target is no cover",
            analyzer(r4DeviceRows().map { $0.id == "overlay" ? ($0.depth, $0.type, $0.label, "", $0.frame) : $0 })
                .analyze(r4Continue, isHittable: false),

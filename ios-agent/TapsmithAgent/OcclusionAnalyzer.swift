@@ -64,7 +64,8 @@ import XCTest
 ///   listed before a screen's header and body (it starts above them), so
 ///   one listed before the target counts too, shaped as for loading
 ///   overlays (PILOT-1630): holding nothing but plain views, images and
-///   texts. The cost: a named, screen-wide view that does let touches
+///   texts, and at least one text (a backdrop or background listed before
+///   the content is drawn under it, and holds none). The cost: a named, screen-wide view that does let touches
 ///   through holds taps under it until it goes, or fails them as covered.
 struct OcclusionAnalyzer {
     /// What the snapshot says about the target.
@@ -403,6 +404,11 @@ struct OcclusionAnalyzer {
 
     static let progressTypes: Set<XCUIElement.ElementType> = [.activityIndicator, .progressIndicator]
 
+    /// Whether node `i` holds a text below it.
+    private func holdsText(_ i: Int) -> Bool {
+        (i + 1..<nodes[i].subtreeEnd).contains { nodes[$0].elementType == .staticText }
+    }
+
     /// Whether node `i` is a screen-wide overlay in a window of `window`'s
     /// frame (PILOT-1639): a named plain view spanning most of it. The caller
     /// has checked it is painted after the target and over the touch point.
@@ -436,7 +442,9 @@ struct OcclusionAnalyzer {
     /// loading overlay (is or holds a progress indicator; `loading` true) or
     /// a screen-wide overlay (`isScreenWideOverlay` in `window`, PILOT-1639:
     /// a React Native "Please wait" view laid over a whole screen is listed
-    /// before the screen's header and body, which start below its top). A
+    /// before the screen's header and body, which start below its top; it
+    /// must hold a text, since a named backdrop or background listed before
+    /// the content is drawn under it and holds none). A
     /// layer drawn under the target (a list with a "loading more" spinner
     /// under a sticky button, the screen behind a sheet) holds a list, a cell
     /// or a control. A window listed first is drawn under the target's. nil
@@ -458,7 +466,9 @@ struct OcclusionAnalyzer {
             }
             if !isScrollIndicator(node), !isTapsmithHooksMarker(node), clippedFrame(of: i).contains(point) {
                 if holdsProgressIndicator(i) { return (i, true) }
-                if isScreenWideOverlay(i, in: windowFrame) { return (i, false) }
+                // A text in it too ("Please wait"): a backdrop or background
+                // listed before the content is drawn under it, and holds none.
+                if isScreenWideOverlay(i, in: windowFrame), holdsText(i) { return (i, false) }
             }
             i += 1
         }
