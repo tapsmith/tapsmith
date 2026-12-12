@@ -77,7 +77,7 @@ Each runs 50 times per tool. The metric is the **pass rate**, with time as a sec
 |---|---|---|
 | R1 | Tap a button next to an auto-paging carousel | Taps cancelled by concurrent scroll |
 | R2 | Assert a toast that shows for 1.5 s | Waiting precision |
-| R3 | Tap a field's submit button that the keyboard covers | Occlusion handling |
+| R3 | Type into a field, dismiss the keyboard the tool's own way, tap the submit button it covered | Keyboard handling and occlusion |
 | R4 | Tap a button while an overlay slides in late (300 ms) | Tapping through or behind overlays |
 | R5 | Type a PIN on a keypad that appears with an animation | Input during transitions |
 

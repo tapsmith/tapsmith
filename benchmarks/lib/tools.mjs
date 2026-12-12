@@ -23,7 +23,7 @@ export const SCENARIOS = [
   { id: "S7", file: "s7-permission", kind: "speed", title: "Accept a permission dialog", description: "A system dialog outside the app's own UI." },
   { id: "R1", file: "r1-carousel", kind: "reliability", title: "Taps beside an auto-paging carousel", description: "Taps a scroll can cancel." },
   { id: "R2", file: "r2-toast", kind: "reliability", title: "A toast shown for 1.5 s", description: "Seeing short-lived UI in time." },
-  { id: "R3", file: "r3-keyboard", kind: "reliability", title: "A button the keyboard covers", description: "Occlusion by the software keyboard." },
+  { id: "R3", file: "r3-keyboard", kind: "reliability", title: "A button the keyboard covers", description: "Dismissing the keyboard, then tapping what it covered." },
   { id: "R4", file: "r4-overlay", kind: "reliability", title: "An overlay that slides in late", description: "Taps an overlay swallows." },
   { id: "R5", file: "r5-pin", kind: "reliability", title: "A PIN pad that animates in", description: "Input during a transition." },
   { id: "J1", file: "j1-journey", kind: "journey", title: "Shop journey", description: "Sign in, search, pick options, check out: about 40 steps." },
