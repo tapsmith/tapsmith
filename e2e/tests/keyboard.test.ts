@@ -12,6 +12,10 @@ import { expectSoftwareKeyboardShown } from "../utils/software-keyboard.js"
 // Every target on the screen counts its own taps and submits, so a test can
 // tell what hideKeyboard() touched, not just whether it resolved.
 
+// What the screen's "keyboard-counts" line reads after the given taps and submits.
+const counts = (c: { centre?: number; plainSubmits?: number; goSubmits?: number; background?: number }) =>
+  `centre=${c.centre ?? 0} plainSubmits=${c.plainSubmits ?? 0} goSubmits=${c.goSubmits ?? 0} background=${c.background ?? 0}`
+
 describe("hideKeyboard() on a screen without a scroll view", () => {
   test.use({ appResetScope: "test", appResetRoute: "/keyboard" })
 
@@ -25,9 +29,6 @@ describe("hideKeyboard() on a screen without a scroll view", () => {
       () => "",
       (e: unknown) => (e instanceof Error ? e.message : String(e)),
     )
-
-  const counts = (c: { centre?: number; plainSubmits?: number; goSubmits?: number; background?: number }) =>
-    `centre=${c.centre ?? 0} plainSubmits=${c.plainSubmits ?? 0} goSubmits=${c.goSubmits ?? 0} background=${c.background ?? 0}`
 
   test("dismisses a single-line field's keyboard without touching anything else", async ({ device, platform, keyboardScreen }) => {
     await keyboardScreen.openKeyboard("plain")
@@ -129,5 +130,34 @@ describe("hideKeyboard() on a screen without a scroll view", () => {
     // "go" was not pressed, and nothing else was touched.
     await expect(keyboardScreen.goInput).toHaveValue("a")
     await expect(keyboardScreen.counts).toHaveText(counts({}))
+  })
+})
+
+// PILOT-527: type() sets the field's text, which makes the Android keyboard
+// restart its input session, and Gboard drops a key event that reaches it
+// meanwhile. pressKey("enter") straight after type() reported success and
+// never submitted the field. It must submit, every time.
+describe('pressKey("enter") straight after type()', () => {
+  test.use({ appResetScope: "test", appResetRoute: "/keyboard" })
+
+  test.beforeEach(async ({ keyboardScreen }) => {
+    await expect(keyboardScreen.counts).toBeVisible()
+  })
+
+  test("submits a field with an action return key, round after round", async ({ device, keyboardScreen }) => {
+    // The "go" field keeps its focus and keyboard after submitting, so each
+    // round types into a field whose keyboard is already up.
+    for (const round of [1, 2, 3]) {
+      await keyboardScreen.goInput.type(`s${round}`)
+      await device.pressKey("enter")
+      await expect(keyboardScreen.counts).toHaveText(counts({ goSubmits: round }))
+    }
+  })
+
+  test("submits a plain single-line field", async ({ device, keyboardScreen }) => {
+    await keyboardScreen.plainInput.type("sneaker")
+    await device.pressKey("enter")
+    await expect(keyboardScreen.counts).toHaveText(counts({ plainSubmits: 1 }))
+    await expect(keyboardScreen.plainInput).toHaveValue("sneaker")
   })
 })

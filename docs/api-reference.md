@@ -329,6 +329,8 @@ await device.pressKey("HOME");
 await device.pressKey("VOLUME_UP");
 ```
 
+`ENTER` in a focused single-line text field submits it the way the keyboard's Enter or action key does, so `await field.type("sneaker"); await device.pressKey("ENTER")` submits the field. On Android 11 (API 30) and later it runs the field's keyboard action directly rather than sending a key event: the keyboard restarts its input session after `type()` and drops a key event that arrives meanwhile. A multi-line field, a Jetpack Compose field, and Android 10 and earlier still get an Enter key event, so in a multi-line field Enter inserts a new line.
+
 ### Role, SwipeDirection and DeviceKey
 
 The role, direction and key parameters are typed as unions of their known names, so your editor autocompletes them. Each parameter also takes any other string (it is typed `Role | (string & {})` and so on). `getByRole()` throws at once on an unknown role; `toHaveRole()` does not check the name, it compares it with the element's role; the agents reject an unknown direction or key when the action runs.
