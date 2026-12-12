@@ -100,7 +100,11 @@ J1 gives the headline number and the side-by-side videos.
 - **A failed run** counts against the pass rate and is excluded from the timing stats. A tool under
   80% pass rate on a speed scenario has its time shown greyed out with a footnote.
 - **Quiet host:** no builds, adb or simctl calls outside the harness during a timed queue. The
-  harness checks load average before each run.
+  harness waits before each run until the device is idle and the rest of the machine is near its
+  desktop baseline, measured as CPU over one second (the load average lags: it stays high for a
+  minute or two after a heavy run on an already idle emulator). Each run records both figures.
+- **Native binaries:** every tool runs natively on the host's architecture (on Apple silicon,
+  Maestro on an arm64 JDK, not an x86_64 one under Rosetta).
 - **Device state:** one emulator or simulator, freshly booted before each tool's batch, same image,
   same resolution. No tool's agent stays installed across another tool's runs.
 

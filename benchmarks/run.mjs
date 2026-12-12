@@ -16,7 +16,7 @@ import { spawn } from "node:child_process"
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { parseArgs } from "node:util"
-import { createDevice, describeHost, loadAverage, sh } from "./lib/device.mjs"
+import { cpuNow, createDevice, describeHost, loadAverage, sh } from "./lib/device.mjs"
 import { BENCH, SCENARIOS, TOOL_ENV, TOOLS, unsupportedFor } from "./lib/tools.mjs"
 
 const { values: opts } = parseArgs({
@@ -31,7 +31,10 @@ const { values: opts } = parseArgs({
     timeout: { type: "string", default: "300" },
     verify: { type: "boolean", default: false },
     record: { type: "boolean", default: false },
-    "max-load": { type: "string", default: "4" },
+    // Quiet host, in CPU cores: the device itself idle, and the rest of the machine near its desktop
+    // baseline (about 1 core here: window server, wallpaper, menu-bar apps).
+    "max-device-cpu": { type: "string", default: "0.5" },
+    "max-other-cpu": { type: "string", default: "2" },
   },
 })
 
@@ -133,9 +136,19 @@ async function runOnce(tool, scenario, iteration) {
   const label = `${tool.id} ${scenario.id} #${warmup ? "warm-up" : iteration - warmups + 1}`
   device.ensureBuild(tool.build)
   device.reset()
-  // Wait for a quiet host: a build or another emulator would skew this run.
-  // (Verify runs check the suites, not timings, so they don't wait.)
-  for (let i = 0; !opts.verify && i < 60 && loadAverage() > Number(opts["max-load"]); i++) await sleep(5000)
+  // Wait for a quiet host: the device done with the last run, and no build or other emulator
+  // running. Two quiet samples in a row, for at most about 5 minutes; then the run goes ahead and
+  // its CPU figures say how busy the host was. (Verify runs check the suites, not timings, so they
+  // don't wait.)
+  let cpu = cpuNow(platform, opts.device)
+  const isQuiet = (c) => c.device <= Number(opts["max-device-cpu"]) && c.other <= Number(opts["max-other-cpu"])
+  for (let i = 0, quietInARow = 0; !opts.verify && i < 100 && quietInARow < 2; i++) {
+    quietInARow = isQuiet(cpu) ? quietInARow + 1 : 0
+    if (quietInARow < 2) {
+      await sleep(1000)
+      cpu = cpuNow(platform, opts.device)
+    }
+  }
   const load = loadAverage()
 
   const logFile = path.join(logDir, `${tool.id}-${platform}-${scenario.id}-${iteration}.log`)
@@ -169,6 +182,7 @@ async function runOnce(tool, scenario, iteration) {
     error: passed ? null : output.trim().split("\n").slice(-15).join("\n"),
     log: path.relative(BENCH, logFile),
     loadAverage: Math.round(load * 100) / 100,
+    hostCpu: cpu,
     ...(opts.record ? { recording: { file: `${tool.id}-${platform}-${scenario.id}.mp4`, commandStartMs: 1500, epochMs: recordingStart } } : {}),
   })
   save()

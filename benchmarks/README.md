@@ -36,6 +36,11 @@ same scenarios, on the same app, on the same emulator or simulator. The method i
 Needs macOS with Xcode, the Android SDK (with an emulator), a JDK 17, Node.js 22.12+, CocoaPods,
 [Maestro](https://docs.maestro.dev/getting-started/installing-maestro) and ffmpeg (for videos).
 
+Maestro runs on the JDK in `BENCH_MAESTRO_JAVA_HOME` (default `/opt/homebrew/opt/openjdk`). On
+Apple silicon that must be an arm64 JDK: an x86_64 one runs under Rosetta and slows every Maestro
+run (its own startup took 4.7 s against 1.9 s). The results record the Java version and architecture
+in Maestro's version string.
+
 ```bash
 cd benchmarks
 npm ci && npm run setup          # every suite's dependencies, and Appium's drivers
@@ -48,8 +53,9 @@ app/build.sh ios detox
 ## Run
 
 Boot one emulator or simulator and pass it to the harness. Run one platform at a time (the harness
-refuses a second timed run) and keep the machine otherwise idle: it waits while the load average is
-above `--max-load`.
+refuses a second timed run) and keep the machine otherwise idle. Before each run it waits until the
+device is idle (`--max-device-cpu`, default 0.5 cores) and the rest of the machine is near its
+desktop baseline (`--max-other-cpu`, default 2 cores), measured over one second, twice in a row.
 
 ```bash
 node run.mjs --platform android --device emulator-5554

@@ -12,6 +12,10 @@ const pkgVersion = (dir, pkg) => {
 
 export const APP_ID = "dev.tapsmith.bench"
 
+// A native arm64 JDK for Maestro (see its entry in TOOLS). BENCH_MAESTRO_JAVA_HOME overrides it.
+const MAESTRO_JAVA_HOME = process.env.BENCH_MAESTRO_JAVA_HOME ?? "/opt/homebrew/opt/openjdk"
+const javaProp = (settings, name) => settings.match(new RegExp(`^\\s*${name.replace(".", "\\.")} = (.*)$`, "m"))?.[1]?.trim() ?? "?"
+
 // Every scenario, in the order the page shows them. `file` is the base name each suite uses.
 export const SCENARIOS = [
   { id: "S1", file: "s1-launch", kind: "speed", title: "Launch to first assertion", description: "Cold app launch, then the first query." },
@@ -67,8 +71,15 @@ export const TOOLS = [
     command: ({ scenario, device }) => ["maestro", ["--device", device, "test", `${scenario.file}.yaml`]],
     // Its driver's start can outlast the 15 s default on a busy machine; a longer limit costs nothing
     // when it starts in time.
-    env: { MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000" },
-    version: (run) => run("maestro", ["--version"]).trim(),
+    // Maestro is a JVM program: it runs on the first Java it finds, and on this Mac every system-wide
+    // JDK is x86_64, which Rosetta translates (its own startup takes 4.7 s instead of 1.9 s). Point
+    // it at a native arm64 JDK, as an Apple Silicon user's would be.
+    env: { MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000", JAVA_HOME: MAESTRO_JAVA_HOME },
+    version: (run) => {
+      // -XshowSettings prints to stderr.
+      const java = run("/bin/sh", ["-c", `"${path.join(MAESTRO_JAVA_HOME, "bin", "java")}" -XshowSettings:properties -version 2>&1`])
+      return `${run("maestro", ["--version"]).trim()} (Java ${javaProp(java, "java.version")}, ${javaProp(java, "os.arch")})`
+    },
   },
   {
     id: "appium",

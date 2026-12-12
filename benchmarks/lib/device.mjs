@@ -158,4 +158,36 @@ export function loadAverage() {
   return os.loadavg()[0]
 }
 
+// CPU in use right now, in cores, split into the benchmark device's own processes and everything
+// else. The load average can't tell those apart: after a heavy run it stays high for a minute or
+// two while the emulator is already idle, so waiting on it measures the last run, not the host.
+// top's second sample is the CPU over that one second (its first is since boot).
+export function cpuNow(platform, id) {
+  const sample = quiet("top", ["-l", "2", "-s", "1", "-n", "500", "-stats", "pid,cpu"])
+  const second = sample.split(/^PID\b.*$/m)[2] ?? ""
+  const commands = new Map(
+    quiet("ps", ["-A", "-o", "pid=,command="])
+      .split("\n")
+      .map((line) => line.trim().match(/^(\d+)\s+(.*)$/))
+      .filter(Boolean)
+      .map(([, pid, command]) => [Number(pid), command]),
+  )
+  const port = platform === "android" ? id.replace(/^emulator-/, "") : null
+  const isDevice = (command) =>
+    platform === "android"
+      ? /qemu-system/.test(command) && command.includes(`-port ${port}`)
+      : command.includes(`/Devices/${id}/`) || /\.simruntime\/|CoreSimulator|launchd_sim/.test(command)
+  let device = 0
+  let other = 0
+  for (const line of second.split("\n")) {
+    const m = line.trim().match(/^(\d+)\s+([\d.]+)/)
+    if (!m) continue
+    const command = commands.get(Number(m[1])) ?? ""
+    if (/(^|\/)top(\s|$)/.test(command)) continue // the sampler itself
+    if (isDevice(command)) device += Number(m[2]) / 100
+    else other += Number(m[2]) / 100
+  }
+  return { device: Math.round(device * 100) / 100, other: Math.round(other * 100) / 100 }
+}
+
 export const readJson = (file) => JSON.parse(readFileSync(file, "utf8"))

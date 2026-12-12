@@ -30,6 +30,8 @@ type Run = {
   passed: boolean
   error: string | null // last lines of the tool's output on failure
   log: string // path of the run's full output, relative to benchmarks/
+  loadAverage: number // the host's 1-minute load average as the run started
+  hostCpu: { device: number; other: number } // CPU cores in use as the run started: the device's own processes, and the rest
 }
 ```
 
