@@ -40,7 +40,17 @@ const tapsmith = (trace) => ({
   dir: suite("tapsmith"),
   build: "plain",
   command: ({ scenario }) => ["npx", ["tapsmith", "test", `tests/${scenario.file}.test.ts`, ...(trace ? ["--trace", "on"] : [])]],
-  version: () => pkgVersion(suite("tapsmith"), "tapsmith"),
+  // An unreleased build (TAPSMITH_BENCH_LOCAL_STACK, see tapsmith.config.ts) is named by its commit:
+  // its package.json still carries the last release's number.
+  version: (run) => {
+    const local = process.env.TAPSMITH_BENCH_LOCAL_STACK
+    if (!local) return pkgVersion(suite("tapsmith"), "tapsmith")
+    // The checkout may be a branch with main merged in: name the main commit its code comes from.
+    const base = run("git", ["-C", local, "merge-base", "HEAD", "origin/main"]).trim()
+    const sha = run("git", ["-C", local, "rev-parse", "--short=8", base]).trim()
+    const released = JSON.parse(readFileSync(path.join(local, "packages", "tapsmith", "package.json"), "utf8")).version
+    return `main @ ${sha} (unreleased, after ${released})`
+  },
 })
 
 export const TOOLS = [
