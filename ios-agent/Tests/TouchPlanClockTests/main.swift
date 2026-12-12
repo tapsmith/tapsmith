@@ -67,5 +67,55 @@ do {
            long.shouldFallBackWhenUnlocated(at: at(3.01)))
 }
 
+// Slow passes (PILOT-1639): a clear verdict from a pass slower than
+// slowPassSeconds, and than twice this app's usual pass, read a screen that
+// may have changed under it, so it is checked again, at most
+// maxSlowPassRechecks times per plan.
+do {
+    var clock = TouchPlanClock(start: t0, timeoutMs: 5000)
+    let slow = TouchPlanClock.slowPassSeconds
+    expect("a quick clear pass is not checked again",
+           !clock.shouldCheckClearAgain(passStart: at(0), at: at(slow * 0.5), usualPass: nil))
+    for n in 1...TouchPlanClock.maxSlowPassRechecks {
+        expect("slow clear pass \(n) is checked again",
+               clock.shouldCheckClearAgain(passStart: at(0), at: at(slow + 0.01), usualPass: nil))
+    }
+    expect("an app too busy for any quick pass is touched after a bounded number of checks",
+           !clock.shouldCheckClearAgain(passStart: at(0), at: at(slow + 0.01), usualPass: nil))
+}
+do {
+    // A large screen whose every pass takes 200 ms is not checked twice over.
+    var clock = TouchPlanClock(start: t0, timeoutMs: 5000)
+    expect("a pass as slow as this app's usual one is not checked again",
+           !clock.shouldCheckClearAgain(passStart: at(0), at: at(0.3), usualPass: 0.2))
+    expect("a pass well over this app's usual one is checked again",
+           clock.shouldCheckClearAgain(passStart: at(0), at: at(0.5), usualPass: 0.2))
+}
+do {
+    var usual = UsualPass()
+    expect("no usual pass before any is recorded", usual.seconds == nil)
+    usual.record(0.1)
+    expect("a quick first pass is the usual one", usual.seconds == 0.1)
+    for _ in 0..<20 { usual.record(0.05) }
+    expect("the usual pass follows the app as it gets quicker", usual.seconds.map { $0 < 0.06 } == true)
+    usual.record(2)
+    expect("one stalled pass does not make every later slow pass usual", usual.seconds.map { $0 < 0.5 } == true)
+}
+do {
+    // The first pass of a session is often a cold, slow one.
+    var usual = UsualPass()
+    usual.record(1.5)
+    for _ in 0..<3 { usual.record(0.1) }
+    var clock = TouchPlanClock(start: t0, timeoutMs: 5000)
+    expect("a slow first pass does not hide a later slow pass",
+           clock.shouldCheckClearAgain(passStart: at(0), at: at(0.4), usualPass: usual.seconds))
+    // …and a screen whose every pass is slow still becomes usual.
+    var large = UsualPass()
+    for _ in 0..<10 { large.record(0.3) }
+    var later = TouchPlanClock(start: t0, timeoutMs: 5000)
+    expect("a large screen's usual pass is learned",
+           !later.shouldCheckClearAgain(passStart: at(0), at: at(0.4), usualPass: large.seconds))
+}
+
 print(failures == 0 ? "ALL OK" : "\(failures) FAILED")
 exit(failures == 0 ? 0 : 1)

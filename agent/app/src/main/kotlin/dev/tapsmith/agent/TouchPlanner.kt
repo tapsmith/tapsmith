@@ -110,6 +110,17 @@ class TouchPlanner(
     private val clock: GuardClock,
     private val log: (String) -> Unit = {},
 ) {
+    companion object {
+        /** A pass slower than this (reads blocked on a busy app) may have
+         *  missed a cover that came up during it, so a clear verdict from it
+         *  is checked again before the touch. A quick pass takes tens of ms. */
+        const val SLOW_PASS_MS = 150L
+
+        /** At most this many extra passes for slow ones, so an app too busy
+         *  for any quick pass is still touched. */
+        const val MAX_SLOW_PASS_RECHECKS = 2
+    }
+
     /**
      * Where a touch on [target] can land. [initialBounds] are the element's
      * settled bounds for the first check; later checks (after waiting out a
@@ -146,10 +157,13 @@ class TouchPlanner(
                 contentWhenWaiting = snapshot.content
             }
         }
+        // Clear verdicts from slow passes looked at again (see SLOW_PASS_MS).
+        var slowPassRechecks = 0
         while (true) {
             // A command the daemon gave up on reads and touches nothing more
             // (PILOT-605).
             CommandCancellation.checkpoint()
+            val passStart = clock.now()
             val snapshot = target.read()
             if (snapshot != null) {
                 if (expected != null && !snapshot.matches(expected)) throw TargetChangedException()
@@ -177,6 +191,19 @@ class TouchPlanner(
                     // The pass's reads can be slow: the daemon may have given
                     // up during them.
                     CommandCancellation.checkpoint()
+                    // A slow pass read the screen as it was when it began: a
+                    // cover that came up meanwhile (an overlay sliding in as a
+                    // screen opens, PILOT-1639) is not in it. Look again: the
+                    // next pass, served from the accessibility cache, is
+                    // usually quick, so what it sees is what the touch meets.
+                    if (now - passStart > SLOW_PASS_MS && slowPassRechecks < MAX_SLOW_PASS_RECHECKS) {
+                        slowPassRechecks++
+                        log("the check took ${now - passStart}ms; checking again before touching")
+                        // As after a wait: a replacement rendered into an
+                        // unlabelled target meanwhile is not touched.
+                        armContentCheck(snapshot)
+                        continue
+                    }
                     return TouchPlan.Point(verdict.x, verdict.y)
                 }
                 // Not on screen, or not visible to the user (mid-fade, a

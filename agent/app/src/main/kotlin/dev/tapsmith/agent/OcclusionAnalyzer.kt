@@ -57,7 +57,8 @@ data class Box(
  *   long-clickable. Nodes that take no touches are never named: a
  *   `pointerEvents="none"` overlay looks exactly like any other plain view,
  *   and Android has no accessibility hit test to tell them apart. A plain view
- *   that does swallow touches is a known gap (PILOT-364 on iOS).
+ *   that does swallow touches is only named in the shapes below (a loading
+ *   overlay, a bar over a list, a screen-wide overlay in a React Native app).
  *
  *   One exception (PILOT-932): a Flutter route's modal barrier, the
  *   full-window "Dismiss" node behind a dialog, bottom sheet or menu, is not
@@ -113,6 +114,23 @@ data class Box(
  *   a cover, nor is anything inside the scroll view's own content, nor a
  *   plain view in a native, Compose or Flutter app, where a touch passes
  *   through a view that takes none. Kind [CoverKind.BAR].
+ * - **A screen-wide overlay** (PILOT-1639), in an app whose plain views take
+ *   touches (React Native, as for bars): a node painted after the target,
+ *   visible, containing the touch point, with a name of its own (text, a
+ *   content description or a resource id — a `testID`), spanning at least
+ *   [OVERLAY_MIN_WIDTH] of the target's window's width and [OVERLAY_MIN_HEIGHT]
+ *   of its height. The "Please wait" view an app lays over a screen while it
+ *   works, with no spinner and nothing clickable in it: React Native's JS
+ *   responder gives it the touch (a view with `onStartShouldSetResponder`,
+ *   or any view the JS hit test lands on), so the target never gets it. Both
+ *   conditions keep out what passes touches through and cannot be told
+ *   apart from it here: a card-sized `pointerEvents="none"` sheen over one
+ *   button is not screen-wide, and the full-screen `pointerEvents="box-none"`
+ *   hosts libraries lay over every screen (portals, toasts) have no name of
+ *   their own. The cost: a named, screen-wide view that does let touches
+ *   through (a `box-none` host or a `pointerEvents="none"` layer the app gave
+ *   a `testID`) holds taps under it until it goes, or fails them as covered.
+ *   Kind [CoverKind.OVERLAY].
  *
  * No Android dependencies — the tree and the windows come in through
  * [HitNode] and [WindowSpec] so the JVM unit tests can build them by hand.
@@ -139,6 +157,16 @@ object OcclusionAnalyzer {
      *  "bar" that would leave less is the list's content, not over it. The
      *  SDK's scrollIntoView() trims with the same bound (MIN_REGION). */
     const val MIN_VIEW = 48
+
+    /** Least share of the target's window's width a plain view must span to
+     *  be a screen-wide overlay (PILOT-1639): short of the whole width only
+     *  by insets (a landscape safe area, a margin). */
+    const val OVERLAY_MIN_WIDTH = 0.9
+
+    /** Least share of the target's window's height a screen-wide overlay
+     *  spans: one laid over a screen's body under its header and above its
+     *  tab bar, or over the part of the screen it has slid in over. */
+    const val OVERLAY_MIN_HEIGHT = 0.5
 
     sealed class Verdict {
         /** Nothing covers ([x], [y]) — touch there. [visible] is the part of
@@ -168,7 +196,7 @@ object OcclusionAnalyzer {
     /** What a cover is. A focused field under the keyboard or a control on
      *  its own screen still gets the input; under another window it does
      *  not — that window has the input focus. */
-    enum class CoverKind { KEYBOARD, WINDOW, CONTROL, LOADING, BAR }
+    enum class CoverKind { KEYBOARD, WINDOW, CONTROL, LOADING, BAR, OVERLAY }
 
     data class WindowSpec(
         val id: Int,
@@ -236,6 +264,9 @@ object OcclusionAnalyzer {
         if (!isTouchable(onScreen)) return Verdict.OffScreen
 
         val covers = coveringWindows(windows, targetWindowId)
+        // What a screen-wide overlay is measured against (PILOT-1639).
+        val targetWindow = windows.firstOrNull { it.id == targetWindowId }?.bounds?.takeIf { !it.isEmpty } ?: screen
+        val overlays = if (plainViewsTakeTouches) targetWindow else null
 
         // The framework calls a view invisible when nothing of it is left to
         // see — for a view on screen, because a window above (the keyboard, a
@@ -270,7 +301,7 @@ object OcclusionAnalyzer {
                 if (left.isEmpty()) {
                     // A control in the bar over the point is named before the bar.
                     val whole = pieces.maxBy { it.area }
-                    findCoverInWindow(path, center(whole).first, center(whole).second)?.let { return it }
+                    findCoverInWindow(path, center(whole).first, center(whole).second, overlays)?.let { return it }
                     return Verdict.Covered(clip.nameOver(onScreen), CoverKind.BAR)
                 }
                 pieces = left
@@ -280,7 +311,7 @@ object OcclusionAnalyzer {
 
         val (x, y) = center(visible)
         if (target != null) {
-            findCoverInWindow(path, x, y)?.let { return it }
+            findCoverInWindow(path, x, y, overlays)?.let { return it }
         }
         return Verdict.Clear(x, y, visible)
     }
@@ -364,23 +395,29 @@ object OcclusionAnalyzer {
 
     /**
      * What covers ([x], [y]) in the target's window, or null: a touchable
-     * node or a loading overlay painted over it.
+     * node, a loading overlay or (with [overlaysIn], the target's window, in
+     * an app whose plain views take touches) a screen-wide overlay painted
+     * over it.
      *
      * Walks up from the target; at each level, every sibling of the target's
      * branch that is painted after it is drawn over the whole branch, so its
      * subtree is searched for a touchable node containing the point, then
-     * checked for a progress indicator. Levels nearer the root are checked
-     * first — what they paint is on top.
+     * checked for a progress indicator, then for a screen-wide overlay.
+     * Levels nearer the root are checked first — what they paint is on top.
      */
     private fun findCoverInWindow(
         levels: List<Level>,
         x: Int,
         y: Int,
+        overlaysIn: Box?,
     ): Verdict.Covered? {
         val reader = BudgetedReader(MAX_NODES_VISITED)
         // The loading-overlay check walks more widely; its own allowance
         // keeps it from starving the touchable-cover search.
         val loadingReader = BudgetedReader(MAX_NODES_VISITED)
+        // So does the screen-wide overlay check, which re-reads what the
+        // touchable-cover search just read.
+        val overlayReader = BudgetedReader(MAX_NODES_VISITED)
 
         val ownLevel = levels.firstOrNull()?.takeIf(::isSplitControl)
         for (level in levels.asReversed()) {
@@ -393,6 +430,12 @@ object OcclusionAnalyzer {
                 }
                 if (isLoadingOverlay(sibling, x, y, loadingReader)) {
                     return Verdict.Covered("a loading overlay (${sibling.describe()})", CoverKind.LOADING)
+                }
+                if (overlaysIn != null) {
+                    val overlay = searchScreenOverlay(sibling, x, y, overlaysIn, overlayReader)
+                    if (overlay != null && !(level === ownLevel && level.branch.bounds.contains(overlay.bounds))) {
+                        return Verdict.Covered("an overlay (${overlay.describe()})", CoverKind.OVERLAY)
+                    }
                 }
             }
             if (reader.exhausted) return null
@@ -609,6 +652,41 @@ object OcclusionAnalyzer {
             for ((c, _) in children) stack.addLast(c)
         }
         return null
+    }
+
+    /** The outermost node in [root]'s subtree that is a screen-wide overlay
+     *  over ([x], [y]) in [window] (see the class doc): visible, containing
+     *  the point, named, and spanning most of the window. Pruned like
+     *  [searchSubtree] to nodes that contain the point. */
+    private fun searchScreenOverlay(
+        root: HitNode,
+        x: Int,
+        y: Int,
+        window: Box,
+        reader: BudgetedReader,
+    ): HitNode? {
+        val stack = ArrayDeque<HitNode>()
+        stack.addLast(root)
+        while (stack.isNotEmpty()) {
+            val node = stack.removeLast()
+            if (!node.isVisible || !node.bounds.contains(x, y)) continue
+            if (node.isNamed && isScreenWide(node.bounds, window)) return node
+            // Nothing inside a node is wider than it (Android clips a child's
+            // bounds to its parent's), so a narrower node holds no overlay.
+            if (!isScreenWide(node.bounds, window) || reader.exhausted) continue
+            for (i in 0 until node.childCount()) reader.child(node, i)?.let(stack::addLast)
+        }
+        return null
+    }
+
+    private fun isScreenWide(
+        bounds: Box,
+        window: Box,
+    ): Boolean {
+        val over = bounds.intersect(window)
+        return !over.isEmpty &&
+            over.width >= window.width * OVERLAY_MIN_WIDTH &&
+            over.height >= window.height * OVERLAY_MIN_HEIGHT
     }
 
     private fun drawKey(
