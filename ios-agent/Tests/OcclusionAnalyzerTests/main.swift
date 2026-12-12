@@ -1231,12 +1231,59 @@ check("an overlay that has slid in over the touch point covers the target",
 checkPoint("an overlay still sliding in below the touch point is no cover yet",
            analyzer(lateOverlayRows(overlay: R(0, 400, 402, 474))).analyze(continueTarget, isHittable: false),
            continuePoint)
-checkPoint("a named screen-wide view listed before the target is no cover",
-           analyzer(lateOverlayRows(before: true)).analyze(continueTarget, isHittable: false), continuePoint)
+// iOS lists views top to bottom (PILOT-1630): recorded on an iPhone 17 /
+// iOS 26.4 simulator, the R4 overlay (0,0 full screen) comes before the
+// screen's header and body, all siblings, which start below its top.
+func r4DeviceRows(overlayContent: [Row] = [(10, .staticText, "Please wait", "", R(149, 425, 103, 24))]) -> [Row] {
+    [
+        (0, .application, "Bench", "", screen),
+        (1, .window, "", "", screen),
+        (8, .other, "", "", screen),
+        (9, .other, "", "", screen),
+        (9, .other, "", "overlay", screen),
+    ] + overlayContent + [
+        (9, .other, "", "", R(0, 62, 402, 52)),
+        (9, .button, "Back", "back", R(16, 69, 57, 37)),
+        (9, .staticText, "Late overlay", "", R(81, 77, 296, 21)),
+        (9, .button, "Continue", "continue", R(16, 130, 370, 48)),
+        (9, .staticText, "Waiting", "continued", R(16, 190, 370, 19)),
+    ]
+}
+let r4Continue = OcclusionAnalyzer.Target(frame: R(16, 130, 370, 48), elementType: .button, label: "Continue", identifier: "continue")
+check("a screen-wide overlay listed before an unhittable target covers it (as recorded)",
+      analyzer(r4DeviceRows()).analyze(r4Continue, isHittable: false),
+      .covered(by: "an overlay (element \"overlay\")"))
+check("a named screen-wide view listed before the target covers it when XCUITest says unhittable",
+      analyzer(lateOverlayRows(before: true)).analyze(continueTarget, isHittable: false),
+      .covered(by: "an overlay (element \"overlay\")"))
+checkPoint("…but not when XCUITest says the target is hittable",
+           analyzer(r4DeviceRows()).analyze(r4Continue, isHittable: true), CGPoint(x: 201, y: 154))
+checkPoint("a named screen-wide layer listed before that holds a control is drawn under the target",
+           analyzer(r4DeviceRows(overlayContent: [(10, .button, "Menu", "", R(16, 300, 100, 40))]))
+               .analyze(r4Continue, isHittable: false),
+           CGPoint(x: 201, y: 154))
+checkPoint("a nameless screen-wide view listed before the target is no cover",
+           analyzer(r4DeviceRows().map { $0.id == "overlay" ? ($0.depth, $0.type, $0.label, "", $0.frame) : $0 })
+               .analyze(r4Continue, isHittable: false),
+           CGPoint(x: 201, y: 154))
 check("a control in the overlay over the point is named before the overlay",
       analyzer(lateOverlayRows(inside: [(4, .button, "Cancel", "", continueFrame)]))
           .analyze(continueTarget, isHittable: false),
       .covered(by: "button \"Cancel\""))
+// XCUITest calls a React Native text field hittable under a plain overlay
+// too (PILOT-979): a screen-wide one still covers it.
+let fieldUnderLateOverlay = lateOverlayRows().map { row -> Row in
+    row.label == "Continue" && row.type == .button ? (row.depth, .textField, "Email", "email", row.frame) : row
+}
+let emailField = OcclusionAnalyzer.Target(frame: continueFrame, elementType: .textField, label: "Email", identifier: "email")
+check("a screen-wide overlay covers a text field XCUITest calls hittable",
+      analyzer(fieldUnderLateOverlay).analyze(emailField, isHittable: true),
+      .covered(by: "an overlay (element \"overlay\")"))
+checkPoint("…but a hittable text field with no overlay over it is clear",
+           analyzer(lateOverlayRows(overlay: nil).map { row -> Row in
+               row.label == "Continue" && row.type == .button ? (row.depth, .textField, "Email", "email", row.frame) : row
+           }).analyze(emailField, isHittable: true),
+           continuePoint)
 check("an overlay holding a spinner is still named as a loading overlay",
       analyzer(lateOverlayRows(inside: [(4, .activityIndicator, "", "", R(181, 475, 40, 40))]))
           .analyze(continueTarget, isHittable: false),
