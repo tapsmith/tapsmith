@@ -1093,6 +1093,7 @@ class ActionExecutor(
     fun pressKey(key: String) {
         val keyCode = resolveKeyCode(key)
         if (pressEnterInFocusedField(keyCode)) return
+        CommandCancellation.checkpoint()
         if (!input.pressKey(keyCode)) {
             throw ActionFailedException("Failed to press key: $key")
         }
