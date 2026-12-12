@@ -1265,6 +1265,12 @@ checkPoint("a named screen-wide layer listed before that holds a control is draw
 checkPoint("a named backdrop listed before the content, holding no text, is drawn under it",
            analyzer(r4DeviceRows(overlayContent: [])).analyze(r4Continue, isHittable: false),
            CGPoint(x: 201, y: 154))
+// An accessible={true} overlay is one node: its text is folded into its own
+// label, and it has nothing below it.
+check("an accessible overlay listed before the target, its text in its own label, covers it",
+      analyzer(r4DeviceRows(overlayContent: []).map { $0.id == "overlay" ? ($0.depth, $0.type, "Please wait", $0.id, $0.frame) : $0 })
+          .analyze(r4Continue, isHittable: false),
+      .covered(by: "an overlay (element \"Please wait\")"))
 checkPoint("…nor a named background holding only an image",
            analyzer(r4DeviceRows(overlayContent: [(10, .image, "", "", screen)])).analyze(r4Continue, isHittable: false),
            CGPoint(x: 201, y: 154))

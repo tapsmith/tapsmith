@@ -466,9 +466,10 @@ struct OcclusionAnalyzer {
             }
             if !isScrollIndicator(node), !isTapsmithHooksMarker(node), clippedFrame(of: i).contains(point) {
                 if holdsProgressIndicator(i) { return (i, true) }
-                // A text in it too ("Please wait"): a backdrop or background
+                // A text in it too ("Please wait"), or in its own label when
+                // it is one accessible element: a backdrop or background
                 // listed before the content is drawn under it, and holds none.
-                if isScreenWideOverlay(i, in: windowFrame), holdsText(i) { return (i, false) }
+                if isScreenWideOverlay(i, in: windowFrame), holdsText(i) || !node.label.isEmpty { return (i, false) }
             }
             i += 1
         }
