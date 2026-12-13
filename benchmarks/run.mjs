@@ -81,6 +81,7 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
         process.kill(-current.pid, "SIGKILL")
       } catch {}
     }
+    stopLeftovers()
     process.exit(130)
   })
 }
@@ -158,6 +159,7 @@ for (let iteration = 0; iteration < maxIterations; iteration++) {
 }
 record.finishedAt = new Date().toISOString()
 save()
+stopLeftovers()
 log("done")
 
 function pending() {
@@ -176,6 +178,7 @@ async function runOnce(tool, scenario, iteration) {
   const label = `${tool.id} ${scenario.id} #${iteration < 0 ? "resume warm-up" : warmup ? "warm-up" : iteration - warmups + 1}`
   device.ensureBuild(tool.build)
   device.reset()
+  stopLeftovers()
   // Wait for a quiet host: the device done with the last run, and no build or other emulator
   // running. Two quiet samples in a row, for at most about 5 minutes; then the run goes ahead and
   // its CPU figures say how busy the host was. (Verify runs check the suites, not timings, so they
@@ -227,6 +230,21 @@ async function runOnce(tool, scenario, iteration) {
   })
   save()
   log(`${label}: ${(wallMs / 1000).toFixed(1)} s ${passed ? "pass" : "FAIL"}`)
+}
+
+// Every tool starts cold: a background process a tool left running would make its next run warm, so
+// it is stopped before each run. That is anything running from a suite folder (e2e's agent-device
+// daemon, Mobilewright's mobilecli daemon) and the host side of e2e's iOS runner, which detaches from
+// its run (its xcodebuild and the helpers it serves from ~/.agent-device). Nothing else is touched.
+function stopLeftovers() {
+  const LEFTOVER_PATTERNS = [path.join(BENCH, "suites") + path.sep, "AgentDeviceRunnerUITests", `${path.sep}.agent-device${path.sep}`]
+  for (const line of sh("ps", ["-A", "-o", "pid=,command="]).split("\n")) {
+    const m = line.trim().match(/^(\d+) (.*)$/)
+    if (!m || Number(m[1]) === process.pid || !LEFTOVER_PATTERNS.some((p) => m[2].includes(p))) continue
+    try {
+      process.kill(Number(m[1]), "SIGKILL")
+    } catch {}
+  }
 }
 
 function execTimed(cmd, args, options, timeoutMs) {

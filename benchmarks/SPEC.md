@@ -105,8 +105,12 @@ J1 gives the headline number and the side-by-side videos.
   minute or two after a heavy run on an already idle emulator). Each run records both figures.
 - **Native binaries:** every tool runs natively on the host's architecture (on Apple silicon,
   Maestro on an arm64 JDK, not an x86_64 one under Rosetta).
-- **Device state:** one emulator or simulator, freshly booted before each tool's batch, same image,
-  same resolution. No tool's agent stays installed across another tool's runs.
+- **Device state:** one emulator or simulator, the same image and resolution for every tool. Before
+  each run the app is reset and every tool's on-device agent is stopped.
+- **Cold start, every tool:** before each run the harness also stops any process a tool left running
+  from its own suite folder. e2e (agent-device) and Mobilewright (mobilecli) leave a background daemon
+  between runs by design. e2e's saves it about 0.6 s a run on Android, and Mobilewright's makes no
+  measurable difference. So every tool's figure includes its full startup, as on a first run.
 
 ## Environment
 

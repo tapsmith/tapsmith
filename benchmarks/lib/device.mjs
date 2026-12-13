@@ -38,7 +38,7 @@ const IOS_RUNNERS = [
   "dev.tapsmith.agent.xctrunner",
   "dev.mobile.maestro-driver-iosUITests.xctrunner",
   "com.facebook.WebDriverAgentRunner.xctrunner",
-  "com.callstack.AgentDeviceRunnerUITests.xctrunner",
+  "com.callstack.agentdevice.runner.uitests.xctrunner",
   "com.mobilenext.devicekit-iosUITests.xctrunner",
 ]
 
