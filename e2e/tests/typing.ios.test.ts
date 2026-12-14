@@ -165,6 +165,40 @@ describe("type() with no typing delay types lost keys again (iOS)", () => {
     await expect(typingScreen.vanishingValue).toHaveText("vanish=abcd")
     await expect(typingScreen.vanishingInput).toBeHidden()
   })
+
+  // PILOT-1641: with no delay the keys after the first go as a burst of key
+  // events, as a typing delay sends them, not a key every 67 ms.
+  test("a controlled field that falls behind a burst of keys still ends up with the text", async ({ typingScreen }) => {
+    const text = "the quick brown fox jumps over the lazy dog"
+    await typingScreen.slowInput.type(text, { delay: 0 })
+    await expect(typingScreen.slowValue).toHaveText(`slow=${text}`)
+    await expect(typingScreen.slowInput).toHaveValue(text)
+  })
+
+  test("a controlled field that falls far behind a long burst ends up with the text", async ({ typingScreen }) => {
+    // About 4 s of change handlers (40 ms a key) to catch up on once the keys are in.
+    const text = "pack my box with five dozen liquor jugs and the quick brown fox jumps over the lazy dog again"
+    await typingScreen.slowInput.type(text, { delay: 0 })
+    await expect(typingScreen.slowValue).toHaveText(`slow=${text}`)
+    await expect(typingScreen.slowInput).toHaveValue(text)
+  })
+
+  test("characters off the plain keyboard arrive", async ({ typingScreen }) => {
+    await typingScreen.slowInput.type("café 😀", { delay: 0 })
+    await expect(typingScreen.slowValue).toHaveText("slow=café 😀")
+  })
+
+  test("a code field that moves the focus on gets one digit per box", async ({ typingScreen }) => {
+    await typingScreen.firstCodeBox.type("1234", { delay: 0 })
+    await expect(typingScreen.codeValue).toHaveText("code=1234")
+  })
+
+  test("a code field whose app moves the focus on late still gets one digit per box", async ({ typingScreen }) => {
+    // The focus moves on half a second after each digit, after the burst:
+    // the field shows one digit, and the text is typed again following the focus.
+    await typingScreen.firstSlowCodeBox.type("1234", { delay: 0 })
+    await expect(typingScreen.slowCodeValue).toHaveText("slowcode=1234")
+  })
 })
 
 // PILOT-1545: with no typing delay, a React Native name field re-rendering on
@@ -205,6 +239,14 @@ describe("type() and clear() empty a field reliably and type it again (iOS)", ()
     await expect(typingScreen.echoingValue).toHaveText("echo=new text")
     // The field did put its text back: it was emptied again.
     await expect(typingScreen.echoingCount).toHaveText("echoes=1")
+  })
+
+  test("with no delay, a text longer than one burst arrives whole and in order", async ({ typingScreen }) => {
+    // PILOT-1641: more keys than one burst carries go as several bursts.
+    const text = Array.from({ length: 30 }, (_, i) => `word${String(i).padStart(2, "0")} `).join("").trimEnd()
+    expect(text.length).toBeGreaterThan(200)
+    await typingScreen.plainInput.type(text, { delay: 0 })
+    await expect(typingScreen.plainValue).toHaveText(`plain=${text}`)
   })
 
   test("clear() empties a long value of two words", async ({ typingScreen }) => {
