@@ -432,11 +432,20 @@ do {
 // (PILOT-1653).
 do {
     expect("a formatted field keeps what it held",
-           TypingCheck.heldAfterFirstKey("123-4", before: "123") == "123")
+           TypingCheck.heldAfterFirstKey("123-4", before: "123", key: "4", secure: false) == "123")
     expect("a field the app emptied holds nothing before the typed text",
-           TypingCheck.heldAfterFirstKey("h", before: "abc") == "")
-    expect("a field read empty holds nothing", TypingCheck.heldAfterFirstKey("", before: "abc") == "")
-    expect("an empty field stays empty", TypingCheck.heldAfterFirstKey("x", before: "") == "")
+           TypingCheck.heldAfterFirstKey("h", before: "abc", key: "h", secure: false) == "")
+    expect("a field read empty holds nothing",
+           TypingCheck.heldAfterFirstKey("", before: "abc", key: "h", secure: false) == "")
+    expect("a key that went in among the held text keeps it, for the read-back to find out of order",
+           TypingCheck.heldAfterFirstKey("hello wXorld", before: "hello world", key: "X", secure: false) == "hello world")
+    expect("a key at the start of the held text keeps it",
+           TypingCheck.heldAfterFirstKey("Xabc", before: "abc", key: "X", secure: false) == "abc")
+    expect("a field the app replaced with other text keeps what it held (the read-back leaves a format alone)",
+           TypingCheck.heldAfterFirstKey("$1,234", before: "1234", key: "5", secure: false) == "1234")
+    expect("a key among the held text reads out of order against held + typed",
+           TypingCheck.read("hello wXYZorld", before: "", typed: "hello worldXYZ", secure: false) == .scrambled)
+    expect("an empty field stays empty", TypingCheck.heldAfterFirstKey("x", before: "", key: "x", secure: false) == "")
 }
 
 if failures > 0 {

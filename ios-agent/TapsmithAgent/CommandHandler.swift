@@ -2654,9 +2654,10 @@ class CommandHandler {
                 base = ""
                 return true
             case .changed where lenient:
-                // The field no longer shows what it held (the app emptied
-                // it): the typed text goes after nothing.
-                base = TypingCheck.heldAfterFirstKey(shown, before: before)
+                // The field no longer shows what it held as it did: emptied
+                // by the app (the typed text goes after nothing), or the key
+                // went in among it (the read-back repairs the order).
+                base = TypingCheck.heldAfterFirstKey(shown, before: before, key: key, secure: secure)
                 return true
             case .changed where secure && shown.count < before.count:
                 throw AgentError.actionFailed(
@@ -3432,7 +3433,8 @@ class CommandHandler {
                         delayMs: delayMs
                     )
                 } else if TypingCheck.repairsInto(element.className), !replacesSelection,
-                          TypingCheck.repairs(text), let first = text.first {
+                          TypingCheck.repairs(text), let first = text.first,
+                          (element.text ?? "") != String(first) {
                     // Read back, and repaired. A field that holds text is
                     // read again now it has the focus (a clear-on-focus field
                     // has emptied), with the caret at its end
@@ -3442,7 +3444,9 @@ class CommandHandler {
                     // replacing it leaves can read as a key lost (a field
                     // holding just that character), and the repair would
                     // type the old value back. It is typed unchecked, as
-                    // before.
+                    // before. Nor one holding just the first key's
+                    // character: if its selection went unseen, the key
+                    // replacing it reads as a key lost (`resendsFirstKey`).
                     // The first key goes alone and
                     // is waited for (PILOT-1545): a React Native field
                     // re-renders as it takes its first character, and keys

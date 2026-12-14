@@ -97,11 +97,18 @@ enum TypingCheck {
 
     /// With no typing delay, what the field still holds before the typed text
     /// once its first key showed something the keys cannot have produced
-    /// (typing goes on, the read-back judges it): what it held, if it still
-    /// starts with that (a field that formats what is typed), else nothing
-    /// (the app emptied it as it took the focus, after it was read).
-    static func heldAfterFirstKey(_ shown: String, before: String) -> String {
-        shown.hasPrefix(before) ? before : ""
+    /// (typing goes on, the read-back judges it). Nothing when the field shows
+    /// no more than that key typed into an empty field (the app emptied it as
+    /// it took the focus, after it was read); otherwise what it held: a field
+    /// that formats what is typed, or a key that went in among the held text
+    /// (a caret not at the end), which the read-back then finds out of order
+    /// against what it held followed by the typed text.
+    static func heldAfterFirstKey(_ shown: String, before: String, key: String, secure: Bool) -> String {
+        if shown.hasPrefix(before) { return before }
+        switch read(shown, before: "", typed: key, secure: secure) {
+        case .complete, .short: return ""
+        case .scrambled, .changed: return before
+        }
     }
 
     /// Whether the first key replaced what the field held, rather than going
