@@ -112,10 +112,19 @@ vi.mock('../device.js', () => ({
   }),
 }));
 
+// The session asks whether the app is installed and whether it is the local
+// build in one call; the tests steer each answer.
+const emulatorMocks = vi.hoisted(() => ({
+  isPackageInstalled: vi.fn((_serial: string, _pkg: string): boolean => mocks.installed),
+  installedApkMatches: vi.fn((_serial: string, _pkg: string, _apk: string): boolean | undefined => true),
+}));
+
 vi.mock('../emulator.js', () => ({
-  isPackageInstalled: vi.fn(() => mocks.installed),
   packageInstallState: vi.fn(() => mocks.installState),
-  installedApkMatches: vi.fn(() => true),
+  compareInstalledApk: vi.fn(async (serial: string, pkg: string, apk: string) => {
+    const installed = emulatorMocks.isPackageInstalled(serial, pkg);
+    return { installed, matches: installed ? emulatorMocks.installedApkMatches(serial, pkg, apk) : undefined };
+  }),
   waitForPackageIndexed: vi.fn(async () => {}),
 }));
 
@@ -323,12 +332,19 @@ describe('openDeviceSession', () => {
   describe('Android app launch alongside the agent start', () => {
     const spec = { name: 'device-1', serial: 'emulator-5554', daemonAddress: 'localhost:50052' };
 
-    it('clears and starts the launch before the agent starts, and lets the launch skip both', async () => {
+    it('starts the agent, then checks the install and clears and starts the launch while it starts (PILOT-1642)', async () => {
       const order: string[] = [];
       let finishLaunch!: (ok: boolean) => void;
+      let launchStarted!: () => void;
+      const launchStartedP = new Promise<void>((resolve) => { launchStarted = resolve; });
       mocks.preflight.startAndroidLaunchEarly.mockImplementationOnce(async () => {
         order.push('early launch');
+        launchStarted();
         return { launched: new Promise<boolean>((resolve) => { finishLaunch = resolve; }) };
+      });
+      emulatorMocks.isPackageInstalled.mockImplementationOnce(() => {
+        order.push('install check');
+        return true;
       });
       const Device = await mockedDevice();
       Device.mockImplementationOnce(function (this: unknown, ...args: unknown[]) {
@@ -337,8 +353,11 @@ describe('openDeviceSession', () => {
         device._startAgent = vi.fn(async (...a: unknown[]) => {
           order.push('agent start');
           const started = await start(...a);
-          // The launch finishes while the agent is still starting.
+          // The agent is still starting when the install check and the
+          // early launch run, and the launch finishes before it is up.
+          await launchStartedP;
           finishLaunch(true);
+          order.push('agent up');
           return started;
         });
         return device;
@@ -350,7 +369,7 @@ describe('openDeviceSession', () => {
 
       await openDeviceSession(spec, makeConfig(), { claimSession: SESSION, startNetworkProxy: false, label: 'Device' });
 
-      expect(order).toEqual(['early launch', 'agent start', 'launch']);
+      expect(order).toEqual(['agent start', 'install check', 'early launch', 'agent up', 'launch']);
       expect(mocks.preflight.startAndroidLaunchEarly).toHaveBeenCalledWith(
         expect.objectContaining({ deviceSerial: 'emulator-5554' }), { freshInstall: false },
       );
@@ -870,6 +889,7 @@ describe('openDeviceSession phases (the sequential CLI\'s step rows)', () => {
   });
 
   // Reads the scope=session phase lines one open writes to the timing log.
+  const androidSpec = { name: 'device-1', serial: 'emulator-5554', daemonAddress: 'localhost:50052' };
   const sessionPhases = async (open: () => Promise<unknown>): Promise<string[]> => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tapsmith-timing-'));
     const log = path.join(dir, 'timing.log');
@@ -899,8 +919,83 @@ describe('openDeviceSession phases (the sequential CLI\'s step rows)', () => {
     expect(phases.slice(-3)).toEqual(['install', 'artifacts', 'install_wait outcome=failed']);
   });
 
+  it('times an Android open with the agent started before the install check (PILOT-1642)', async () => {
+    const phases = await sessionPhases(() => openDeviceSession(
+      androidSpec, makeConfig(), { claimSession: SESSION, startNetworkProxy: false, label: 'Device' },
+    ));
+    expect(phases).toEqual(['connect', 'claim', 'select', 'wake', 'artifacts', 'install', 'clear', 'agent', 'launch']);
+  });
+
+  describe('Android agent started alongside the install check (PILOT-1642)', () => {
+    it('reports an install failure, not the agent start racing it, and leaves no unhandled rejection', async () => {
+      const seen = phases();
+      const unhandled: unknown[] = [];
+      const onUnhandled = (reason: unknown): void => { unhandled.push(reason); };
+      process.on('unhandledRejection', onUnhandled);
+      try {
+        emulatorMocks.isPackageInstalled.mockReturnValueOnce(true);
+        emulatorMocks.installedApkMatches.mockReturnValueOnce(false);
+        mocks.failAgentFor.add('emulator-5554');
+        const Device = await mockedDevice();
+        Device.mockImplementationOnce(function (this: unknown, ...args: unknown[]) {
+          const device = (Device.getMockImplementation() as (...a: unknown[]) => MockDevice).apply(this, args);
+          device.installApk = vi.fn(async () => { throw new Error('INSTALL_FAILED_INSUFFICIENT_STORAGE'); });
+          return device;
+        });
+        await expect(openDeviceSession(androidSpec, makeConfig(), {
+          claimSession: SESSION, startNetworkProxy: false, label: 'Device', onPhase: (p, st, d) => seen.push([p, st, d]),
+        })).rejects.toThrow(/Failed to install app APK: INSTALL_FAILED_INSUFFICIENT_STORAGE/);
+        await new Promise((r) => setTimeout(r, 10));
+        expect(unhandled).toEqual([]);
+        expect(seen.map(([p, st]) => `${p} ${st}`)).toEqual(['install start', 'install fail']);
+        expect(mocks.devices[0]._startAgent).toHaveBeenCalled();
+      } finally {
+        process.off('unhandledRejection', onUnhandled);
+      }
+    });
+
+    it('reports an agent failure at the agent step, once the install step is done', async () => {
+      const seen = phases();
+      mocks.failAgentFor.add('emulator-5554');
+      await expect(openDeviceSession(androidSpec, makeConfig(), {
+        claimSession: SESSION, startNetworkProxy: false, label: 'Device', onPhase: (p, st, d) => seen.push([p, st, d]),
+      })).rejects.toThrow(/^Device \(emulator-5554\): Failed to start agent: /);
+      expect(seen.map(([p, st]) => `${p} ${st}`)).toEqual(['install start', 'install complete', 'agent start', 'agent fail']);
+    });
+
+    it('starts the agent only after the install on an emulator this run just booted', async () => {
+      const order: string[] = [];
+      emulatorMocks.isPackageInstalled.mockImplementationOnce(() => { order.push('install check'); return true; });
+      const Device = await mockedDevice();
+      Device.mockImplementationOnce(function (this: unknown, ...args: unknown[]) {
+        const device = (Device.getMockImplementation() as (...a: unknown[]) => MockDevice).apply(this, args);
+        const start = device._startAgent;
+        device._startAgent = vi.fn(async (...a: unknown[]) => { order.push('agent start'); return start(...a); });
+        return device;
+      });
+      await openDeviceSession(androidSpec, makeConfig(), { claimSession: SESSION, startNetworkProxy: false, label: 'Device', freshDevice: true });
+      expect(order).toEqual(['install check', 'agent start']);
+    });
+
+    it('starts the agent only after the check when there is no APK to install from', async () => {
+      const order: string[] = [];
+      mocks.installState = true;
+      const { packageInstallState } = await import('../emulator.js');
+      vi.mocked(packageInstallState).mockImplementationOnce(() => { order.push('install check'); return true; });
+      const Device = await mockedDevice();
+      Device.mockImplementationOnce(function (this: unknown, ...args: unknown[]) {
+        const device = (Device.getMockImplementation() as (...a: unknown[]) => MockDevice).apply(this, args);
+        const start = device._startAgent;
+        device._startAgent = vi.fn(async (...a: unknown[]) => { order.push('agent start'); return start(...a); });
+        return device;
+      });
+      await openDeviceSession(androidSpec, makeConfig({ apk: undefined }), { claimSession: SESSION, startNetworkProxy: false, label: 'Device' });
+      expect(order).toEqual(['install check', 'agent start']);
+    });
+  });
+
   it('ends the adopt step when an adopt reinstalls a changed build', async () => {
-    const { installedApkMatches } = await import('../emulator.js');
+    const { installedApkMatches } = emulatorMocks;
     vi.mocked(installedApkMatches).mockReturnValueOnce(false);
     const phases = await sessionPhases(() => openDeviceSession(
       { name: 'device-1', serial: 'emulator-5554', daemonAddress: 'localhost:50051' },
@@ -1452,7 +1547,7 @@ describe('the app build the config names', () => {
     openDeviceSession(spec, config, { claimSession: SESSION, startNetworkProxy: false, label: 'Device', ...extra });
 
   it('refuses a missing `apk` before checking what the device holds, naming the config key and the resolved path', async () => {
-    const { isPackageInstalled, installedApkMatches } = await import('../emulator.js');
+    const { isPackageInstalled, installedApkMatches } = emulatorMocks;
     vi.mocked(isPackageInstalled).mockClear();
     vi.mocked(installedApkMatches).mockClear();
     const seen: Array<[string, string, string]> = [];
@@ -1510,7 +1605,7 @@ describe('the app build the config names', () => {
   });
 
   it('reinstalls when the installed APK cannot be compared with the build', async () => {
-    const { installedApkMatches } = await import('../emulator.js');
+    const { installedApkMatches } = emulatorMocks;
     vi.mocked(installedApkMatches).mockReturnValueOnce(undefined);
     const messages: string[] = [];
     await open(emulator, makeConfig(), { onProgress: (m) => messages.push(m) });
@@ -1519,7 +1614,7 @@ describe('the app build the config names', () => {
   });
 
   it('reinstalls a build that differs, and skips only a definite match', async () => {
-    const { installedApkMatches } = await import('../emulator.js');
+    const { installedApkMatches } = emulatorMocks;
     vi.mocked(installedApkMatches).mockReturnValueOnce(false);
     const messages: string[] = [];
     await open(emulator, makeConfig(), { onProgress: (m) => messages.push(m) });
@@ -1538,7 +1633,7 @@ describe('a rebuilt app in a long-lived session', () => {
     openDeviceSession(emulator, config, { claimSession: SESSION, startNetworkProxy: false, label: 'Run', adopt: true, adoptVerify: false, ...extra });
 
   it('reinstalls a build that changed since the daemon installed it, relaunches it and says so', async () => {
-    const { installedApkMatches } = await import('../emulator.js');
+    const { installedApkMatches } = emulatorMocks;
     vi.mocked(installedApkMatches).mockReturnValueOnce(false);
     const reinstalled: Array<[string, string | undefined]> = [];
     const progress: string[] = [];
@@ -1560,7 +1655,7 @@ describe('a rebuilt app in a long-lived session', () => {
   });
 
   it('says so when a session it opens itself replaces a different build (a UI worker respawned on its own daemon)', async () => {
-    const { installedApkMatches } = await import('../emulator.js');
+    const { installedApkMatches } = emulatorMocks;
     const reinstalled: Array<[string, string | undefined]> = [];
     const open = (extra: Partial<Parameters<typeof openDeviceSession>[2]> = {}) => openDeviceSession(emulator, makeConfig(), {
       claimSession: SESSION, startNetworkProxy: false, label: 'Worker 1',
@@ -1595,7 +1690,7 @@ describe('a rebuilt app in a long-lived session', () => {
   });
 
   it('leaves a matching build alone, and skips the full comparison until a stamp changes', async () => {
-    const { installedApkMatches } = await import('../emulator.js');
+    const { installedApkMatches } = emulatorMocks;
     vi.mocked(installedApkMatches).mockClear();
     const first = await adopt();
     expect(installedApkMatches).toHaveBeenCalledTimes(1);
@@ -1618,7 +1713,7 @@ describe('a rebuilt app in a long-lived session', () => {
   });
 
   it('runs the full comparison every time a stamp cannot be read', async () => {
-    const { installedApkMatches } = await import('../emulator.js');
+    const { installedApkMatches } = emulatorMocks;
     vi.mocked(installedApkMatches).mockClear();
     mocks.deviceStamp = undefined;
     const session = await adopt();
@@ -1627,7 +1722,7 @@ describe('a rebuilt app in a long-lived session', () => {
   });
 
   it('reinstalls when the comparison cannot be made, and says why', async () => {
-    const { installedApkMatches } = await import('../emulator.js');
+    const { installedApkMatches } = emulatorMocks;
     vi.mocked(installedApkMatches).mockReturnValueOnce(undefined);
     const session = await adopt();
     expect(mocks.devices[0].installApk).toHaveBeenCalled();
@@ -1661,7 +1756,7 @@ describe('a rebuilt app in a long-lived session', () => {
   });
 
   it('checks nothing without a package or an app build', async () => {
-    const { installedApkMatches } = await import('../emulator.js');
+    const { installedApkMatches } = emulatorMocks;
     vi.mocked(installedApkMatches).mockClear();
     await adopt(makeConfig({ package: undefined }));
     await adopt(makeConfig({ apk: undefined }), {});
@@ -1712,7 +1807,7 @@ describe('a rebuilt app in a long-lived session', () => {
     const known = knownInstalledBuilds();
     expect(known['emulator-5554']).toContain(`local-${stampSeq}`);
     // A fresh process (a watch child) that is handed the record skips the comparison.
-    const { installedApkMatches } = await import('../emulator.js');
+    const { installedApkMatches } = emulatorMocks;
     vi.mocked(installedApkMatches).mockClear();
     verifiedBuilds.clear();
     rememberInstalledBuilds(known);
@@ -1725,7 +1820,7 @@ describe('a rebuilt app in a long-lived session', () => {
   });
 
   it('takes the startup check as the proof, so the session\'s first check is the cheap one', async () => {
-    const { installedApkMatches } = await import('../emulator.js');
+    const { installedApkMatches } = emulatorMocks;
     vi.mocked(installedApkMatches).mockClear();
     // The CLI's own open: the full comparison, which matches.
     await openDeviceSession({ ...emulator, daemonAddress: 'localhost:50052' }, makeConfig(), { claimSession: SESSION, startNetworkProxy: false, label: 'CLI' });
@@ -1738,7 +1833,7 @@ describe('a rebuilt app in a long-lived session', () => {
   });
 
   it('does not reinstall twice where the build cannot be compared: once at startup, then the record stands', async () => {
-    const { installedApkMatches } = await import('../emulator.js');
+    const { installedApkMatches } = emulatorMocks;
     vi.mocked(installedApkMatches).mockReturnValue(undefined);
     try {
       await openDeviceSession({ ...emulator, daemonAddress: 'localhost:50052' }, makeConfig(), { claimSession: SESSION, startNetworkProxy: false, label: 'CLI' });
@@ -1753,7 +1848,7 @@ describe('a rebuilt app in a long-lived session', () => {
   });
 
   it('records the startup check\'s copy as stamped before the comparison, not a build another tool installed during it', async () => {
-    const { installedApkMatches } = await import('../emulator.js');
+    const { installedApkMatches } = emulatorMocks;
     const before = mocks.deviceStamp;
     vi.mocked(installedApkMatches).mockImplementationOnce(() => { mocks.deviceStamp = 'foreign-install'; return true; });
     await openDeviceSession({ ...emulator, daemonAddress: 'localhost:50052' }, makeConfig(), { claimSession: SESSION, startNetworkProxy: false, label: 'CLI' });
@@ -1767,7 +1862,7 @@ describe('a rebuilt app in a long-lived session', () => {
 
   it('stamps the build on disk and the device\'s copy before the startup comparison, not alongside it', async () => {
     const { localBuildStamp, installedApkStamp } = await import('../build-stamp.js');
-    const { installedApkMatches } = await import('../emulator.js');
+    const { installedApkMatches } = emulatorMocks;
     const order: string[] = [];
     vi.mocked(localBuildStamp).mockImplementationOnce(async () => { await new Promise((r) => setTimeout(r, 20)); order.push('local stamped'); return mocks.localStamp; });
     vi.mocked(installedApkStamp).mockImplementationOnce(async () => { await new Promise((r) => setTimeout(r, 40)); order.push('device stamped'); return mocks.deviceStamp; });
@@ -1805,7 +1900,7 @@ describe('a rebuilt app in a long-lived session', () => {
   it('probes a reinstalled build for reset hooks afresh: the old build\'s detection does not carry over', async () => {
     const session = await adopt();
     (session.context.capabilities ??= {}).hooksDetected = true;
-    const { installedApkMatches } = await import('../emulator.js');
+    const { installedApkMatches } = emulatorMocks;
     vi.mocked(installedApkMatches).mockReturnValueOnce(false);
     mocks.localStamp = 'rebuilt-without-hooks';
     let atLaunch: boolean | undefined = true;
@@ -1823,7 +1918,7 @@ describe('a rebuilt app in a long-lived session', () => {
       hooksUrlPrefix: 'old:///',
       appStateKeep: { noWrites: true, writingKeeps: 2, daemonCannotKeep: true },
     });
-    const { installedApkMatches } = await import('../emulator.js');
+    const { installedApkMatches } = emulatorMocks;
     vi.mocked(installedApkMatches).mockReturnValueOnce(false);
     mocks.localStamp = 'rebuilt-with-onreload';
     expect((await reinstallChangedBuild(session)).reinstalled).toBe(true);
@@ -1832,7 +1927,7 @@ describe('a rebuilt app in a long-lived session', () => {
   });
 
   it('records the device\'s copy as it was before the comparison, never one installed meanwhile', async () => {
-    const { installedApkMatches } = await import('../emulator.js');
+    const { installedApkMatches } = emulatorMocks;
     vi.mocked(installedApkMatches).mockClear();
     const session = await adopt();
     expect(installedApkMatches).toHaveBeenCalledTimes(1);
@@ -1851,7 +1946,7 @@ describe('a rebuilt app in a long-lived session', () => {
   });
 
   it('forgets the proof when the reinstall fails, so the next run checks in full', async () => {
-    const { installedApkMatches } = await import('../emulator.js');
+    const { installedApkMatches } = emulatorMocks;
     vi.mocked(installedApkMatches).mockReturnValue(false);
     try {
       const session = await adopt();

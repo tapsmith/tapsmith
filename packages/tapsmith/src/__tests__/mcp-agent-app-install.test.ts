@@ -98,7 +98,7 @@ vi.mock('../emulator.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../emulator.js')>()),
   isPackageInstalled: () => apkInstalled,
   packageInstallState: () => apkInstalled,
-  installedApkMatches: () => true,
+  compareInstalledApk: async () => ({ installed: apkInstalled, matches: apkInstalled ? true : undefined }),
   waitForPackageIndexed: async () => {},
 }));
 

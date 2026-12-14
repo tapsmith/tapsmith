@@ -920,12 +920,13 @@ export interface EarlyLaunch {
 }
 
 /**
- * Android startup launch, started before the agent: terminate and clear the
- * app (unless it was just installed), then start its launch without waiting
- * for it, so the app's cold start overlaps the agent's instrumentation start
- * (each takes about a second). Resolves once the clear has finished, since a
- * clear must not race the agent start; pass `appLaunched` to
- * `launchConfiguredApp` once `launched` resolves true. Resolves undefined
+ * Android startup launch, started while the agent starts: terminate and
+ * clear the app (unless it was just installed), then start its launch
+ * without waiting for it, so the app's cold start overlaps the agent's
+ * instrumentation start (each takes about a second). The instrumentation
+ * targets the agent's own package, so neither step touches it. Resolves
+ * once the clear has finished; pass `appLaunched` to `launchConfiguredApp`
+ * once `launched` resolves true. Resolves undefined
  * when the clear fails, having launched nothing, so the caller's usual
  * launch path runs the whole sequence after the agent and reports the error
  * as it always has.

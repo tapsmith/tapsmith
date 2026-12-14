@@ -58,6 +58,7 @@ import {
   waitForSystemSettle,
   listAdbDevices,
   packageInstallState,
+  compareInstalledApk,
   queryAdbDevices,
   reserveEmulatorPort,
   emulatorsBootingThisProcess,
@@ -3045,5 +3046,66 @@ describe('avdNotFoundMessage() (PILOT-1201)', () => {
     expect(message).toContain("deviceStrategy: 'prefer-connected'");
     expect(message).toContain('android-emulator-runner');
     expect(avdNotFoundMessage('X', [])).toContain('Available AVDs: (none)');
+  });
+});
+
+describe('compareInstalledApk (PILOT-1642)', () => {
+  const apk = path.join(os.tmpdir(), 'compare-installed.apk');
+  // md5 of "apk bytes"
+  const LOCAL_MD5 = 'aeea561d3b360205bb094eeeb48689be';
+  const DEVICE_PATH = '/data/app/~~x==/com.example.app-y==/base.apk';
+  beforeEach(() => fs.writeFileSync(apk, 'apk bytes'));
+  const answers = (stdout: string) => vi.fn(async () => ({ stdout, stderr: '' }));
+
+  it('asks pm and md5sum in one adb shell', async () => {
+    const exec = answers(`tapsmith-pm-exit:0\npackage:${DEVICE_PATH}\n${LOCAL_MD5}  ${DEVICE_PATH}\n`);
+    await compareInstalledApk('emulator-5554', 'com.example.app', apk, exec);
+    expect(exec).toHaveBeenCalledTimes(1);
+    const [file, args] = (exec.mock.calls[0] as unknown) as [string, string[]];
+    expect(file).toBe('adb');
+    expect(args.slice(0, 3)).toEqual(['-s', 'emulator-5554', 'shell']);
+    expect(args[3]).toContain('pm path com.example.app');
+    expect(args[3]).toContain('md5sum');
+  });
+
+  it('matches only when the device copy hashes like the local build', async () => {
+    expect(await compareInstalledApk('e', 'com.example.app', apk,
+      answers(`tapsmith-pm-exit:0\npackage:${DEVICE_PATH}\n${LOCAL_MD5}  ${DEVICE_PATH}\n`)))
+      .toEqual({ installed: true, matches: true });
+    expect(await compareInstalledApk('e', 'com.example.app', apk,
+      answers(`tapsmith-pm-exit:0\npackage:${DEVICE_PATH}\n${'f'.repeat(32)}  ${DEVICE_PATH}\n`)))
+      .toEqual({ installed: true, matches: false });
+  });
+
+  it('cannot compare without a device hash or a readable local build', async () => {
+    expect(await compareInstalledApk('e', 'com.example.app', apk,
+      answers(`tapsmith-pm-exit:0\npackage:${DEVICE_PATH}\nmd5sum: not found\n`)))
+      .toEqual({ installed: true, matches: undefined });
+    expect(await compareInstalledApk('e', 'com.example.app', path.join(os.tmpdir(), 'missing.apk'),
+      answers(`tapsmith-pm-exit:0\npackage:${DEVICE_PATH}\n${LOCAL_MD5}  ${DEVICE_PATH}\n`)))
+      .toEqual({ installed: true, matches: undefined });
+  });
+
+  it("is not installed only for pm's own silent exit 1", async () => {
+    expect(await compareInstalledApk('e', 'com.example.app', apk, answers('tapsmith-pm-exit:1\n\n')))
+      .toEqual({ installed: false, matches: undefined });
+    // Anything else pm says, or an exit 0 with no package line, is not an answer.
+    expect(await compareInstalledApk('e', 'com.example.app', apk, answers('tapsmith-pm-exit:1\nError: something\n')))
+      .toEqual({ installed: undefined, matches: undefined });
+    expect(await compareInstalledApk('e', 'com.example.app', apk, answers('tapsmith-pm-exit:0\n\n')))
+      .toEqual({ installed: undefined, matches: undefined });
+  });
+
+  it('knows nothing when adb fails or the shell did not run the script', async () => {
+    const fails = vi.fn(async () => { throw new Error('device offline'); });
+    expect(await compareInstalledApk('e', 'com.example.app', apk, fails)).toEqual({ installed: undefined, matches: undefined });
+    expect(await compareInstalledApk('e', 'com.example.app', apk, answers('')))
+      .toEqual({ installed: undefined, matches: undefined });
+  });
+
+  it('never passes a package name that is not an identifier to the shell', async () => {
+    const exec = answers('');
+    expect(await compareInstalledApk('e', 'com.example; reboot', apk, exec)).toEqual({ installed: undefined, matches: undefined });
+    expect(exec).not.toHaveBeenCalled();
   });
 });
