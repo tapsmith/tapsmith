@@ -8,7 +8,7 @@
 import { fork } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { canRegisterTsxInProcess, needsTsxLoader, resolveChildLoader } from './child-scripts.js';
+import { canRegisterTsxInProcess, needsTsxLoader, resolveChildLoader, withoutTsxNodeFlags } from './child-scripts.js';
 import type { SourceLocation } from './trace/types.js';
 
 export interface PreflightRequest {
@@ -83,6 +83,10 @@ export function preflightTestFiles(
         // the files — even when the CLI itself dies by the signal, with no
         // 'exit' event to clean up from.
         ...(loader ? { execPath: loader } : {}),
+        // Not the tsx flags a CLI that registered tsx in-process passes on to
+        // its children: this one registers tsx itself, after loading Tapsmith
+        // natively.
+        ...(registerTsx ? { execArgv: withoutTsxNodeFlags(process.execArgv) } : {}),
         env: { ...process.env, NODE_PATH: path.resolve(pkgDir, '..') },
       });
     } catch {

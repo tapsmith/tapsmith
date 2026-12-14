@@ -39,7 +39,7 @@ import { installActionProgressPrinter } from './action-progress-renderer.js';
 import { noConfigFoundMessage, relativeTestPath } from './test-file-discovery.js';
 import { applyCliConfigOverrides, resolveTestSelection } from './test-selection.js';
 import { cloneDeclaredConfig } from './config-change.js';
-import { canRegisterTsxInProcess, registerTsxInProcess, resolveTsxBin, tsxIpcPathProblem } from './child-scripts.js';
+import { canRegisterTsxInProcess, passTsxToChildren, registerTsxInProcess, resolveTsxBin, tsxIpcPathProblem } from './child-scripts.js';
 import { filterRanNothing } from './test-filter.js';
 import { FailureTracker, stoppedEarlyMessage } from './failure-tracker.js';
 import { readLastRun, selectLastFailed, writeLastRun } from './last-run.js';
@@ -212,7 +212,7 @@ function needsTsx(testFiles: string[]): boolean {
  * run (PILOT-1647). False when tsx cannot be imported from here (a tsx on
  * PATH only): the caller then re-execs as before. Refuses, as the re-exec
  * does, a temp directory tsx cannot start in: the children forked later
- * (workers, UI mode, watch) still run under the tsx binary.
+ * (workers, UI mode, watch) still start under tsx.
  */
 async function loadTsxInProcess(): Promise<boolean> {
   if (!canRegisterTsxInProcess()) return false;
@@ -221,7 +221,12 @@ async function loadTsxInProcess(): Promise<boolean> {
     console.error(red(ipcProblem));
     process.exit(1);
   }
-  return registerTsxInProcess(path.resolve(import.meta.dirname, '..'));
+  if (!await registerTsxInProcess(path.resolve(import.meta.dirname, '..'))) return false;
+  // The children this process forks from its built scripts (parallel
+  // workers, watch runs) pick no loader of their own: they inherited the tsx
+  // binary's flags from the re-exec'd CLI, and get the same flags from here.
+  passTsxToChildren();
+  return true;
 }
 
 function reExecWithTsx(args: string[]): never {

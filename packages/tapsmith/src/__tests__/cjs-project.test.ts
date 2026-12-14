@@ -206,6 +206,42 @@ describe.skipIf(!DIST_BUILT && !process.env.CI)('a CommonJS user project', { tim
   // PILOT-953: two projects (or a retry, or a UI rerun) run the same file in
   // one process. A CommonJS module is cached by path in require.cache, where a
   // fresh import URL alone does not reach, so the second run registered nothing.
+  // A CLI that registered tsx in-process forks its parallel workers and watch
+  // runs from its built scripts, which pick no loader of their own: they start
+  // under tsx only through the flags it passes on (PILOT-1647).
+  it.each([
+    ['a CommonJS', undefined, 'cjs'],
+    ['an ES module', 'module', 'esm'],
+  ])('a child forked after tsx registers in-process loads %s project\'s TypeScript tests', (_kind, type, format) => {
+    linkPackage();
+    if (type) fs.writeFileSync(path.join(root, 'package.json'), `{ "name": "app", "private": true, "type": "${type}" }\n`);
+    fs.writeFileSync(path.join(root, 'tests', 'helper.ts'), 'export enum Kind { Login = "login" }\n');
+    fs.writeFileSync(path.join(root, 'tests', 'login.test.ts'), TEST_FILE.replace('describe("login"', 'describe(Kind.Login')
+      .replace('from "tapsmith";\n', 'from "tapsmith";\nimport { Kind } from "./helper.js";\n'));
+    fs.writeFileSync(path.join(root, 'child.mjs'),
+      `const { discoverTestFile } = await import(${JSON.stringify(path.join(DIST_DIR, 'runner.js'))});\n`
+      + 'const suite = await discoverTestFile(`${process.cwd()}/tests/login.test.ts`);\n'
+      + 'const names = (s) => [...s.tests.map((t) => t.fullName), ...s.suites.flatMap(names)];\n'
+      + 'process.stdout.write(JSON.stringify(names(suite)));\n');
+    // As dispatcher.ts and watch.ts fork from dist/: no execPath, the parent's execArgv.
+    fs.writeFileSync(path.join(root, 'parent.mjs'),
+      `const { passTsxToChildren, registerTsxInProcess } = await import(${JSON.stringify(path.join(DIST_DIR, 'child-scripts.js'))});\n`
+      + `if (!await registerTsxInProcess(${JSON.stringify(PKG_DIR)})) throw new Error('tsx did not register');\n`
+      + 'passTsxToChildren();\n'
+      + 'const { fork } = await import("node:child_process");\n'
+      + 'fork("child.mjs", [], { stdio: "inherit" }).on("exit", (code) => { process.exitCode = code ?? 1; });\n');
+
+    const result = spawnSync(process.execPath, ['parent.mjs'], {
+      cwd: root,
+      encoding: 'utf-8',
+      timeout: 60_000,
+      env: { ...process.env, TAPSMITH_TELEMETRY: '0' },
+    });
+
+    if (result.status !== 0) throw new Error(`the forked child failed:\n${result.stderr}`);
+    expect(JSON.parse(result.stdout)).toEqual([`login > runs as ${format}`]);
+  });
+
   // Under the tsx binary, as the CLI still re-execs itself when tsx is
   // reachable only that way, and under Node with tsx registered in-process,
   // as the CLI loads TypeScript test files now (PILOT-1647).

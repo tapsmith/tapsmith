@@ -119,6 +119,40 @@ export async function registerTsxInProcess(tapsmithPkgDir: string): Promise<bool
 }
 
 /**
+ * The flags the tsx binary starts Node with (`--require tsx/preflight
+ * --import tsx`), resolved from this package. A process that registers tsx
+ * in-process puts them on `process.execArgv`, which `fork()` passes on, so the
+ * children it forks (parallel workers, watch runs) start under tsx exactly as
+ * they did when the CLI itself ran under the tsx binary and they inherited
+ * these flags from it.
+ */
+export function tsxNodeFlags(): string[] {
+  return ['--require', createRequire(import.meta.url).resolve('tsx/preflight'), '--import', import.meta.resolve('tsx')];
+}
+
+/**
+ * Put {@link tsxNodeFlags} on `process.execArgv`, once, so every child this
+ * process forks from then on starts under tsx: for a process that registered
+ * tsx in-process ({@link registerTsxInProcess}).
+ */
+export function passTsxToChildren(): void {
+  const flags = tsxNodeFlags();
+  if (!process.execArgv.includes(flags[3])) process.execArgv.push(...flags);
+}
+
+/** `execArgv` without {@link tsxNodeFlags}: for a child that registers tsx itself. */
+export function withoutTsxNodeFlags(execArgv: readonly string[]): string[] {
+  const flags = tsxNodeFlags();
+  const out: string[] = [];
+  for (let i = 0; i < execArgv.length; i++) {
+    if (execArgv[i] === flags[0] && execArgv[i + 1] === flags[1]) i++;
+    else if (execArgv[i] === flags[2] && execArgv[i + 1] === flags[3]) i++;
+    else out.push(execArgv[i]);
+  }
+  return out;
+}
+
+/**
  * Why tsx cannot start in this temp directory, or `undefined` when it can.
  *
  * The tsx CLI (the loader for the CLI's re-exec and every forked child)
