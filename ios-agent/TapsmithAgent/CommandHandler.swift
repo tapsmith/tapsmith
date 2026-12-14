@@ -2112,7 +2112,11 @@ class CommandHandler {
     /// typing goes on as before. When no text input reports the keyboard
     /// focus (a focus taken on the keyboard's evidence alone), nothing is
     /// sent: ⌘↓ to whatever has it could scroll a view to its end.
-    private func moveCaretToEndForTyping() throws {
+    ///
+    /// True when the field's whole value is selected, left for typing to
+    /// replace.
+    @discardableResult
+    private func moveCaretToEndForTyping() throws -> Bool {
         let endKey = XCUIKeyboardKey.downArrow.rawValue
         // One read can miss (a snapshot taken mid-animation): read again for
         // a moment before taking the caret as unreported.
@@ -2124,16 +2128,18 @@ class CommandHandler {
         }
         guard let start = read else {
             NSLog("[typeText] no text input reports the keyboard focus: the caret is left where it is")
-            return
+            return false
         }
         guard let selection = start.selection else {
             NSLog("[typeText] the focused input reports no caret: moving it to the end unchecked")
             _ = EventSynthesizer.keyPress(key: endKey, modifiers: .command)
-            return
+            return false
         }
         switch TypingCheck.caretPlace(shown: start.shown, selection: selection) {
-        case .empty, .atEnd, .wholeSelected:
-            return
+        case .empty, .atEnd:
+            return false
+        case .wholeSelected:
+            return true
         case .elsewhere:
             break
         }
@@ -2144,14 +2150,18 @@ class CommandHandler {
             _ = EventSynthesizer.keyPress(key: endKey, modifiers: .command)
             let deadline = Date(timeIntervalSinceNow: TypingCheck.caretMoveWait)
             repeat {
-                // The same input, read again: one the focus moved to is not
-                // the field being typed into.
+                // The same input, read again: one showing another value is
+                // not the field being typed into (the focus moved on). Not
+                // told by its frame: the field can scroll as the keyboard
+                // comes up, or as its caret goes to the end.
                 if let now = snapshotFinder.liveFocusedInputCaret(), let range = now.selection,
-                   TypingCheck.contains([start.frame], now.frame) {
+                   now.shown == start.shown {
                     last = range
                     switch TypingCheck.caretPlace(shown: now.shown, selection: range) {
-                    case .empty, .atEnd, .wholeSelected:
-                        return
+                    case .empty, .atEnd:
+                        return false
+                    case .wholeSelected:
+                        return true
                     case .elsewhere:
                         break
                     }
@@ -2644,6 +2654,9 @@ class CommandHandler {
                 base = ""
                 return true
             case .changed where lenient:
+                // The field no longer shows what it held (the app emptied
+                // it): the typed text goes after nothing.
+                base = TypingCheck.heldAfterFirstKey(shown, before: before)
                 return true
             case .changed where secure && shown.count < before.count:
                 throw AgentError.actionFailed(
@@ -3389,6 +3402,9 @@ class CommandHandler {
                     waitForKeyboardAppearance(maxWait: 1.0)
                 }
                 let element = try resolveElement(selectorParams)
+                // The field's whole value is selected (select-on-focus):
+                // typing replaces it.
+                var replacesSelection = false
                 if !isFocusedOnlySelector {
                     // Half the budget at most for a cover, so the typing
                     // after it still fits the daemon's read timeout.
@@ -3404,7 +3420,7 @@ class CommandHandler {
                     // (PILOT-1653). An empty one has nowhere else for the
                     // caret to be: no read, nothing sent.
                     if !(element.text ?? "").isEmpty {
-                        try moveCaretToEndForTyping()
+                        replacesSelection = try moveCaretToEndForTyping()
                     }
                 }
                 if delayMs > 0 {
@@ -3415,13 +3431,18 @@ class CommandHandler {
                         initialElement: focused,
                         delayMs: delayMs
                     )
-                } else if TypingCheck.repairsInto(element.className),
+                } else if TypingCheck.repairsInto(element.className), !replacesSelection,
                           TypingCheck.repairs(text), let first = text.first {
                     // Read back, and repaired. A field that holds text is
                     // read again now it has the focus (a clear-on-focus field
                     // has emptied), with the caret at its end
                     // (`moveCaretToEndForTyping`), and must end up holding
                     // that text followed by the typed text (PILOT-1653).
+                    // Not one whose whole value is selected: what a key
+                    // replacing it leaves can read as a key lost (a field
+                    // holding just that character), and the repair would
+                    // type the old value back. It is typed unchecked, as
+                    // before.
                     // The first key goes alone and
                     // is waited for (PILOT-1545): a React Native field
                     // re-renders as it takes its first character, and keys

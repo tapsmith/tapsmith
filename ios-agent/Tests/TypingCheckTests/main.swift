@@ -425,6 +425,20 @@ do {
     expect("NSNotFound reads as no range", TypingCheck.selectedRange(from: NSValue(range: range(NSNotFound, 0))) == nil)
 }
 
+// With no delay, a first key that shows something the keys cannot have
+// produced keeps what the field held only while the field still starts with
+// it: an app that emptied the field after it was read leaves nothing before
+// the typed text, and the read-back must not expect the old value back
+// (PILOT-1653).
+do {
+    expect("a formatted field keeps what it held",
+           TypingCheck.heldAfterFirstKey("123-4", before: "123") == "123")
+    expect("a field the app emptied holds nothing before the typed text",
+           TypingCheck.heldAfterFirstKey("h", before: "abc") == "")
+    expect("a field read empty holds nothing", TypingCheck.heldAfterFirstKey("", before: "abc") == "")
+    expect("an empty field stays empty", TypingCheck.heldAfterFirstKey("x", before: "") == "")
+}
+
 if failures > 0 {
     print("\(failures) failure(s)")
     exit(1)

@@ -64,4 +64,8 @@ export class TypingScreen {
   get prefilledDigits() { return this.device.getByTestId("typing-prefilled-digits") }
   /** What the digits field holds, as `digits=<value>`. */
   get prefilledDigitsValue() { return this.device.getByTestId("typing-prefilled-digits-value") }
+  /** Holds "1" and selects it as it takes the focus (typing-prefilled screen, PILOT-1653). */
+  get quantityInput() { return this.device.getByTestId("typing-quantity-input") }
+  /** What the quantity field holds, as `quantity=<value>`. */
+  get quantityValue() { return this.device.getByTestId("typing-quantity-value") }
 }

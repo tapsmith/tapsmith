@@ -294,4 +294,15 @@ describe("type() appends to a field that already holds a long value (iOS)", () =
       await expect(typingScreen.prefilledDigitsValue).toHaveText(`digits=${digits}987`)
     })
   }
+
+  // The whole value is selected as the field takes the focus, so typing
+  // replaces it, as for a user. The first key replaces "1" with "1", which
+  // reads the same as a key lost: with no delay it is typed as before, not
+  // repaired into "112". (With a delay the paced check fails instead, saying
+  // the two cannot be told apart.)
+  test("a field that selects the one character it holds as it takes the focus, no typing delay", async ({ typingScreen }) => {
+    await expect(typingScreen.quantityValue).toHaveText("quantity=1")
+    await typingScreen.quantityInput.type("12", { delay: 0 })
+    await expect(typingScreen.quantityValue).toHaveText("quantity=12")
+  })
 })

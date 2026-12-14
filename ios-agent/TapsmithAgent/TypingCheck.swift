@@ -95,6 +95,15 @@ enum TypingCheck {
         (!secure || before.isEmpty) && before != key
     }
 
+    /// With no typing delay, what the field still holds before the typed text
+    /// once its first key showed something the keys cannot have produced
+    /// (typing goes on, the read-back judges it): what it held, if it still
+    /// starts with that (a field that formats what is typed), else nothing
+    /// (the app emptied it as it took the focus, after it was read).
+    static func heldAfterFirstKey(_ shown: String, before: String) -> String {
+        shown.hasPrefix(before) ? before : ""
+    }
+
     /// Whether the first key replaced what the field held, rather than going
     /// after it: the field shows that key alone. Its text was selected as it
     /// took the focus (a React Native field with `selectTextOnFocus`, or text

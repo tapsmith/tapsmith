@@ -10,14 +10,18 @@ import { useTapsmithResetEpoch } from "@tapsmith/react-native"
 // - "Prefilled notes": a multi-line value of three lines, with each line
 //   break shown as "|", in "notes=<value>".
 // - "Prefilled digits": a long value on the number pad, in "digits=<value>".
+// - "Quantity input": holds "1" and selects it as it takes the focus, so the
+//   first key typed replaces it with the same character, in "quantity=<value>".
 const PREFILLED = "someone.with.a.long.address+tag@example-domain.co.uk"
 const PREFILLED_NOTES = "line one is here\nline two is a bit longer than one\nline three ends it all now"
 const PREFILLED_DIGITS = "4000123456789010400012345678901040001234567890"
+const QUANTITY = "1"
 
 export default function TypingPrefilledScreen() {
   const [text, setText] = useState(PREFILLED)
   const [notes, setNotes] = useState(PREFILLED_NOTES)
   const [digits, setDigits] = useState(PREFILLED_DIGITS)
+  const [quantity, setQuantity] = useState(QUANTITY)
 
   // A warm reset navigates here rather than remounting.
   const resetEpoch = useTapsmithResetEpoch()
@@ -26,6 +30,7 @@ export default function TypingPrefilledScreen() {
     setText(PREFILLED)
     setNotes(PREFILLED_NOTES)
     setDigits(PREFILLED_DIGITS)
+    setQuantity(QUANTITY)
   }, [resetEpoch])
 
   return (
@@ -67,6 +72,18 @@ export default function TypingPrefilledScreen() {
         testID="typing-prefilled-digits"
       />
       <Text testID="typing-prefilled-digits-value">{`digits=${digits}`}</Text>
+
+      <TextInput
+        style={styles.input}
+        value={quantity}
+        onChangeText={setQuantity}
+        selectTextOnFocus
+        keyboardType="number-pad"
+        placeholder="Quantity input"
+        accessibilityLabel="Quantity input"
+        testID="typing-quantity-input"
+      />
+      <Text testID="typing-quantity-value">{`quantity=${quantity}`}</Text>
     </View>
   )
 }
