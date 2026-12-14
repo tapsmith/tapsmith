@@ -341,6 +341,22 @@ do {
            !TypingCheck.hasTimeLeft(now: now, readDeadline: now.addingTimeInterval(0.5)))
 }
 
+// With no delay, the keys after the first go as bursts short enough to be
+// confirmed well inside the agent's 10 s wait for a record (PILOT-1641).
+do {
+    expect("a burst lasts at most 2 s at the burst rate",
+           TimeInterval(TypingCheck.maxBurstKeys) / TimeInterval(TypingCheck.maxCharactersPerSecond) <= 2)
+    expect("no keys, no burst", TypingCheck.bursts("").isEmpty)
+    expect("49 keys go as one burst", TypingCheck.bursts(String(repeating: "a", count: 49)) == [String(repeating: "a", count: 49)])
+    let long = String((0..<450).map { Character(UnicodeScalar(97 + $0 % 26)!) })
+    let bursts = TypingCheck.bursts(long)
+    expect("450 keys go as three bursts, in order", bursts.count == 3 && bursts.joined() == long)
+    expect("each burst holds at most the cap", bursts.allSatisfy { $0.count <= TypingCheck.maxBurstKeys })
+    let emoji = String(repeating: "😀", count: TypingCheck.maxBurstKeys + 1)
+    let split = TypingCheck.bursts(emoji)
+    expect("an emoji is never split across bursts", split.count == 2 && split[1] == "😀" && split.joined() == emoji)
+}
+
 if failures > 0 {
     print("\(failures) failure(s)")
     exit(1)

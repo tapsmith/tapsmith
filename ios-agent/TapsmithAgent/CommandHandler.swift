@@ -2178,9 +2178,30 @@ class CommandHandler {
     /// can format, filter or limit what is typed, and the app can move the
     /// focus on or remove the field. Fails only once the field was changed
     /// for the repair: when it cannot be emptied, or the text does not go in.
-    private func repairDroppedKeys(_ text: String, selectorParams: [String: Any]) throws {
-        guard let shown = readBackUntilStill(text, selectorParams: selectorParams),
-              TypingCheck.repairs(TypingCheck.read(shown, before: "", typed: text, secure: false),
+    ///
+    /// `afterBurst`: the rest went as a burst of key events (PILOT-1641),
+    /// ten times as fast as the keyboard path the focus check after the
+    /// first key leaves to fields that move the focus on. A field that moved
+    /// the focus on only during the burst (its app was slow to, a React
+    /// Native code box moving it from its change handler) shows keys short,
+    /// the rest gone to the next fields or lost between them: the text is
+    /// typed again following the focus, emptying each field it reaches, and
+    /// read back across them, as a typing delay does (`checkTyped`).
+    private func repairDroppedKeys(_ text: String, selectorParams: [String: Any], afterBurst: Bool = false) throws {
+        guard let shown = readBackUntilStill(text, selectorParams: selectorParams) else { return }
+        if afterBurst, TypingCheck.read(shown, before: "", typed: text, secure: false) == .short,
+           let target = try? resolveElement(selectorParams), !target.className.isEmpty, focusMovedOn(from: target) {
+            NSLog("[typeText] the focus moved on during the burst: typing it again following the focus")
+            do {
+                try refocusForTyping(target, settleTime: 0.25)
+            } catch let error as AgentError {
+                throw AgentError.actionFailed("typeText could not refocus the field to type into it again (\(error.type))")
+            }
+            try typeFollowingFocus(text, from: target, before: "", typedBefore: "", clearing: true,
+                                   delayMs: 0, lastSentAt: nil)
+            return
+        }
+        guard TypingCheck.repairs(TypingCheck.read(shown, before: "", typed: text, secure: false),
                                   shown: shown, before: "", typed: text),
               let field = try? resolveElement(selectorParams), !field.className.isEmpty, isLiveFocused(field)
         else { return }
@@ -2455,13 +2476,34 @@ class CommandHandler {
     /// `typeFirstKey(lenient: true)` for the no-delay paths: a field that
     /// cannot be read is left to the read-back after the rest, but a key
     /// that could not be synthesized at all fails the command.
-    private func typeLenientFirstKey(_ key: String, selectorParams: [String: Any]) throws {
+    /// The field as read once the key showed; nil when it could not be read.
+    @discardableResult
+    private func typeLenientFirstKey(_ key: String, selectorParams: [String: Any]) throws -> ElementInfo? {
         do {
-            _ = try typeFirstKey(key, before: "", secure: false, selectorParams: selectorParams, lenient: true)
+            return try typeFirstKey(key, before: "", secure: false, selectorParams: selectorParams, lenient: true).field
         } catch let error as AgentError where error.message == Self.firstKeyNotSynthesized.message {
             throw error
         } catch {
             // Unreadable field: judged by the read-back.
+            return nil
+        }
+    }
+
+    /// With no typing delay, send the keys after the first (`rest` of
+    /// `text`) as bursts of key events at `TypingCheck.maxCharactersPerSecond`
+    /// (`TypingCheck.bursts`), each confirmed played before the next. A
+    /// burst whose send reports failure may still have played (its
+    /// confirmation timed out), so it is never sent again: the command
+    /// fails, as it always did when the input could not be synthesized,
+    /// unless the field shows the whole text once it holds still.
+    private func sendNoDelayBurst(_ rest: String, text: String, selectorParams: [String: Any]) throws {
+        for burst in TypingCheck.bursts(rest)
+        where !EventSynthesizer.typeKeys(burst, charactersPerSecond: TypingCheck.maxCharactersPerSecond) {
+            NSLog("[typeText] a burst of \(burst.count) key(s) could not be synthesized")
+            guard readBackUntilStill(text, selectorParams: selectorParams) == text else {
+                throw AgentError.actionFailed("typeText failed to synthesize input")
+            }
+            return
         }
     }
 
@@ -3227,16 +3269,30 @@ class CommandHandler {
                     // is waited for (PILOT-1545): a React Native field
                     // re-renders as it takes its first character, and keys
                     // arriving meanwhile came out of order ("E2E Char …" as
-                    // "EE Char …2"). The rest goes as one burst.
+                    // "EE Char …2"). The rest goes as one burst of key
+                    // events (PILOT-1641), as a typing delay sends it.
                     do {
                         // A field that cannot be read now is judged by the
                         // read-back after the rest, as it was before.
-                        try typeLenientFirstKey(String(first), selectorParams: selectorParams)
+                        let field = try typeLenientFirstKey(String(first), selectorParams: selectorParams)
                         let rest = String(text.dropFirst())
-                        if !actionExecutor.typeViaEventSynthesizer(rest, delayMs: 0) {
-                            throw AgentError.actionFailed("typeText failed to synthesize input")
+                        var burst = false
+                        if rest.isEmpty {
+                            // Nothing more to send.
+                        } else if let field, focusMovedOn(from: field) {
+                            // A field that moves the focus on by itself (one
+                            // box per digit): the rest goes as it always did,
+                            // a key every 67 ms through the keyboard, which
+                            // gives the app time to move the focus between
+                            // keys.
+                            if !actionExecutor.typeViaEventSynthesizer(rest, delayMs: 0) {
+                                throw AgentError.actionFailed("typeText failed to synthesize input")
+                            }
+                        } else {
+                            burst = true
+                            try sendNoDelayBurst(rest, text: text, selectorParams: selectorParams)
                         }
-                        try repairDroppedKeys(text, selectorParams: selectorParams)
+                        try repairDroppedKeys(text, selectorParams: selectorParams, afterBurst: burst)
                     } catch let error as AgentError where TypingCheck.readsAsStale(error.message) {
                         // The field's text, quoted, must not read as a
                         // stale element: the SDK would type it all again.

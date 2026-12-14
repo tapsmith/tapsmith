@@ -117,6 +117,25 @@ enum TypingCheck {
     // left as it is: a field can format, filter or limit what is typed, and
     // the read-back cannot tell that from lost keys.
 
+    /// The most keys one burst of key events carries with no typing delay
+    /// (PILOT-1641): 2 s of keys at `maxCharactersPerSecond`. The agent waits
+    /// up to 10 s for testmanagerd to confirm a record played, then sends it
+    /// again by another path, so a longer text goes as several bursts, each
+    /// confirmed well inside that, even on a loaded machine.
+    static let maxBurstKeys = 200
+
+    /// `keys` as the bursts typing with no delay sends, in order, at most
+    /// `maxBurstKeys` each (whole characters: an emoji is never split).
+    static func bursts(_ keys: String) -> [String] {
+        var bursts: [String] = []
+        var rest = Substring(keys)
+        while !rest.isEmpty {
+            bursts.append(String(rest.prefix(maxBurstKeys)))
+            rest = rest.dropFirst(maxBurstKeys)
+        }
+        return bursts
+    }
+
     /// Whether typing `text` with no delay is read back: not text with a
     /// control character (a tab, a backspace, a return), which the read-back
     /// cannot model, and which can submit the field or move the focus.
