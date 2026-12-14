@@ -218,6 +218,9 @@ export const RECOVERABLE_INFRASTRUCTURE_PATTERNS = [
   'Unable to lookup in current state',
   'server died',
   'xcodebuild exited with',
+  // The same early exit when the daemon launched a simulator's runner
+  // directly (`agent_host` in the daemon's ios/agent_launch.rs).
+  "the agent runner's simctl launch exited with",
   '4 DEADLINE_EXCEEDED',
   '14 UNAVAILABLE',
   'No connection established',

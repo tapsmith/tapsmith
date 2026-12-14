@@ -56,6 +56,14 @@ match() { printf '%s\n' "$ps_all" | grep -E "$1" | grep -v -e ' grep ' -e 'devic
 # means the launcher died and this is an orphan.
 match_parented() { match "$1" | awk '$2 != 1'; }
 count() { printf '%s\n' "$1" | grep -c . ; }
+# The simulators that iOS agent runner processes drive: xcodebuild's
+# `-destination id=<udid>`, or a runner the daemon launched directly with
+# `simctl launch … <udid> dev.tapsmith.agent.xctrunner`.
+IOS_RUNNER='xcodebuild.*test-without-building|simctl launch .*dev\.tapsmith\.agent\.xctrunner'
+runner_udids() {
+  grep -oE 'id=[0-9A-Fa-f-]{25,40}|[0-9A-Fa-f-]{36} dev\.tapsmith\.agent\.xctrunner' |
+    sed -E 's/^id=//; s/ .*//' | sort -u
+}
 
 # ── Tier A: signals that mean a device is really being driven ────────────────
 
@@ -87,8 +95,8 @@ if [ -n "$daemon_pids" ]; then
       BUSY_REASONS+=("daemon pid $p (age $age) has $est live gRPC client connection(s) on port $gport")
       live_daemon=1
       # Which device is it driving? Android: its long-lived `adb -s <serial> …`
-      # children (logcat, forwards). iOS: its xcodebuild agent runner's
-      # `-destination id=<udid>`.
+      # children (logcat, forwards). iOS: its agent runner's udid
+      # (runner_udids).
       kids=$(printf '%s\n' "$ps_all" | awk -v d="$p" '$2==d')
       # Android, reliably: the daemon talks to its agent through an
       # `adb forward tcp:<host port>`, so map its outbound 127.0.0.1 connections
@@ -97,7 +105,7 @@ if [ -n "$daemon_pids" ]; then
                awk -F'->' 'NF==2 { n=split($2, a, ":"); print a[n] }' | sort -u)
       s_fwd=$(for rp in $rports; do printf '%s\n' "$fwd_list" | awk -v rp="tcp:$rp" '$2==rp {print $1}'; done | sort -u)
       s_for=$( { printf '%s\n' "$kids" | grep -oE 'adb -s [^ ]+' | awk '{print $3}'; printf '%s\n' "$s_fwd"; } | grep . | sort -u)
-      u_for=$(printf '%s\n' "$kids" | grep -oE 'id=[0-9A-Fa-f-]{25,40}' | cut -d= -f2 | sort -u)
+      u_for=$(printf '%s\n' "$kids" | runner_udids)
       # sort -u output is newline-separated; inuse() matches space-delimited words.
       held_serials="$held_serials $(printf '%s ' $s_for $u_for)"
       dplat=$(printf '%s' "$cmdline" | sed -nE 's/.*--platform[ =](ios|android).*/\1/p')
@@ -152,22 +160,22 @@ runs=$( { match '(^|[ /.])dist/cli\.js test( |$)|node_modules/\.bin/tapsmith tes
 # iOS XCUITest runners get orphaned to PPID 1 and outlive their daemons by
 # days; a lingering Android instrumentation is the same story. They mean
 # "in use" only when something above is also live.
-ios_agents=$(match 'xcodebuild.*test-without-building')
+ios_agents=$(match "$IOS_RUNNER")
 # A runner is orphaned if its parent is gone (PPID 1) or is itself an orphaned,
 # clientless daemon — a crashed or Ctrl-C'd run leaves exactly that behind.
 ios_parented=$(printf '%s\n' "$ios_agents" | awk -v od="$orphan_daemons" 'NF && $2 != 1 && index(od, " " $2 " ") == 0')
 ios_orphans=$(printf '%s\n' "$ios_agents" | awk -v od="$orphan_daemons" 'NF && ($2 == 1 || index(od, " " $2 " ") > 0)')
 if [ -n "$(printf '%s' "$ios_parented")" ] && [ ${#BUSY_REASONS[@]} -gt 0 ]; then
-  BUSY_REASONS+=("$(count "$ios_parented") parented xcodebuild agent runner(s)")
+  BUSY_REASONS+=("$(count "$ios_parented") parented iOS agent runner(s)")
 fi
 if [ -n "$(printf '%s' "$ios_orphans")" ]; then
   if [ -n "$live_ios_daemon" ]; then
     # A live iOS daemon reuses any runner that answers ping, orphaned or not, so
     # while one exists these may be in use: not leftovers, never cleanup.
-    adopted_udids=$(printf '%s\n' "$ios_orphans" | grep -oE 'id=[0-9A-Fa-f-]{25,40}' | cut -d= -f2 | sort -u)
-    BUSY_REASONS+=("$(count "$ios_orphans") orphaned xcodebuild runner(s) a live daemon may have adopted — do not kill")
+    adopted_udids=$(printf '%s\n' "$ios_orphans" | runner_udids)
+    BUSY_REASONS+=("$(count "$ios_orphans") orphaned iOS agent runner(s) a live daemon may have adopted — do not kill")
   else
-    NOISE+=("$(count "$ios_orphans") xcodebuild agent runner(s), no live driver — leftovers")
+    NOISE+=("$(count "$ios_orphans") iOS agent runner(s), no live driver — leftovers")
   fi
 fi
 
@@ -183,7 +191,7 @@ orphan_workers=$(match 'ui-worker' | awk '$2 == 1')
   NOISE+=("$(count "$orphan_workers") orphaned ui-worker process(es) from a dead UI server")
 
 # ── Which targets exist, and which are held ─────────────────────────────────
-held_udids=$(printf '%s\n' "$ios_parented" | grep -oE 'id=[0-9A-Fa-f-]+' | cut -d= -f2)
+held_udids=$(printf '%s\n' "$ios_parented" | runner_udids)
 LEASE="$(dirname "$0")/device-lease.sh"
 inuse() {
   case " $held_serials " in *" $1 "*) printf '  [IN USE by a live session]'; return;; esac

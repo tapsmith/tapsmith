@@ -14,6 +14,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import * as bplistParser from 'bplist-parser';
 import { appBundlesMatch } from './app-bundle-match.js';
 import { withFileLockSync } from './file-lock.js';
 import { iosToolchainBlocker } from './toolchain.js';
@@ -339,7 +340,53 @@ export async function installAppAsync(udid: string, appPath: string): Promise<vo
  * when it cannot tell, too: {@link simulatorAppInstallState} tells the two apart.
  */
 export function isAppInstalled(udid: string, bundleId: string): boolean {
-  return simulatorAppInstallState(udid, bundleId) === true;
+  return findInstalledSimulatorApp(udid, bundleId) !== undefined
+    || simulatorAppInstallState(udid, bundleId) === true;
+}
+
+/**
+ * The installed `.app` of `bundleId` on simulator `udid`, read straight from
+ * the simulator's own directory (one container per installed app, under
+ * `data/Containers/Bundle/Application`), in a few milliseconds where each
+ * `simctl get_app_container` costs 0.3–0.6 s of a cold start.
+ * Undefined when it is not found there, or found twice: callers then ask simctl, which stays
+ * the authority on an app that is absent or a device set kept elsewhere.
+ */
+export function findInstalledSimulatorApp(udid: string, bundleId: string): string | undefined {
+  // A udid is hex and hyphens; anything else names no device directory.
+  if (!/^[0-9A-Fa-f-]+$/.test(udid)) return undefined;
+  const containers = path.join(os.homedir(), 'Library', 'Developer', 'CoreSimulator', 'Devices', udid, 'data', 'Containers', 'Bundle', 'Application');
+  const found: string[] = [];
+  try {
+    for (const dir of fs.readdirSync(containers)) {
+      let apps: string[];
+      try {
+        apps = fs.readdirSync(path.join(containers, dir)).filter((name) => name.endsWith('.app'));
+      } catch {
+        continue;
+      }
+      for (const app of apps) {
+        const appPath = path.join(containers, dir, app);
+        if (installedBundleId(appPath) === bundleId) found.push(appPath);
+      }
+    }
+  } catch {
+    // No such directory (not booted yet, another device set): simctl decides.
+  }
+  // Two containers with the same bundle id (an install interrupted
+  // mid-update): only simctl knows which one is registered.
+  return found.length === 1 ? found[0] : undefined;
+}
+
+/** `CFBundleIdentifier` of an installed app's (binary) Info.plist, undefined when unreadable. */
+function installedBundleId(appPath: string): string | undefined {
+  try {
+    const [info] = bplistParser.parseBuffer<Record<string, unknown>>(fs.readFileSync(path.join(appPath, 'Info.plist')));
+    const id = info?.CFBundleIdentifier;
+    return typeof id === 'string' ? id : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** `simctl get_app_container`'s exit status for an app that is not installed (ENOENT). */
@@ -443,7 +490,7 @@ export function installAppIfAbsent(
  * of a false negative is one redundant install.
  */
 export async function installedAppMatches(udid: string, bundleId: string, appPath: string): Promise<boolean> {
-  const container = await new Promise<string>((resolve) => {
+  const container = findInstalledSimulatorApp(udid, bundleId) ?? await new Promise<string>((resolve) => {
     execFile(
       'xcrun',
       ['simctl', 'get_app_container', udid, bundleId, 'app'],

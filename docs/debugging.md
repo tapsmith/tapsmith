@@ -354,13 +354,14 @@ Timed out waiting for iOS agent to start on simulator 6CBAE0DB-… after 150s. K
   Command line invocation: …
 ```
 
-**What happened:** Tapsmith starts the iOS agent with `xcodebuild test-without-building` and waits up to 150 s for it to answer. It did not answer in time, twice (Tapsmith retries once). The message says whether xcodebuild reported an error and, when more work is waiting to run than the Mac has CPUs, how busy the machine was. Under heavy load (other simulators, Xcode builds, emulators, a parallel run with many workers), every step of starting the agent slows down together: booting the simulator, installing the runner, launching the app.
+**What happened:** Tapsmith starts the iOS agent and waits up to 150 s for it to answer. On a simulator it launches the agent's prebuilt runner directly (`simctl launch`), and starts it with `xcodebuild test-without-building` instead when that cannot be done or the runner does not start; on a physical device it always uses xcodebuild. It did not answer in time on two starts: Tapsmith retries the start once, and within each start a direct launch that stalls or exits falls back to xcodebuild, and xcodebuild is relaunched once, while time is left. The message names the process it stopped on the last start (xcodebuild in the example, or the runner's `simctl launch`), says whether that process reported an error and, when more work is waiting to run than the Mac has CPUs, how busy the machine was. Under heavy load (other simulators, Xcode builds, emulators, a parallel run with many workers), every step of starting the agent slows down together: booting the simulator, installing the runner, launching the app.
 
 **Fixes:**
 
 1. **The machine is busy:** run fewer workers (`--workers`), quit other simulators and heavy processes, and run again. The next run usually starts without any change. On CI, use a larger runner or run fewer jobs on it.
-2. **xcodebuild reported an error:** the excerpt under the message shows it. Rebuild the agent for this Tapsmith version (`npx tapsmith ios build-agent` for a physical device; for a simulator, delete `~/.tapsmith/ios-simulator-agent/<version>` and Tapsmith rebuilds it), and check that `iosXctestrun` names a current build.
+2. **The process named in the message reported an error:** the excerpt under the message shows it. Rebuild the agent for this Tapsmith version (`npx tapsmith ios build-agent` for a physical device; for a simulator, delete `~/.tapsmith/ios-simulator-agent/<version>` and Tapsmith rebuilds it), and check that `iosXctestrun` names a current build.
 3. **Neither:** the runner may be stuck on the simulator. Reboot the simulator (`xcrun simctl shutdown <udid> && xcrun simctl boot <udid>`) and run again. [`TAPSMITH_DAEMON_LOG`](#tapsmith_daemon_log) records what the start was doing when it ran out of time.
+   To rule out the direct launch on a simulator, stop every Tapsmith session using the simulator (UI mode, watch mode, an MCP server), so that no running daemon or agent is reused, then run again with `TAPSMITH_IOS_AGENT_LAUNCH=xcodebuild`.
 
 ### A device target could not start
 

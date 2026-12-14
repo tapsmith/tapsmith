@@ -91,6 +91,7 @@ import {
   type LaunchStepId,
 } from './launch-progress.js';
 import { killAgentRunnersForSimulators } from './ios-simulator.js';
+import { PhaseTimeline, timingLog } from './timing-log.js';
 
 // ─── ANSI helpers ───
 
@@ -657,15 +658,20 @@ interface SequentialDeviceState {
  * not hold a device it is not driving.
  */
 async function setupSequentialDevice(
-  ...args: Parameters<typeof setupSequentialDeviceClaimed>
+  ...args: SequentialSetupArgs
 ): Promise<SequentialDeviceState> {
   const session = currentSession();
   // This process's holds, not the session's: another process of the session
   // (an MCP server whose run_tests child this is) may claim meanwhile.
   const heldBefore = devicesHeldByThisProcess(session);
+  // The sequential setup's steps, as `scope=setup` lines in the timing log
+  // (the session's own steps follow as `scope=session`). Here, so a failure
+  // at any step ends the step it was in.
+  const timeline = new PhaseTimeline('setup', `platform=${args[0].platform}`);
   try {
-    return await setupSequentialDeviceClaimed(...args);
+    return await setupSequentialDeviceClaimed(timeline, ...args);
   } catch (err) {
+    timeline.end('failed');
     for (const device of devicesHeldByThisProcess(session)) {
       if (!heldBefore.has(device)) releaseDeviceClaim(device, session);
     }
@@ -673,7 +679,10 @@ async function setupSequentialDevice(
   }
 }
 
+type SequentialSetupArgs = Parameters<typeof setupSequentialDeviceClaimed> extends [PhaseTimeline, ...infer Rest] ? Rest : never;
+
 async function setupSequentialDeviceClaimed(
+  timeline: PhaseTimeline,
   cfg: TapsmithConfig,
   forceInstall: boolean,
   signature: string,
@@ -684,6 +693,7 @@ async function setupSequentialDeviceClaimed(
   deviceGroup?: DeviceGroupEntry[],
 ): Promise<SequentialDeviceState> {
   progress?.start('primary-device');
+  timeline.phase('target');
   const target = await ensureSequentialTargetDevice(cfg, progress);
   const launchedEmulators = target.launched;
 
@@ -712,7 +722,9 @@ async function setupSequentialDeviceClaimed(
     await checkDeviceHealth(deviceSerial, progress);
   }
 
+  timeline.phase('daemon');
   const { client, address: daemonAddress } = await ensureDaemonRunning(cfg.daemonAddress, cfg.daemonBin, cfg.platform, progress);
+  timeline.phase('preflight');
   // Workers, the UI server and recovery all read the address from the config.
   cfg.daemonAddress = daemonAddress;
 
@@ -824,6 +836,7 @@ async function setupSequentialDeviceClaimed(
     progress?.complete('primary-device', detail);
   };
   let session: DeviceSession;
+  timeline.phase('session');
   try {
     session = await openDeviceSession(
       { name: group[0].name, serial: deviceSerial, daemonAddress },
@@ -882,6 +895,7 @@ async function setupSequentialDeviceClaimed(
     try { client.close(); } catch { /* already closed */ }
     throw err;
   }
+  timeline.end();
   completePrimary(selectedLine);
   if (!progress) console.log(dim(`Using device: ${deviceSerial}`));
 
@@ -3158,6 +3172,8 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
     const allResults: TestResult[] = [];
     const allSuites: SuiteResult[] = [];
     const setupDuration = Date.now() - sequentialStart;
+    // The summary's "setup", with when it ended since the process started.
+    timingLog(`kind=boot name=setup dur_ms=${setupDuration} at_ms=${Math.round(performance.now())} platform=${config.platform}`);
 
     const screenshotDir =
       config.screenshot !== 'never'

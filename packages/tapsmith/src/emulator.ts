@@ -525,31 +525,82 @@ export async function waitForPackageIndexed(
   );
 }
 
+/** What {@link compareInstalledApk} found. */
+export interface InstalledApkComparison {
+  /** As {@link packageInstallState}: undefined when the device could not say. */
+  installed: boolean | undefined
+  /**
+   * Whether the device's base APK is byte-identical to the local build. `pm`
+   * keeps the installed base.apk as-is, so an md5 comparison tells a rebuilt
+   * app from the one already on the device. Undefined when either side could
+   * not be hashed; callers treat that as a mismatch and reinstall, since a
+   * false "matches" would test stale code.
+   */
+  matches: boolean | undefined
+}
+
+type ExecFileAsyncLike = (file: string, args: string[], options: { timeout: number }) => Promise<{ stdout: string; stderr: string }>;
+
+const execFileText: ExecFileAsyncLike = (file, args, options) => new Promise((resolve, reject) => {
+  execFile(file, args, { encoding: 'utf8', timeout: options.timeout }, (err, stdout, stderr) => {
+    if (err) reject(Object.assign(err, { stdout, stderr }));
+    else resolve({ stdout, stderr });
+  });
+});
+
+const PM_EXIT_MARKER = 'tapsmith-pm-exit:';
+
 /**
- * Whether the APK installed on the device is byte-identical to `apkPath`.
- * `pm` keeps the installed base.apk as-is, so an md5 comparison tells a
- * rebuilt app from the one already on the device. `undefined` when either
- * side cannot be hashed; callers treat that as a mismatch and reinstall,
- * since a false "matches" would test stale code.
+ * Whether the device has `packageName` installed, and whether its APK is
+ * the local build, in one `adb shell` and without blocking the event loop:
+ * the session's install check runs while the device is selected and the
+ * agent starts, and a synchronous adb call would hold back their RPCs.
+ * `installed` reads `pm path` as {@link packageInstallState} does: only its
+ * exit 1 with no output is "not installed".
  */
-export function installedApkMatches(serial: string, packageName: string, apkPath: string): boolean | undefined {
+export async function compareInstalledApk(
+  serial: string,
+  packageName: string,
+  apkPath: string,
+  exec: ExecFileAsyncLike = execFileText,
+): Promise<InstalledApkComparison> {
+  const unknown: InstalledApkComparison = { installed: undefined, matches: undefined };
+  // A package name is a Java identifier; anything else is not asked about.
+  if (!/^[A-Za-z0-9_.]+$/.test(packageName)) return unknown;
+  // pm's output and exit status go first, then the md5 of the base APK.
+  // Exits 0 whatever pm said, so a failed adb is the only failed call.
+  const script = `out=$(pm path ${packageName} 2>&1); s=$?; echo "${PM_EXIT_MARKER}$s"; echo "$out";`
+    + ` p=$(echo "$out" | sed -n 's/^package://p' | head -n 1); [ -n "$p" ] && md5sum "$p"; exit 0`;
+  // The local build is hashed while the device hashes its copy.
+  const localMd5 = fs.promises.readFile(apkPath)
+    .then((bytes) => createHash('md5').update(bytes).digest('hex'), () => undefined);
+  let stdout: string;
   try {
-    const pathOut = execFileSync(
-      'adb', ['-s', serial, 'shell', 'pm', 'path', packageName],
-      { encoding: 'utf-8', timeout: 10_000, stdio: ['ignore', 'pipe', 'pipe'] },
-    );
-    const devicePath = pathOut.split('\n').map((l) => l.trim()).find((l) => l.startsWith('package:'))?.slice('package:'.length);
-    if (!devicePath) return undefined;
-    const remote = execFileSync(
-      'adb', ['-s', serial, 'shell', 'md5sum', devicePath],
-      { encoding: 'utf-8', timeout: 30_000, stdio: ['ignore', 'pipe', 'pipe'] },
-    ).trim().split(/\s+/)[0];
-    if (!/^[0-9a-f]{32}$/.test(remote)) return undefined;
-    const local = createHash('md5').update(fs.readFileSync(apkPath)).digest('hex');
-    return remote === local;
-  } catch {
-    return undefined;
+    ({ stdout } = await exec('adb', ['-s', serial, 'shell', script], { timeout: 30_000 }));
+  } catch (err) {
+    // A call cut short (md5sum past the timeout, adb dropping mid-script)
+    // still tells what pm had already said: a package line means it is
+    // installed, so a reinstall is not taken for a fresh install, which
+    // would skip the startup clear. Nothing else is read from it.
+    const partial = (err as { stdout?: unknown }).stdout;
+    const pmSaid = typeof partial === 'string' ? partial.split('\n').map((l) => l.trim()) : [];
+    return pmSaid.some((l) => l.startsWith(PM_EXIT_MARKER)) && pmSaid.some((l) => l.startsWith('package:'))
+      ? { installed: true, matches: undefined }
+      : unknown;
   }
+  const lines = stdout.split('\n').map((l) => l.trim());
+  const exitLine = lines.find((l) => l.startsWith(PM_EXIT_MARKER));
+  if (exitLine === undefined) return unknown;
+  const pmExit = Number(exitLine.slice(PM_EXIT_MARKER.length));
+  const devicePath = lines.find((l) => l.startsWith('package:'))?.slice('package:'.length);
+  const pmOutput = lines.filter((l) => l !== exitLine && !/^[0-9a-f]{32}\s/.test(l)).join('').trim();
+  if (!devicePath) {
+    return { installed: pmExit === 1 && pmOutput === '' ? false : undefined, matches: undefined };
+  }
+  const remote = lines.find((l) => /^[0-9a-f]{32}\s/.test(l) && l.endsWith(devicePath))?.split(/\s+/)[0];
+  const local = await localMd5;
+  if (!remote || !local) return { installed: true, matches: undefined };
+  return { installed: true, matches: remote === local };
 }
 
 /**

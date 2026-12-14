@@ -476,7 +476,10 @@ pub(crate) fn judge(record: &OwnerRecord, daemon: &Probe, agent: &Probe) -> Verd
             // still prove it, rather than throwing away the only evidence.
             (Some(_), None, _) | (Some(_), Some(_), None) => Verdict::Keep,
             (Some(want), Some(have), Some(comm)) => {
-                if want == have && comm.contains("xcodebuild") {
+                // xcodebuild, or the `simctl launch --console-pty` of a
+                // direct launch (PILOT-1640); both take their runner down
+                // on SIGTERM.
+                if want == have && (comm.contains("xcodebuild") || comm.contains("simctl")) {
                     Verdict::Reap
                 } else {
                     // The pid now belongs to another process.
@@ -1031,6 +1034,19 @@ mod tests {
             &running(AGENT_START, "/usr/bin/vim"),
         );
         assert_eq!(v, Verdict::Discard);
+    }
+
+    #[test]
+    fn an_orphaned_direct_launch_is_reaped_like_an_xcodebuild() {
+        let v = judge(
+            &record(),
+            &Probe::Gone,
+            &running(
+                AGENT_START,
+                "/Library/Developer/PrivateFrameworks/CoreSimulator.framework/Versions/A/Resources/bin/simctl",
+            ),
+        );
+        assert_eq!(v, Verdict::Reap);
     }
 
     #[test]
