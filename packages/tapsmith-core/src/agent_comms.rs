@@ -122,12 +122,21 @@ const CONNECT_RETRY_INTERVAL_MIN: Duration = Duration::from_millis(50);
 /// device.
 const CONNECT_RETRY_INTERVAL_MAX: Duration = Duration::from_millis(250);
 
-/// The pause after handshake ping number `attempt` (0-based) failed: starts
-/// at `CONNECT_RETRY_INTERVAL_MIN` and grows by half each time up to
-/// `CONNECT_RETRY_INTERVAL_MAX`.
+/// Handshake pings kept at `CONNECT_RETRY_INTERVAL_MIN` before backing off:
+/// about the first two seconds of the wait, which is when a healthy agent
+/// comes up (0.7–1 s on a local emulator). Backing off from the first ping
+/// put the pause at the 250 ms cap by then, so an agent that had bound its
+/// socket waited up to that long to be noticed (PILOT-1642). After them the
+/// backoff runs as before, so a slow start still sees a bounded number of
+/// pings.
+const CONNECT_FAST_ATTEMPTS: u32 = 40;
+
+/// The pause after handshake ping number `attempt` (0-based) failed:
+/// `CONNECT_RETRY_INTERVAL_MIN` for the first `CONNECT_FAST_ATTEMPTS`
+/// pings, then growing by half each time up to `CONNECT_RETRY_INTERVAL_MAX`.
 fn connect_retry_interval(attempt: u32) -> Duration {
     let mut interval = CONNECT_RETRY_INTERVAL_MIN;
-    for _ in 0..attempt {
+    for _ in 0..attempt.saturating_sub(CONNECT_FAST_ATTEMPTS) {
         interval = interval.mul_f32(1.5);
         if interval >= CONNECT_RETRY_INTERVAL_MAX {
             return CONNECT_RETRY_INTERVAL_MAX;
@@ -3281,11 +3290,17 @@ mod tests {
     #[test]
     fn connect_retry_interval_starts_fast_and_backs_off_to_a_cap() {
         assert_eq!(connect_retry_interval(0), Duration::from_millis(50));
-        let intervals: Vec<Duration> = (0..40).map(connect_retry_interval).collect();
+        // The first couple of seconds, when a healthy agent comes up, are
+        // polled at the short pause throughout (PILOT-1642).
+        let fast: Duration = (0..CONNECT_FAST_ATTEMPTS).map(connect_retry_interval).sum();
+        assert!(fast >= Duration::from_secs(2), "{fast:?}");
+        assert!((0..CONNECT_FAST_ATTEMPTS)
+            .all(|a| connect_retry_interval(a) == CONNECT_RETRY_INTERVAL_MIN));
+        let intervals: Vec<Duration> = (0..80).map(connect_retry_interval).collect();
         for pair in intervals.windows(2) {
             assert!(pair[1] >= pair[0], "never speeds back up: {intervals:?}");
         }
-        assert_eq!(intervals[39], CONNECT_RETRY_INTERVAL_MAX);
+        assert_eq!(intervals[79], CONNECT_RETRY_INTERVAL_MAX);
         assert!(CONNECT_RETRY_INTERVAL_MAX <= Duration::from_millis(250));
         // A 60 s cold-CI readiness window stays at a bounded number of
         // pings through `adb forward`, not one every 50 ms.
@@ -3295,7 +3310,7 @@ mod tests {
             elapsed += connect_retry_interval(pings);
             pings += 1;
         }
-        assert!(pings <= 250, "{pings} pings in 60 s");
+        assert!(pings <= 280, "{pings} pings in 60 s");
     }
 
     /// Mock agent that is still starting for `starting_for` — the
