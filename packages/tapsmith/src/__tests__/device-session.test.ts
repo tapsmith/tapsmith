@@ -985,6 +985,16 @@ describe('openDeviceSession phases (the sequential CLI\'s step rows)', () => {
       expect(mocks.devices[0].installApk).not.toHaveBeenCalled();
     });
 
+    it('asks again when the read made during the selection found the app but no checksum', async () => {
+      const { compareInstalledApk } = await import('../emulator.js');
+      // md5sum cut short: answering "installed, cannot compare" would reinstall.
+      vi.mocked(compareInstalledApk).mockResolvedValueOnce({ installed: true, matches: undefined });
+      const calls = vi.mocked(compareInstalledApk).mock.calls.length;
+      await openDeviceSession(androidSpec, makeConfig(), { claimSession: SESSION, startNetworkProxy: false, label: 'Device' });
+      expect(vi.mocked(compareInstalledApk).mock.calls.length - calls).toBe(2);
+      expect(mocks.devices[0].installApk).not.toHaveBeenCalled();
+    });
+
     it('reports an agent failure at the agent step, once the install step is done', async () => {
       const seen = phases();
       mocks.failAgentFor.add('emulator-5554');
@@ -1637,7 +1647,8 @@ describe('the app build the config names', () => {
 
   it('reinstalls when the installed APK cannot be compared with the build', async () => {
     const { installedApkMatches } = emulatorMocks;
-    vi.mocked(installedApkMatches).mockReturnValueOnce(undefined);
+    // Both the read made during the selection and the one after it.
+    vi.mocked(installedApkMatches).mockReturnValueOnce(undefined).mockReturnValueOnce(undefined);
     const messages: string[] = [];
     await open(emulator, makeConfig(), { onProgress: (m) => messages.push(m) });
     expect(mocks.devices[0].installApk).toHaveBeenCalledWith(path.join(ROOT, 'app.apk'));

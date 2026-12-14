@@ -553,8 +553,8 @@ const PM_EXIT_MARKER = 'tapsmith-pm-exit:';
 /**
  * Whether the device has `packageName` installed, and whether its APK is
  * the local build, in one `adb shell` and without blocking the event loop:
- * the session's install check runs while the agent starts (PILOT-1642), and
- * a synchronous adb call would hold back the agent start's own RPC.
+ * the session's install check runs while the device is selected and the
+ * agent starts, and a synchronous adb call would hold back their RPCs.
  * `installed` reads `pm path` as {@link packageInstallState} does: only its
  * exit 1 with no output is "not installed".
  */

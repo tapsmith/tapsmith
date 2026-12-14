@@ -511,11 +511,14 @@ async function installAppUnderTest(
     phase('install', 'start', `checking ${path.basename(resolvedApk)}`);
     // One adb shell, and asynchronous: on Android this runs while the device
     // is selected and the agent starts, whose RPCs a blocking call would hold
-    // back (PILOT-1642). A read made during the selection that could not get
-    // an answer is asked again now: the selection's CA install restarts
-    // adbd once per boot on a rootable image that is not root yet.
+    // back (PILOT-1642). A read made during the selection is used only when
+    // it got a whole answer (not installed, or a match or mismatch): the
+    // selection's CA install restarts adbd once per boot on a rootable image
+    // that is not root yet, which can cut a read short, so anything less is
+    // asked again now.
     let found = opts.reads ? await opts.reads.comparison : undefined;
-    if (found?.installed === undefined && config.package) found = await compareInstalledApk(serial, config.package, resolvedApk);
+    const whole = found?.installed === false || found?.matches !== undefined;
+    if (!whole && config.package) found = await compareInstalledApk(serial, config.package, resolvedApk);
     const wasInstalled = found?.installed === true;
     // A rebuilt APK must replace the installed one; a freshly-launched AVD
     // snapshot may hold a stale build *with* data, so it is always reinstalled.
