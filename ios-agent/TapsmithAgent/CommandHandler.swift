@@ -2275,24 +2275,20 @@ class CommandHandler {
     /// for `TypingCheck.stillWait`. Nil when it cannot be read, or is still
     /// changing when `TypingCheck.burstWait` ends (keys still arriving).
     /// After a burst of key events (`afterBurst`), which a slow app can take
-    /// a while to catch up on, it reads on while the field keeps changing,
-    /// for up to `TypingCheck.burstSettleBudget` (and never past the
-    /// command's read deadline), and a field still changing then fails the
-    /// action rather than pass unchecked.
+    /// a while to catch up on (as long as the text is long), it reads on
+    /// while the field keeps changing, up to the command's read deadline
+    /// (`TypingCheck.settleDeadline`): a field still changing then fails the
+    /// action rather than pass unchecked; one that has not changed since the
+    /// first read is taken as it is.
     private func readBackUntilStill(_ text: String, selectorParams: [String: Any],
                                     afterBurst: Bool = false) throws -> String? {
+        let start = Date()
         let deadline = afterBurst
-            ? TypingCheck.deadline(now: Date(), budget: TypingCheck.burstSettleBudget, readDeadline: commandReadDeadline)
-            : Date(timeIntervalSinceNow: TypingCheck.burstWait)
-        func stillChanging(_ shown: String) throws -> String? {
-            guard afterBurst else { return nil }
-            throw AgentError.actionFailed(
-                "typeText: the field was still changing \(Int(TypingCheck.burstSettleBudget)) s after typing " +
-                    "(it showed \(TypingCheck.describe(shown, secure: false)))"
-            )
-        }
+            ? TypingCheck.settleDeadline(now: start, readDeadline: commandReadDeadline)
+            : start.addingTimeInterval(TypingCheck.burstWait)
         var last: String?
-        var since = Date()
+        var since = start
+        var changed = false
         while true {
             let shown: String
             switch readField(selectorParams) {
@@ -2310,12 +2306,21 @@ class CommandHandler {
                 return shown
             }
             if shown != last {
+                changed = changed || last != nil
                 last = shown
                 since = Date()
             } else if Date().timeIntervalSince(since) >= TypingCheck.stillWait {
                 return shown
             }
-            if Date() >= deadline { return try stillChanging(shown) }
+            if Date() >= deadline {
+                guard afterBurst else { return nil }
+                guard changed else { return shown }
+                throw AgentError.actionFailed(
+                    "typeText: the field was still changing \(Int(Date().timeIntervalSince(start).rounded())) s " +
+                        "after the keys went in, when the action's time ran out " +
+                        "(it showed \(TypingCheck.describe(shown, secure: false)))"
+                )
+            }
             Thread.sleep(forTimeInterval: 0.02)
         }
     }
@@ -3308,15 +3313,23 @@ class CommandHandler {
                         let rest = String(text.dropFirst())
                         if rest.isEmpty {
                             try repairDroppedKeys(text, selectorParams: selectorParams)
-                        } else if let field, focusMovedOn(from: field) {
+                        } else if field != nil, let current = try? resolveElement(selectorParams),
+                                  !current.className.isEmpty, focusMovedOn(from: current) {
                             // A field that moves the focus on by itself (one
                             // box per digit): keys sent while the focus moves
                             // are lost, whatever their pace, so the rest goes
                             // a key at a time following the focus, and the
                             // fields are read back together, as a typing
                             // delay types them.
+                            // The field is read again for the check: one that
+                            // re-lays out as it takes the first key (a clear
+                            // button appearing beside it) is still the
+                            // focused input, at its new frame. One known
+                            // only by the bounds it had cannot be told
+                            // apart: the read-back after the burst catches a
+                            // focus that moved.
                             NSLog("[typeText] the focus moved on after the first key: typing the rest a key at a time")
-                            try typeFollowingFocus(rest, from: field, before: "", typedBefore: String(first),
+                            try typeFollowingFocus(rest, from: current, before: "", typedBefore: String(first),
                                                    delayMs: 0, lastSentAt: nil)
                         } else {
                             try sendNoDelayBurst(rest, text: text, selectorParams: selectorParams)

@@ -109,7 +109,7 @@ With no delay, the first key is sent alone and waited for (a React Native field 
 
 - A field that moves the focus on by itself (one box per digit) gets the rest a key at a time, following the focus, and the fields are read back together, as with a typing delay. If the app moves the focus only while the rest arrives (it is slow to), the field shows the keys short: once the focus has moved, the text is typed again that way, emptying each field it reaches.
 - If the field was empty and still has the focus, and its keys came out of order, or fewer than half are missing and what it shows is not the start of the text, it is emptied and typed again, then read back: first as a typing delay types (the first key alone, then the rest), then, if that comes out wrong too, a key at a time, each waited for. The action fails if the text still does not go in. A field that ends up exactly as it did the first time (it filters out a character it does not take) is left as it is.
-- A field still changing several seconds after the keys went in fails the action.
+- A field still changing when the action's timeout runs out (a slow app catching up on the keys) fails the action.
 - Anything else the field shows is left as it is. A field can format, filter or limit what is typed (an input mask, a digits-only filter, `maxLength`: a field showing the start of the text stopped taking keys), the app can remove the field or move the focus away from the text fields, and a read-back cannot tell those from lost keys.
 - Secure fields, `device.inputText()` and text with a control character (a tab, a newline) are not read back.
 

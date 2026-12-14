@@ -117,6 +117,15 @@ enum TypingCheck {
     // left as it is: a field can format, filter or limit what is typed, and
     // the read-back cannot tell that from lost keys.
 
+    /// After a burst of key events with no typing delay, how long the field
+    /// may keep changing before the read-back fails the action: until the
+    /// command's read deadline (the action's own timeout), since a slow app
+    /// catches up on a long text for as long as the text is long; without
+    /// one, `keyByKeyBudget`.
+    static func settleDeadline(now: Date, readDeadline: Date?) -> Date {
+        deadline(now: now, budget: keyByKeyBudget, readDeadline: readDeadline)
+    }
+
     /// The most keys one burst of key events carries with no typing delay
     /// (PILOT-1641): 2 s of keys at `maxCharactersPerSecond`. The agent waits
     /// up to 10 s for testmanagerd to confirm a record played, and a record
@@ -375,11 +384,6 @@ enum TypingCheck {
     /// After the burst: how long the field may take to show the text, on
     /// top of the time the burst itself takes to type.
     static let burstWait: TimeInterval = 2.0
-    /// After a burst of key events with no typing delay: how long the field
-    /// may keep changing before the read-back gives up and fails the action.
-    /// A React Native controlled field whose change handler takes 40 ms
-    /// catches up on a 200-key burst (`maxBurstKeys`) in 8 s.
-    static let burstSettleBudget: TimeInterval = 15
     /// How long a short or scrambled reading must hold still before it is
     /// repaired: a slow app can still be catching up on the keys.
     static let stillWait: TimeInterval = 0.5

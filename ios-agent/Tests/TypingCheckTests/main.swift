@@ -347,12 +347,19 @@ do {
     expect("a burst lasts at most 2 s at the burst rate",
            TimeInterval(TypingCheck.maxBurstKeys) / TimeInterval(TypingCheck.maxCharactersPerSecond) <= 2)
     expect("no keys, no burst", TypingCheck.bursts("").isEmpty)
-    // A React Native field whose change handler takes 40 ms catches up on
-    // the longest burst, and then holds still, before the read-back gives up.
-    expect("a slow field settles on the longest burst within the settle budget",
-           TimeInterval(TypingCheck.maxBurstKeys) * 0.040 + TypingCheck.stillWait < TypingCheck.burstSettleBudget)
-    expect("the settle budget is longer than the plain read-back's wait",
-           TypingCheck.burstSettleBudget > TypingCheck.burstWait)
+    // After a burst, a slow field is read until the action's own time runs
+    // out, not for a fixed time a long text into a slow field outlasts.
+    let settleNow = Date(timeIntervalSinceReferenceDate: 1000)
+    let readBy = settleNow.addingTimeInterval(34)
+    expect("a field catching up on a burst is read until the read deadline",
+           TypingCheck.settleDeadline(now: settleNow, readDeadline: readBy)
+               == readBy.addingTimeInterval(-TypingCheck.readDeadlineMargin))
+    expect("... however long the text was: no fixed budget under it",
+           TypingCheck.settleDeadline(now: settleNow, readDeadline: settleNow.addingTimeInterval(100))
+               == settleNow.addingTimeInterval(100 - TypingCheck.readDeadlineMargin))
+    expect("with no read deadline, the key-at-a-time budget",
+           TypingCheck.settleDeadline(now: settleNow, readDeadline: nil)
+               == settleNow.addingTimeInterval(TypingCheck.keyByKeyBudget))
     expect("49 keys go as one burst", TypingCheck.bursts(String(repeating: "a", count: 49)) == [String(repeating: "a", count: 49)])
     let long = String((0..<450).map { Character(UnicodeScalar(97 + $0 % 26)!) })
     let bursts = TypingCheck.bursts(long)
