@@ -348,7 +348,7 @@ export function isAppInstalled(udid: string, bundleId: string): boolean {
  * The installed `.app` of `bundleId` on simulator `udid`, read straight from
  * the simulator's own directory (one container per installed app, under
  * `data/Containers/Bundle/Application`), in a few milliseconds where each
- * `simctl get_app_container` costs 0.3–0.6 s of a cold start (PILOT-1640).
+ * `simctl get_app_container` costs 0.3–0.6 s of a cold start.
  * Undefined when it is not found there: callers then ask simctl, which stays
  * the authority on an app that is absent or a device set kept elsewhere.
  */
