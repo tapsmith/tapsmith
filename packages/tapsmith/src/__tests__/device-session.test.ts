@@ -985,6 +985,23 @@ describe('openDeviceSession phases (the sequential CLI\'s step rows)', () => {
       expect(mocks.devices[0].installApk).not.toHaveBeenCalled();
     });
 
+    it('keeps an app the read during the selection found when the second read cannot answer', async () => {
+      const { compareInstalledApk } = await import('../emulator.js');
+      // md5sum cut short by the adbd restart, then adb offline for the second read.
+      vi.mocked(compareInstalledApk)
+        .mockResolvedValueOnce({ installed: true, matches: undefined })
+        .mockResolvedValueOnce({ installed: undefined, matches: undefined });
+      const messages: string[] = [];
+      await openDeviceSession(androidSpec, makeConfig(), {
+        claimSession: SESSION, startNetworkProxy: false, label: 'Device', onProgress: (m) => messages.push(m),
+      });
+      // A reinstall keeps the app's data, so it is cleared: not taken for a fresh install.
+      expect(messages).toContain('reinstalling app APK app.apk (could not compare it with the installed build)');
+      expect(mocks.preflight.launchConfiguredApp).toHaveBeenCalledWith(
+        expect.anything(), 'startup launch', expect.objectContaining({ freshInstall: false }),
+      );
+    });
+
     it('asks again when the read made during the selection found the app but no checksum', async () => {
       const { compareInstalledApk } = await import('../emulator.js');
       // md5sum cut short: answering "installed, cannot compare" would reinstall.

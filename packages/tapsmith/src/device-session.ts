@@ -516,9 +516,16 @@ async function installAppUnderTest(
     // selection's CA install restarts adbd once per boot on a rootable image
     // that is not root yet, which can cut a read short, so anything less is
     // asked again now.
-    let found = opts.reads ? await opts.reads.comparison : undefined;
+    const early = opts.reads ? await opts.reads.comparison : undefined;
+    let found = early;
     const whole = found?.installed === false || found?.matches !== undefined;
-    if (!whole && config.package) found = await compareInstalledApk(serial, config.package, resolvedApk);
+    if (!whole && config.package) {
+      found = await compareInstalledApk(serial, config.package, resolvedApk);
+      // An app the early read saw stays installed when the second read
+      // cannot answer: taking it for absent would make the reinstall a
+      // fresh install, which skips the startup clear.
+      if (found.installed === undefined && early?.installed === true) found = { installed: true, matches: undefined };
+    }
     const wasInstalled = found?.installed === true;
     // A rebuilt APK must replace the installed one; a freshly-launched AVD
     // snapshot may hold a stale build *with* data, so it is always reinstalled.

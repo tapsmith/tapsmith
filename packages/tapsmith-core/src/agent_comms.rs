@@ -133,7 +133,8 @@ const CONNECT_FAST_ATTEMPTS: u32 = 40;
 
 /// The pause after handshake ping number `attempt` (0-based) failed:
 /// `CONNECT_RETRY_INTERVAL_MIN` for the first `CONNECT_FAST_ATTEMPTS`
-/// pings, then growing by half each time up to `CONNECT_RETRY_INTERVAL_MAX`.
+/// pings, then the original backoff, starting again from the minimum and
+/// growing by half each time up to `CONNECT_RETRY_INTERVAL_MAX`.
 fn connect_retry_interval(attempt: u32) -> Duration {
     let mut interval = CONNECT_RETRY_INTERVAL_MIN;
     for _ in 0..attempt.saturating_sub(CONNECT_FAST_ATTEMPTS) {
