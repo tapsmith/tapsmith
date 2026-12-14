@@ -2178,9 +2178,33 @@ class CommandHandler {
     /// can format, filter or limit what is typed, and the app can move the
     /// focus on or remove the field. Fails only once the field was changed
     /// for the repair: when it cannot be emptied, or the text does not go in.
-    private func repairDroppedKeys(_ text: String, selectorParams: [String: Any]) throws {
-        guard let shown = readBackUntilStill(text, selectorParams: selectorParams),
-              TypingCheck.repairs(TypingCheck.read(shown, before: "", typed: text, secure: false),
+    ///
+    /// `afterBurst`: the rest went as a burst of key events (PILOT-1641).
+    /// The field is read back once it holds still, however long a slow app
+    /// takes to catch up (`readBackUntilStill`). A field that moves the focus
+    /// on only after the check that follows the first key (its app is slow
+    /// to, a React Native code box moving it from its change handler) shows
+    /// keys short, the rest gone to the next fields or lost between them:
+    /// given `TypingCheck.focusHandOffWait` for the focus to move, the text
+    /// is typed again following the focus, emptying each field it reaches,
+    /// and read back across them, as a typing delay does (`checkTyped`).
+    private func repairDroppedKeys(_ text: String, selectorParams: [String: Any], afterBurst: Bool = false) throws {
+        guard let shown = try readBackUntilStill(text, selectorParams: selectorParams, afterBurst: afterBurst)
+        else { return }
+        if afterBurst, TypingCheck.read(shown, before: "", typed: text, secure: false) == .short,
+           let target = try? resolveElement(selectorParams), !target.className.isEmpty,
+           focusMovesOn(from: target, within: TypingCheck.focusHandOffWait) {
+            NSLog("[typeText] the focus moved on during the burst: typing it again following the focus")
+            do {
+                try refocusForTyping(target, settleTime: 0.25)
+            } catch let error as AgentError {
+                throw AgentError.actionFailed("typeText could not refocus the field to type into it again (\(error.type))")
+            }
+            try typeFollowingFocus(text, from: target, before: "", typedBefore: "", clearing: true,
+                                   delayMs: 0, lastSentAt: nil)
+            return
+        }
+        guard TypingCheck.repairs(TypingCheck.read(shown, before: "", typed: text, secure: false),
                                   shown: shown, before: "", typed: text),
               let field = try? resolveElement(selectorParams), !field.className.isEmpty, isLiveFocused(field)
         else { return }
@@ -2250,10 +2274,21 @@ class CommandHandler {
     /// (it formats what is typed: nothing to repair), or holds the same value
     /// for `TypingCheck.stillWait`. Nil when it cannot be read, or is still
     /// changing when `TypingCheck.burstWait` ends (keys still arriving).
-    private func readBackUntilStill(_ text: String, selectorParams: [String: Any]) -> String? {
-        let deadline = Date(timeIntervalSinceNow: TypingCheck.burstWait)
+    /// After a burst of key events (`afterBurst`), which a slow app can take
+    /// a while to catch up on (as long as the text is long), it reads on
+    /// while the field keeps changing, up to the command's read deadline
+    /// (`TypingCheck.settleDeadline`): a field still changing then fails the
+    /// action rather than pass unchecked; one that has not changed since the
+    /// first read is taken as it is.
+    private func readBackUntilStill(_ text: String, selectorParams: [String: Any],
+                                    afterBurst: Bool = false) throws -> String? {
+        let start = Date()
+        let deadline = afterBurst
+            ? TypingCheck.settleDeadline(now: start, readDeadline: commandReadDeadline)
+            : start.addingTimeInterval(TypingCheck.burstWait)
         var last: String?
-        var since = Date()
+        var since = start
+        var changed = false
         while true {
             let shown: String
             switch readField(selectorParams) {
@@ -2271,12 +2306,21 @@ class CommandHandler {
                 return shown
             }
             if shown != last {
+                changed = changed || last != nil
                 last = shown
                 since = Date()
             } else if Date().timeIntervalSince(since) >= TypingCheck.stillWait {
                 return shown
             }
-            if Date() >= deadline { return nil }
+            if Date() >= deadline {
+                guard afterBurst else { return nil }
+                guard changed else { return shown }
+                throw AgentError.actionFailed(
+                    "typeText: the field was still changing \(Int(Date().timeIntervalSince(start).rounded())) s " +
+                        "after the keys went in, when the action's time ran out " +
+                        "(it showed \(TypingCheck.describe(shown, secure: false)))"
+                )
+            }
             Thread.sleep(forTimeInterval: 0.02)
         }
     }
@@ -2455,13 +2499,42 @@ class CommandHandler {
     /// `typeFirstKey(lenient: true)` for the no-delay paths: a field that
     /// cannot be read is left to the read-back after the rest, but a key
     /// that could not be synthesized at all fails the command.
-    private func typeLenientFirstKey(_ key: String, selectorParams: [String: Any]) throws {
+    /// The field as read once the key showed; nil when it could not be read.
+    @discardableResult
+    private func typeLenientFirstKey(_ key: String, selectorParams: [String: Any]) throws -> ElementInfo? {
         do {
-            _ = try typeFirstKey(key, before: "", secure: false, selectorParams: selectorParams, lenient: true)
+            return try typeFirstKey(key, before: "", secure: false, selectorParams: selectorParams, lenient: true).field
         } catch let error as AgentError where error.message == Self.firstKeyNotSynthesized.message {
             throw error
         } catch {
             // Unreadable field: judged by the read-back.
+            return nil
+        }
+    }
+
+    /// With no typing delay, send the keys after the first (`rest` of
+    /// `text`) as bursts of key events at `TypingCheck.maxCharactersPerSecond`
+    /// (`TypingCheck.bursts`), each confirmed played before the next. A
+    /// burst whose send reports failure may still have played (its
+    /// confirmation timed out), so it is never sent again: the command
+    /// fails, as it always did when the input could not be synthesized,
+    /// unless the field shows the whole text once it holds still.
+    private func sendNoDelayBurst(_ rest: String, text: String, selectorParams: [String: Any]) throws {
+        var unsent = rest.count
+        for burst in TypingCheck.bursts(rest) {
+            // No burst once the daemon has stopped waiting for the answer:
+            // a caller that took the timeout as nothing typed could type the
+            // text again.
+            guard TypingCheck.hasTimeLeft(now: Date(), readDeadline: commandReadDeadline) else {
+                throw AgentError.actionFailed("typeText ran out of time typing with no delay, with \(unsent) key(s) still to type")
+            }
+            unsent -= burst.count
+            if EventSynthesizer.typeKeys(burst, charactersPerSecond: TypingCheck.maxCharactersPerSecond) { continue }
+            NSLog("[typeText] a burst of \(burst.count) key(s) could not be synthesized")
+            guard try readBackUntilStill(text, selectorParams: selectorParams, afterBurst: true) == text else {
+                throw AgentError.actionFailed("typeText failed to synthesize input")
+            }
+            return
         }
     }
 
@@ -2568,12 +2641,27 @@ class CommandHandler {
         return snapshotFinder.liveFocusedInputState() != nil
     }
 
+    /// Whether the focus moves on from `field` to another input within
+    /// `wait`: a React Native field moves it from its JavaScript change
+    /// handler, a while after its value shows.
+    private func focusMovesOn(from field: ElementInfo, within wait: TimeInterval) -> Bool {
+        let by = Date(timeIntervalSinceNow: wait)
+        while true {
+            if focusMovedOn(from: field) { return true }
+            if Date() >= by { return false }
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+    }
+
     /// Type `keys` a key at a time into whichever input has the focus, as it
     /// moves on by itself: each key once the focused input holds still (keys
     /// sent while the focus moves are lost), then waited for until the
     /// focused input shows a change or the focus moves on. A key that changed
     /// nothing is sent again (a field just focused can drop keys for a
-    /// while). A key that changed the input it went to is given the moment
+    /// while), unless its send reported failure: that one may still play, so
+    /// the action fails instead (`TypingCheck.resendsFollowingKey`). Stops,
+    /// failing the action, when the command's read deadline comes close.
+    /// A key that changed the input it went to is given the moment
     /// the app takes to move the focus on (a React Native field moves it from
     /// its JavaScript change handler, after the value shows), so the next key
     /// is not sent to the input being left. Each input the focus reaches is
@@ -2594,9 +2682,21 @@ class CommandHandler {
         var lastSentAt = lastSentAt
         // The inputs emptied (or found empty) so far, when `clearing`.
         var cleared: [CGRect] = []
+        // Keys must not go on arriving after the daemon has stopped waiting
+        // for the answer: a caller that took the timeout as nothing typed
+        // could type the text again.
+        func checkTimeLeft() throws {
+            guard TypingCheck.hasTimeLeft(now: Date(), readDeadline: commandReadDeadline) else {
+                throw AgentError.actionFailed(
+                    "typeText ran out of time typing a key at a time while the focus moved on by itself, " +
+                        "with \(keys.count - typedKeys) key(s) still to type"
+                )
+            }
+        }
         for key in keys {
             // The delay first, so the focus is read just before the key goes.
             Thread.sleep(forTimeInterval: TypingCheck.waitBeforeKey(lastSentAt: lastSentAt, delayMs: delayMs, now: Date()))
+            try checkTimeLeft()
             var at = now()
             let stillBy = Date(timeIntervalSinceNow: TypingCheck.focusStillWait)
             while Date() < stillBy {
@@ -2646,16 +2746,25 @@ class CommandHandler {
                     Thread.sleep(forTimeInterval: TypingCheck.waitBeforeKey(lastSentAt: lastSentAt, delayMs: delayMs, now: Date()))
                     let read = now()
                     if read != focused { after = .some(read); break }
+                    try checkTimeLeft()
                 }
-                _ = EventSynthesizer.typeKeys(String(key), charactersPerSecond: TypingCheck.maxCharactersPerSecond)
+                let sent = EventSynthesizer.typeKeys(String(key), charactersPerSecond: TypingCheck.maxCharactersPerSecond)
+                if !sent { NSLog("[typeText] a key typed following the focus could not be synthesized") }
                 lastSentAt = Date()
-                let keyBy = Date(timeIntervalSinceNow: TypingCheck.keyWait)
+                let keyBy = Date(timeIntervalSinceNow: TypingCheck.followingKeyWait(sent: sent))
                 repeat {
                     let read = now()
                     if read != focused { after = .some(read); break }
                     Thread.sleep(forTimeInterval: 0.01)
                 } while Date() < keyBy
                 if after != nil { break }
+                // A send reported failed may still play: never sent again.
+                guard TypingCheck.resendsFollowingKey(sent: sent) else {
+                    throw AgentError.actionFailed(
+                        "typeText failed to synthesize input while the focus moved on by itself, " +
+                            "with \(keys.count - typedKeys) key(s) still to type"
+                    )
+                }
             }
             guard let after else {
                 throw AgentError.actionFailed(
@@ -3227,16 +3336,37 @@ class CommandHandler {
                     // is waited for (PILOT-1545): a React Native field
                     // re-renders as it takes its first character, and keys
                     // arriving meanwhile came out of order ("E2E Char …" as
-                    // "EE Char …2"). The rest goes as one burst.
+                    // "EE Char …2"). The rest goes as one burst of key
+                    // events (PILOT-1641), as a typing delay sends it.
                     do {
                         // A field that cannot be read now is judged by the
                         // read-back after the rest, as it was before.
-                        try typeLenientFirstKey(String(first), selectorParams: selectorParams)
+                        let field = try typeLenientFirstKey(String(first), selectorParams: selectorParams)
                         let rest = String(text.dropFirst())
-                        if !actionExecutor.typeViaEventSynthesizer(rest, delayMs: 0) {
-                            throw AgentError.actionFailed("typeText failed to synthesize input")
+                        if rest.isEmpty {
+                            try repairDroppedKeys(text, selectorParams: selectorParams)
+                        } else if field != nil, let current = try? resolveElement(selectorParams),
+                                  !current.className.isEmpty, focusMovedOn(from: current) {
+                            // A field that moves the focus on by itself (one
+                            // box per digit): keys sent while the focus moves
+                            // are lost, whatever their pace, so the rest goes
+                            // a key at a time following the focus, and the
+                            // fields are read back together, as a typing
+                            // delay types them.
+                            // The field is read again for the check: one that
+                            // re-lays out as it takes the first key (a clear
+                            // button appearing beside it) is still the
+                            // focused input, at its new frame. One known
+                            // only by the bounds it had cannot be told
+                            // apart: the read-back after the burst catches a
+                            // focus that moved.
+                            NSLog("[typeText] the focus moved on after the first key: typing the rest a key at a time")
+                            try typeFollowingFocus(rest, from: current, before: "", typedBefore: String(first),
+                                                   delayMs: 0, lastSentAt: nil)
+                        } else {
+                            try sendNoDelayBurst(rest, text: text, selectorParams: selectorParams)
+                            try repairDroppedKeys(text, selectorParams: selectorParams, afterBurst: true)
                         }
-                        try repairDroppedKeys(text, selectorParams: selectorParams)
                     } catch let error as AgentError where TypingCheck.readsAsStale(error.message) {
                         // The field's text, quoted, must not read as a
                         // stale element: the SDK would type it all again.

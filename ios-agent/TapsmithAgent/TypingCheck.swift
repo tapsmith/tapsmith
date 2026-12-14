@@ -117,6 +117,36 @@ enum TypingCheck {
     // left as it is: a field can format, filter or limit what is typed, and
     // the read-back cannot tell that from lost keys.
 
+    /// After a burst of key events with no typing delay, how long the field
+    /// may keep changing before the read-back fails the action: until the
+    /// command's read deadline (the action's own timeout), since a slow app
+    /// catches up on a long text for as long as the text is long; without
+    /// one, `keyByKeyBudget`.
+    static func settleDeadline(now: Date, readDeadline: Date?) -> Date {
+        guard let readDeadline else { return now.addingTimeInterval(keyByKeyBudget) }
+        return readDeadline.addingTimeInterval(-readDeadlineMargin)
+    }
+
+    /// The most keys one burst of key events carries with no typing delay
+    /// (PILOT-1641): 2 s of keys at `maxCharactersPerSecond`. The agent waits
+    /// up to 10 s for testmanagerd to confirm a record played, and a record
+    /// not confirmed by then fails the action (it is never sent again: it may
+    /// have played), so a longer text goes as several bursts, each confirmed
+    /// well inside that, even on a loaded machine.
+    static let maxBurstKeys = 200
+
+    /// `keys` as the bursts typing with no delay sends, in order, at most
+    /// `maxBurstKeys` each (whole characters: an emoji is never split).
+    static func bursts(_ keys: String) -> [String] {
+        var bursts: [String] = []
+        var rest = Substring(keys)
+        while !rest.isEmpty {
+            bursts.append(String(rest.prefix(maxBurstKeys)))
+            rest = rest.dropFirst(maxBurstKeys)
+        }
+        return bursts
+    }
+
     /// Whether typing `text` with no delay is read back: not text with a
     /// control character (a tab, a backspace, a return), which the read-back
     /// cannot model, and which can submit the field or move the focus.
@@ -344,6 +374,19 @@ enum TypingCheck {
     static let focusHandOffWait: TimeInterval = 1.0
     /// Times a key that changed nothing is sent again.
     static let keyTries = 3
+
+    /// Typing following the focus: whether a key that changed nothing
+    /// within its wait is sent again. Only one whose send was confirmed (a
+    /// field just focused can drop keys): a send reported failed may still
+    /// play late (its confirmation timed out), and sending it again could
+    /// type it twice, into the next box. Then the command fails, as a first
+    /// key that could not be synthesized does (PILOT-1641).
+    static func resendsFollowingKey(sent: Bool) -> Bool { sent }
+
+    /// Typing following the focus: how long a key may take to show. A send
+    /// reported failed gets the first key's wait, for a record that plays
+    /// late, since it is not sent again.
+    static func followingKeyWait(sent: Bool) -> TimeInterval { sent ? keyWait : firstKeyWait }
 
     /// Times the text is typed again before the action fails.
     static let retypeTries = 2
