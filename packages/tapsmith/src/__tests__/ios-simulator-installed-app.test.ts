@@ -47,6 +47,12 @@ describe('findInstalledSimulatorApp (PILOT-1640)', () => {
     expect(findInstalledSimulatorApp('../..', 'com.example.shop')).toBeUndefined();
   });
 
+  it('leaves the answer to simctl when two containers hold the same bundle id', () => {
+    install('AAA', 'Shop.app', 'com.example.shop');
+    install('BBB', 'Shop.app', 'com.example.shop');
+    expect(findInstalledSimulatorApp(UDID, 'com.example.shop')).toBeUndefined();
+  });
+
   it('skips an Info.plist it cannot read rather than guessing', () => {
     install('AAA', 'Shop.app', 'com.example.shop', false);
     expect(findInstalledSimulatorApp(UDID, 'com.example.shop')).toBeUndefined();

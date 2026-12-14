@@ -255,11 +255,11 @@ fn find_installed_app(
     name: &std::ffi::OsStr,
     bundle_id: &str,
 ) -> Option<PathBuf> {
-    std::fs::read_dir(containers)
+    let mut matches = std::fs::read_dir(containers)
         .ok()?
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.path().join(name))
-        .find(|app| {
+        .filter(|app| {
             plist::Value::from_file(app.join("Info.plist"))
                 .ok()
                 .and_then(|v| {
@@ -269,7 +269,11 @@ fn find_installed_app(
                         .map(|id| id == bundle_id)
                 })
                 .unwrap_or(false)
-        })
+        });
+    // Two containers with the same bundle id (an install interrupted
+    // mid-update) leave no way to tell which one simctl launches: install.
+    let app = matches.next()?;
+    matches.next().is_none().then_some(app)
 }
 
 /// Whether two bundle directories hold the same files with the same bytes
@@ -580,6 +584,13 @@ mod tests {
                 "Runner.app".as_ref(),
                 RUNNER_BUNDLE_ID
             ),
+            None
+        );
+        // A second container with the same bundle id: which one simctl
+        // launches cannot be told, so none counts as installed.
+        bundle(&containers.join("DDD/Runner.app"), RUNNER_BUNDLE_ID, b"y");
+        assert_eq!(
+            find_installed_app(containers, "Runner.app".as_ref(), RUNNER_BUNDLE_ID),
             None
         );
     }
