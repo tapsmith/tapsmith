@@ -540,6 +540,11 @@ async fn start_agent_impl(
                 "{}",
                 agent_start_timeout_message(
                     target_kind,
+                    if direct_attempt {
+                        "the agent runner's simctl launch"
+                    } else {
+                        "xcodebuild"
+                    },
                     udid,
                     &last_ping_error,
                     &out_lines,
@@ -637,6 +642,47 @@ async fn start_agent_impl(
                     udid,
                     remaining_secs = remaining.as_secs(),
                     "XCUITest runner timed out launching the target app; killing xcodebuild and relaunching"
+                );
+                let _ = child.kill().await;
+                kill_existing_agents_on(udid).await;
+                if !target_bundle_id.is_empty() {
+                    let _ = super::device::terminate_app(udid, target_bundle_id).await;
+                }
+                if let Some(g) = gated.as_mut() {
+                    g.before_relaunch().await;
+                }
+                (child, stdout_tail, stderr_tail, launch_failure, progress) =
+                    spawn_agent_xcodebuild(
+                        &patched_xctestrun,
+                        udid,
+                        &derived_data_path,
+                        is_physical,
+                        target_bundle_id,
+                    )
+                    .await?;
+                continue;
+            }
+        }
+
+        // A direct launch whose runner has not started its test well past
+        // what it takes even on a busy machine (seconds) is stuck where
+        // xcodebuild might not be: start xcodebuild instead, with most of the
+        // deadline still ahead of it. Once the test has started, the runner
+        // is up and any slowness after is common to both ways of starting it.
+        let stalled = direct_attempt && direct_launch_stalled(&progress.lock().unwrap());
+        if stalled {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining > Duration::from_secs(30) {
+                use_relaunch(
+                    &mut direct_attempt,
+                    &mut relaunches_left,
+                    &mut relaunches,
+                    &mut via,
+                );
+                warn!(
+                    udid,
+                    stalled_secs = DIRECT_LAUNCH_STALL.as_secs(),
+                    "The directly launched iOS agent runner did not start; starting it through xcodebuild"
                 );
                 let _ = child.kill().await;
                 kill_existing_agents_on(udid).await;
@@ -765,7 +811,8 @@ async fn start_agent_impl(
             Err(e) => {
                 debug!(error = %e, "Agent not ready yet, retrying...");
                 last_ping_error = format!("{e:#}");
-                tokio::time::sleep(Duration::from_millis(500)).await;
+                let interval = ping_interval(&progress.lock().unwrap());
+                tokio::time::sleep(interval).await;
             }
         }
     }
@@ -788,6 +835,27 @@ fn use_relaunch(
         *relaunches_left = relaunches_left.saturating_sub(1);
     }
     *relaunches += 1;
+}
+
+/// How long a direct launch may take to start the runner's test before the
+/// start falls back to xcodebuild. A direct start reaches it in about 2 s.
+const DIRECT_LAUNCH_STALL: Duration = Duration::from_secs(40);
+
+/// Whether a direct launch has gone [`DIRECT_LAUNCH_STALL`] without its
+/// runner starting the test.
+fn direct_launch_stalled(progress: &LaunchProgress) -> bool {
+    progress.test_started.is_none() && progress.spawned.elapsed() >= DIRECT_LAUNCH_STALL
+}
+
+/// How long to wait before pinging the agent again: briefly once the
+/// runner's test has started, as the agent listens within a few seconds of
+/// it (PILOT-1640); before that, every half second.
+fn ping_interval(progress: &LaunchProgress) -> Duration {
+    if progress.test_started.is_some() {
+        Duration::from_millis(100)
+    } else {
+        Duration::from_millis(500)
+    }
 }
 
 /// A direct launch, ready to spawn: the plan, and how its runner install went.
@@ -1795,6 +1863,7 @@ fn xcodebuild_reported_error(tail: &str) -> bool {
 /// docs; keep its first sentence.
 fn agent_start_timeout_message(
     target_kind: &str,
+    killed: &str,
     udid: &str,
     last_ping_error: &str,
     out_lines: &str,
@@ -1808,7 +1877,7 @@ fn agent_start_timeout_message(
     };
     format!(
         "Timed out waiting for iOS agent to start on {target_kind} {udid} after 150s. \
-         Killed xcodebuild, {advice}\n\
+         Killed {killed}, {advice}\n\
          Last ping: {last_ping_error}{blocks}",
         blocks = xcodebuild_tail_blocks(out_lines, err_lines)
     )
@@ -1856,6 +1925,33 @@ mod tests {
     }
 
     #[test]
+    fn the_agent_is_pinged_more_often_once_the_runners_test_started() {
+        let now = std::time::Instant::now();
+        let mut p = LaunchProgress::new(now);
+        assert_eq!(ping_interval(&p), Duration::from_millis(500));
+        p.observe(
+            "Test Case '-[TapsmithAgentUITests testRunAgent]' started.",
+            now,
+        );
+        assert_eq!(ping_interval(&p), Duration::from_millis(100));
+    }
+
+    #[test]
+    fn a_direct_launch_stalls_only_before_its_test_starts() {
+        let now = std::time::Instant::now();
+        let long_ago = now - DIRECT_LAUNCH_STALL - Duration::from_secs(1);
+        let mut p = LaunchProgress::new(now);
+        assert!(!direct_launch_stalled(&p), "just spawned");
+        p = LaunchProgress::new(long_ago);
+        assert!(direct_launch_stalled(&p), "no test after the bound");
+        p.observe(
+            "Test Case '-[TapsmithAgentUITests testRunAgent]' started.",
+            now,
+        );
+        assert!(!direct_launch_stalled(&p), "the runner is up");
+    }
+
+    #[test]
     fn a_failed_direct_start_falls_back_without_using_xcodebuilds_relaunch() {
         let (mut direct, mut left, mut count, mut via) = (true, 1, 0, "direct");
         use_relaunch(&mut direct, &mut left, &mut count, &mut via);
@@ -1879,7 +1975,14 @@ mod tests {
     #[test]
     fn a_timeout_with_a_silent_xcodebuild_blames_no_bundle_and_drops_empty_blocks() {
         let out = "Command line invocation:\n    /usr/bin/xcodebuild test-without-building";
-        let msg = agent_start_timeout_message("simulator", "SIM-1", "none answered", out, "\n");
+        let msg = agent_start_timeout_message(
+            "simulator",
+            "xcodebuild",
+            "SIM-1",
+            "none answered",
+            out,
+            "\n",
+        );
         let headline = msg.lines().next().unwrap();
         assert!(
             headline.starts_with(
@@ -1907,6 +2010,7 @@ mod tests {
     fn a_timeout_points_at_the_bundle_when_xcodebuild_reported_an_error() {
         let msg = agent_start_timeout_message(
             "device",
+            "xcodebuild",
             "UDID-1",
             "none answered",
             "",
