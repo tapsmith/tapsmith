@@ -27,6 +27,15 @@ describe('isRetryableAgentStartError', () => {
     expect(isRetryableAgentStartError(new Error(AGENT_TIMEOUT))).toBe(true);
     expect(isRetryableAgentStartError(new Error('14 UNAVAILABLE: Connection dropped'))).toBe(true);
   });
+
+  // PILOT-1640: a simulator's runner may be launched directly, and its host
+  // exit is as transient as xcodebuild's.
+  it('retries an early host exit, whichever process hosted the runner', () => {
+    for (const host of ['xcodebuild', "the agent runner's simctl launch"]) {
+      const message = `${host} exited with exit status: 65 before the iOS agent became ready on simulator SIM-1.`;
+      expect(isRetryableAgentStartError(new Error(message))).toBe(true);
+    }
+  });
 });
 
 describe('startAgentWithRetry', () => {

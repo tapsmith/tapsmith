@@ -47,6 +47,10 @@ pub(crate) const RUNNER_BUNDLE_ID: &str = "dev.tapsmith.agent.xctrunner";
 /// of it.
 pub(crate) const RUNNER_INSTALL_TIMEOUT: Duration = Duration::from_secs(45);
 
+/// Bound on comparing the simulator's runner with this build, which takes
+/// well under a second (two ~10 MB trees read from local disk).
+pub(crate) const RUNNER_COMPARE_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// Whether this start may launch the runner directly: simulators only, and
 /// only when `TAPSMITH_IOS_AGENT_LAUNCH` is unset, empty or `direct` (any
 /// case). `xcodebuild` turns it off; so does any other value, with a
@@ -218,16 +222,24 @@ pub(crate) async fn ensure_runner_installed(
     }
     let containers = simulator_app_containers(udid);
     let bundle_id = launch.runner_bundle_id.clone();
-    let matching = tokio::task::spawn_blocking(move || {
+    let compare = tokio::task::spawn_blocking(move || {
         let name = local.file_name()?.to_owned();
         let installed = find_installed_app(containers.as_deref()?, &name, &bundle_id)?;
         bundles_identical(&local, &installed)
             .ok()
             .filter(|same| *same)
-    })
-    .await
-    .unwrap_or(None)
-    .is_some();
+    });
+    // A comparison stuck on a file read would hold the start past its
+    // window: give up on the direct launch instead, so xcodebuild still has
+    // most of the window. The comparison only reads, so leaving it to finish
+    // in the background changes nothing.
+    let matching = match tokio::time::timeout(RUNNER_COMPARE_TIMEOUT, compare).await {
+        Ok(result) => result.unwrap_or(None).is_some(),
+        Err(_) => bail!(
+            "comparing the installed iOS agent runner took over {} s",
+            RUNNER_COMPARE_TIMEOUT.as_secs()
+        ),
+    };
     if matching {
         return Ok(RunnerInstall::Matching);
     }
