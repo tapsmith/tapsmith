@@ -284,8 +284,15 @@ pub struct TapsmithServiceImpl {
     /// a clean-task relaunch never depends on a per-reset `resolve-activity`
     /// call succeeding under load; others are resolved on their first launch.
     /// Every launch then starts the component directly instead of running
-    /// `monkey` (PILOT-976). Cleared on device/agent change.
+    /// `monkey` (PILOT-976). Cleared on device/agent change and after an install.
     android_launcher_activity: Arc<RwLock<std::collections::HashMap<String, String>>>,
+    /// Bumped (with the cache cleared) whenever an install may have changed
+    /// what an app's launcher activity is. A resolution started before the
+    /// bump is never cached: the agent resolves the target's launcher as soon
+    /// as it connects, which can be while the session's install of a new
+    /// build is still running (PILOT-1642), and the old build's answer would
+    /// then outlive that install.
+    android_launcher_epoch: Arc<std::sync::atomic::AtomicU64>,
     /// The `(package, activity)` the session's config names for its app
     /// (`StartAgentRequest.launch_activity`, PILOT-1402). It outranks the
     /// resolved launcher activity on every launch of that package. Set by
@@ -556,6 +563,7 @@ impl TapsmithServiceImpl {
             ios_agent_config: Arc::new(RwLock::new(None)),
             started_agent_config: Arc::new(RwLock::new(None)),
             android_launcher_activity: Arc::new(RwLock::new(std::collections::HashMap::new())),
+            android_launcher_epoch: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             android_configured_activity: Arc::new(RwLock::new(None)),
             reset_policy: Arc::new(RwLock::new(app_reset::ResetPolicyState::default())),
             last_hooks_marker: Arc::new(RwLock::new(None)),
@@ -2533,6 +2541,45 @@ impl TapsmithServiceImpl {
             .cloned()
     }
 
+    /// The launcher-cache epoch to pass to [`Self::cache_launcher_activity`],
+    /// read before the resolution it guards starts.
+    fn launcher_epoch(&self) -> u64 {
+        self.android_launcher_epoch
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Record what resolving `package_name`'s launcher activity found
+    /// (`None` forgets it), unless an install landed since `epoch` was read:
+    /// the answer may then be the replaced build's.
+    async fn cache_launcher_activity(
+        &self,
+        package_name: &str,
+        activity: Option<String>,
+        epoch: u64,
+    ) {
+        let mut cache = self.android_launcher_activity.write().await;
+        if self.launcher_epoch() != epoch {
+            return;
+        }
+        match activity {
+            Some(activity) => {
+                cache.insert(package_name.to_string(), activity);
+            }
+            None => {
+                cache.remove(package_name);
+            }
+        }
+    }
+
+    /// Forget every cached launcher activity, including any resolution still
+    /// in flight: an install may have changed them.
+    async fn forget_launcher_activities(&self) {
+        let mut cache = self.android_launcher_activity.write().await;
+        self.android_launcher_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        cache.clear();
+    }
+
     /// The launcher activity of `package_name`: cached, or resolved now and
     /// cached. `None` when it cannot be resolved.
     async fn launcher_activity(&self, serial: &str, package_name: &str) -> Option<String> {
@@ -2542,15 +2589,14 @@ impl TapsmithServiceImpl {
         if let Some(activity) = self.cached_launcher_activity(package_name).await {
             return Some(activity);
         }
+        let epoch = self.launcher_epoch();
         let resolved = self
             .resolve_launcher_activity(serial, package_name)
             .await
             .ok()
             .flatten()?;
-        self.android_launcher_activity
-            .write()
-            .await
-            .insert(package_name.to_string(), resolved.clone());
+        self.cache_launcher_activity(package_name, Some(resolved.clone()), epoch)
+            .await;
         Some(resolved)
     }
 
@@ -4354,7 +4400,13 @@ impl proto::tapsmith_service_server::TapsmithService for TapsmithServiceImpl {
         // No signature-mismatch auto-recovery here: this RPC installs user
         // apps, and the recovery path uninstalls the existing package (wiping
         // its app data) — too destructive to do silently on someone's app.
-        match adb::install_apk(&serial, &req.apk_path, false).await {
+        let installed = adb::install_apk(&serial, &req.apk_path, false).await;
+        // The new build may launch another activity. Whatever the outcome
+        // (a failed install can still have replaced the app), the next launch
+        // resolves it again, and a resolution that overlapped the install
+        // (the agent's own, at connect, PILOT-1642) is not kept.
+        self.forget_launcher_activities().await;
+        match installed {
             Ok(()) => Ok(Response::new(proto::ActionResponse {
                 request_id,
                 success: true,
@@ -4485,7 +4537,7 @@ impl proto::tapsmith_service_server::TapsmithService for TapsmithServiceImpl {
                     self.cleanup_network_proxy().await;
                     *self.started_agent_config.write().await = None;
                     *self.ios_agent_config.write().await = None;
-                    self.android_launcher_activity.write().await.clear();
+                    self.forget_launcher_activities().await;
                     *self.reset_policy.write().await = app_reset::ResetPolicyState::default();
                     *self.last_hooks_marker.write().await = None;
                     *self.nav_probe_found_no_marker.write().await = false;
@@ -4598,7 +4650,7 @@ impl proto::tapsmith_service_server::TapsmithService for TapsmithServiceImpl {
         }
 
         *self.started_agent_config.write().await = None;
-        self.android_launcher_activity.write().await.clear();
+        self.forget_launcher_activities().await;
         // A fresh agent session starts a fresh warm window.
         *self.reset_policy.write().await = app_reset::ResetPolicyState::default();
         *self.last_hooks_marker.write().await = None;
@@ -11570,6 +11622,42 @@ mod tests {
         );
         svc.set_configured_launch_activity(&req("", ".Main")).await;
         assert_eq!(svc.configured_launch_activity("").await, None);
+    }
+
+    #[tokio::test]
+    async fn an_install_drops_launcher_activities_resolved_before_it_landed() {
+        // PILOT-1642: the early agent resolves the target's launcher while
+        // the session's install of a new build may still be running. Its
+        // answer, the old build's, must not outlive that install.
+        let svc = test_service();
+        svc.android_launcher_activity
+            .write()
+            .await
+            .insert("com.example.app".to_string(), ".OldActivity".to_string());
+        let before_install = svc.launcher_epoch();
+        svc.forget_launcher_activities().await;
+        assert_eq!(svc.cached_launcher_activity("com.example.app").await, None);
+        svc.cache_launcher_activity(
+            "com.example.app",
+            Some(".OldActivity".to_string()),
+            before_install,
+        )
+        .await;
+        assert_eq!(svc.cached_launcher_activity("com.example.app").await, None);
+        // One resolved after the install is kept.
+        let after_install = svc.launcher_epoch();
+        svc.cache_launcher_activity(
+            "com.example.app",
+            Some(".NewActivity".to_string()),
+            after_install,
+        )
+        .await;
+        assert_eq!(
+            svc.cached_launcher_activity("com.example.app")
+                .await
+                .as_deref(),
+            Some(".NewActivity")
+        );
     }
 
     #[tokio::test]

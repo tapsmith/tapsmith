@@ -1012,6 +1012,29 @@ describe('openDeviceSession phases (the sequential CLI\'s step rows)', () => {
       expect(mocks.devices[0].installApk).not.toHaveBeenCalled();
     });
 
+    it('compares again when the local build changed after the read made during the selection matched it', async () => {
+      const { compareInstalledApk } = await import('../emulator.js');
+      const { localBuildStamp } = await import('../build-stamp.js');
+      // Build A matched during the selection; build B landed on disk before the check.
+      vi.mocked(localBuildStamp).mockResolvedValueOnce('file:A');
+      vi.mocked(compareInstalledApk)
+        .mockResolvedValueOnce({ installed: true, matches: true })
+        .mockResolvedValueOnce({ installed: true, matches: false });
+      vi.mocked(localBuildStamp).mockResolvedValueOnce('file:B');
+      const calls = vi.mocked(compareInstalledApk).mock.calls.length;
+      await openDeviceSession(androidSpec, makeConfig(), { claimSession: SESSION, startNetworkProxy: false, label: 'Device' });
+      expect(vi.mocked(compareInstalledApk).mock.calls.length - calls).toBe(2);
+      expect(mocks.devices[0].installApk).toHaveBeenCalled();
+    });
+
+    it('uses the read made during the selection when the local build has not changed since', async () => {
+      const { compareInstalledApk } = await import('../emulator.js');
+      const calls = vi.mocked(compareInstalledApk).mock.calls.length;
+      await openDeviceSession(androidSpec, makeConfig(), { claimSession: SESSION, startNetworkProxy: false, label: 'Device' });
+      expect(vi.mocked(compareInstalledApk).mock.calls.length - calls).toBe(1);
+      expect(mocks.devices[0].installApk).not.toHaveBeenCalled();
+    });
+
     it('reports an agent failure at the agent step, once the install step is done', async () => {
       const seen = phases();
       mocks.failAgentFor.add('emulator-5554');

@@ -516,9 +516,18 @@ async function installAppUnderTest(
     // selection's CA install restarts adbd once per boot on a rootable image
     // that is not root yet, which can cut a read short, so anything less is
     // asked again now.
+    // A match also needs the local build to be the one it was made against:
+    // a rebuild that lands during the selection must not be skipped as the
+    // build the device already holds, so the build on disk is stamped again.
     const early = opts.reads ? await opts.reads.comparison : undefined;
     let found = early;
-    const whole = found?.installed === false || found?.matches !== undefined;
+    const sameBuild = async (): Promise<boolean> => {
+      const [stampedBefore] = await opts.reads!.stamps;
+      return stampedBefore !== undefined && stampedBefore === await localBuildStamp(resolvedApk);
+    };
+    const whole = found?.installed === false
+      || found?.matches === false
+      || (found?.matches === true && await sameBuild());
     if (!whole && config.package) {
       found = await compareInstalledApk(serial, config.package, resolvedApk);
       // An app the early read saw stays installed when the second read
