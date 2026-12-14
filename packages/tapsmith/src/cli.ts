@@ -39,7 +39,7 @@ import { installActionProgressPrinter } from './action-progress-renderer.js';
 import { noConfigFoundMessage, relativeTestPath } from './test-file-discovery.js';
 import { applyCliConfigOverrides, resolveTestSelection } from './test-selection.js';
 import { cloneDeclaredConfig } from './config-change.js';
-import { resolveTsxBin, tsxIpcPathProblem } from './child-scripts.js';
+import { canRegisterTsxInProcess, registerTsxInProcess, resolveTsxBin, tsxIpcPathProblem } from './child-scripts.js';
 import { filterRanNothing } from './test-filter.js';
 import { FailureTracker, stoppedEarlyMessage } from './failure-tracker.js';
 import { readLastRun, selectLastFailed, writeLastRun } from './last-run.js';
@@ -72,7 +72,7 @@ import {
   ensureAdbRoot,
 } from './emulator.js';
 import { isRecoverableInfrastructureError, serializeConfig } from './worker-protocol.js';
-import { connectionRefused, DEFAULT_AGENT_PORT, daemonsOnAgentPort, findPidsOnPort, freeStaleAgentPort, pickFreePort } from './port-utils.js';
+import { connectionRefused, DEFAULT_AGENT_PORT, daemonsOnAgentPort, findPidsOnPort, freeStaleAgentPortIfListening, pickFreePort } from './port-utils.js';
 import { findDaemonBin } from './daemon-bin.js';
 import { awaitDaemonStart, captureDaemonOutput, daemonStartFailure, planDaemonPort, spawnDaemonBinary } from './daemon-start.js';
 import { splitHeadline } from './error-detail.js';
@@ -203,6 +203,25 @@ function getVersion(): string {
  */
 function needsTsx(testFiles: string[]): boolean {
   return testFiles.some((f) => f.endsWith('.ts') || f.endsWith('.tsx'));
+}
+
+/**
+ * Register tsx in this process for the TypeScript test files, instead of
+ * re-running the whole CLI under the tsx binary: that cost two more processes
+ * and loading the CLI a second time, through tsx's hooks, ~0.4 s before every
+ * run (PILOT-1647). False when tsx cannot be imported from here (a tsx on
+ * PATH only): the caller then re-execs as before. Refuses, as the re-exec
+ * does, a temp directory tsx cannot start in: the children forked later
+ * (workers, UI mode, watch) still run under the tsx binary.
+ */
+async function loadTsxInProcess(): Promise<boolean> {
+  if (!canRegisterTsxInProcess()) return false;
+  const ipcProblem = tsxIpcPathProblem();
+  if (ipcProblem) {
+    console.error(red(ipcProblem));
+    process.exit(1);
+  }
+  return registerTsxInProcess(path.resolve(import.meta.dirname, '..'));
 }
 
 function reExecWithTsx(args: string[]): never {
@@ -509,7 +528,7 @@ async function ensureDaemonRunning(
   // shadowed by the stale socket and every command silently routes to the
   // wrong device — see freeStaleAgentPort for the full rationale.
   if (!sharingWithLiveSession && !agentPortInUse) {
-    freeStaleAgentPort(DEFAULT_AGENT_PORT, progress
+    await freeStaleAgentPortIfListening(DEFAULT_AGENT_PORT, progress
       ? ({ port, pid }) => progress.update('daemon', {
         state: 'running',
         detail: `cleared stale agent port ${port} (pid ${pid})`,
@@ -2157,7 +2176,16 @@ async function reloadUiConfig(args: TestCommandArgs, configPath: string): Promis
   }
 }
 
+/**
+ * `tapsmith test`'s own steps before the device setup, as `scope=cli` lines in
+ * the timing log: how long the host takes before any device work starts.
+ * `at_ms` counts from this process's start, so the first line's start shows
+ * Node's own start and the CLI's module loading (PILOT-1647).
+ */
+const cliTimeline = new PhaseTimeline('cli');
+
 async function runTestCommand(args: TestCommandArgs): Promise<void> {
+  cliTimeline.phase('config');
   // `--list` runs nothing, so it has no setup to fail.
   if (!args.list) {
     runSetup = {
@@ -2235,6 +2263,7 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
   }
 
   // ─── Project resolution & test file discovery ───
+  cliTimeline.phase('select');
   const { projectLabel, shardProjects } = await import('./project.js');
   const hasProjects = config.projects && config.projects.length > 0;
   const selectedProjects = args.project && args.project.length > 0 ? args.project : undefined;
@@ -2289,12 +2318,21 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
     shardMessage = `Shard ${current}/${total}: running ${testFiles.length} file(s)`;
   }
 
-  // Re-exec under tsx if we have TypeScript test files and haven't already
+  // TypeScript test files load through tsx: registered in this process when
+  // tsx can be imported from here, else by re-running the CLI under the tsx
+  // binary, as it always did. Either way, from here on this process loads
+  // TypeScript (PILOT-1647).
+  cliTimeline.phase('tsx');
+  let underTsx = args.tsxReexec;
   if (needsTsx(testFiles) && !args.tsxReexec) {
-    const forwardArgs = process.argv.slice(2).filter((a) => a !== '--__tsx-reexec');
-    reExecWithTsx(forwardArgs);
-    return;
+    if (!await loadTsxInProcess()) {
+      const forwardArgs = process.argv.slice(2).filter((a) => a !== '--__tsx-reexec');
+      reExecWithTsx(forwardArgs);
+      return;
+    }
+    underTsx = true;
   }
+  cliTimeline.phase('preflight');
 
   // A coding agent's MCP server that follows this project's UI session
   // (`mcp-server --prefer-ui`) may be holding the device this session is about
@@ -2350,6 +2388,7 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
       ...testFiles,
     ])]);
   }
+  cliTimeline.phase('prepare');
 
   // A `.only` anywhere in the suite focuses the whole run on the focused
   // tests, as in Playwright: a file without one runs nothing (PILOT-572).
@@ -2759,6 +2798,7 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
       // The dispatcher manages its own daemons — one per worker — each with
       // exclusive ADB access to its assigned device. No discovery daemon needed.
       const { runParallel } = await import('./dispatcher.js');
+      cliTimeline.end();
       let fullResult: Awaited<ReturnType<typeof runParallel>>;
       try {
         fullResult = await runParallel({
@@ -2805,6 +2845,7 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
   let sequentialExitCode = 1;
   let sequentialErrorEscaping = false;
   const sequentialStart = Date.now();
+  cliTimeline.end();
 
   // Route a crash through teardown so we don't orphan the daemon + its
   // xcodebuild runner (PILOT-230). Mutually exclusive with the parallel
@@ -2989,7 +3030,7 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
         launchedEmulators = [...launchedEmulators, ...perBucket.launched];
       } else {
         const uiProvision = await provisionWorkerGroups(currentSequentialState, 'UI mode', {
-          quiet: !args.tsxReexec,
+          quiet: !underTsx,
           progress: launchProgress,
         });
         uiWorkerGroups = uiProvision.workerGroups;
@@ -3107,7 +3148,7 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
         watchWorkersOverride = perBucket.workerGroups.length;
         launchedEmulators = [...launchedEmulators, ...perBucket.launched];
       } else {
-        const watchProvision = await provisionWorkerGroups(currentSequentialState, 'Watch mode', { quiet: !args.tsxReexec });
+        const watchProvision = await provisionWorkerGroups(currentSequentialState, 'Watch mode', { quiet: !underTsx });
         watchWorkerGroups = watchProvision.workerGroups;
         launchedEmulators = [...launchedEmulators, ...watchProvision.launched];
         if (watchWorkerGroups) watchWorkersOverride = watchWorkerGroups.length;

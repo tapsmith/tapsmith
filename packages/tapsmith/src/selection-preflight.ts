@@ -8,12 +8,17 @@
 import { fork } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { resolveChildLoader } from './child-scripts.js';
+import { canRegisterTsxInProcess, needsTsxLoader, resolveChildLoader } from './child-scripts.js';
 import type { SourceLocation } from './trace/types.js';
 
 export interface PreflightRequest {
   type: 'discover-names';
   files: string[];
+  /**
+   * Register tsx in the child before it imports the files: it was forked by
+   * plain Node, which has already loaded Tapsmith natively.
+   */
+  registerTsx: boolean;
 }
 
 /** A load error as it crosses the IPC channel: already prepared for a report (`loadErrorForReport`). */
@@ -59,7 +64,13 @@ export function preflightTestFiles(
   const pkgDir = path.resolve(import.meta.dirname, '..');
   // From every file being checked, not this shard's: a shard of .js files
   // still has to import the suite's .ts files to answer the same way.
-  const loader = resolveChildLoader([script], files, pkgDir);
+  // When only the test files need tsx, the child registers it itself, after
+  // loading Tapsmith natively: the tsx binary would start a second process
+  // and load all of Tapsmith through its hooks, ~0.25 s, as the CLI now does
+  // (PILOT-1647). Its own script in TypeScript (a source checkout) still needs
+  // the binary.
+  const registerTsx = !needsTsxLoader([script], []) && needsTsxLoader([], files) && canRegisterTsxInProcess();
+  const loader = registerTsx ? undefined : resolveChildLoader([script], files, pkgDir);
   const unknown = new Map<string, FilePreflight | undefined>(files.map((f) => [f, undefined]));
 
   return new Promise((resolve) => {
@@ -110,7 +121,7 @@ export function preflightTestFiles(
     // 'disconnect', not 'exit': 'exit' can arrive before the names message has
     // been read, while every message is delivered before the channel closes.
     child.on('disconnect', () => settle(unknown));
-    const request: PreflightRequest = { type: 'discover-names', files };
+    const request: PreflightRequest = { type: 'discover-names', files, registerTsx };
     child.send(request, (err) => { if (err) settle(unknown); });
   });
 }
