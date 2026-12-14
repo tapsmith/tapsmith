@@ -38,7 +38,7 @@ See [Telemetry](telemetry.md) for exactly what is (and is not) collected.
 | Variable | Description |
 |---|---|
 | `TAPSMITH_IOS_XCTESTRUN` | Path to the iOS agent `.xctestrun` file, used when the config does not set [`iosXctestrun`](configuration.md#all-options). A path to nothing stops the run before the agent starts. |
-| `TAPSMITH_IOS_AGENT_LAUNCH` | How the daemon starts the iOS agent on a simulator. Unset, it launches the agent's prebuilt runner directly, which starts about 2 s sooner than xcodebuild, and falls back to `xcodebuild test-without-building` whenever that cannot be done or the runner does not start. `xcodebuild` (or any value other than `direct`) always uses xcodebuild. Physical devices always use xcodebuild. Read by the daemon, so set it in the environment the CLI or UI mode starts from. |
+| `TAPSMITH_IOS_AGENT_LAUNCH` | How the daemon starts the iOS agent on a simulator. Unset, empty or `direct` (in any case), it launches the agent's prebuilt runner directly, which starts about 2 s sooner than xcodebuild, and falls back to `xcodebuild test-without-building` when that cannot be done, or when the runner stalls or exits while the start's 150 s window still has time for it. `xcodebuild`, or any other value, always uses xcodebuild. Physical devices always use xcodebuild. Read by the daemon, so set it in the environment the CLI or UI mode starts from. |
 | `TAPSMITH_NO_KEYCHAIN_STATE` | Set to `1` to leave the iOS simulator's keychain alone: `clearAppData()` and app resets do not wipe it, and `saveAppState()`/`restoreAppState()` do not capture or swap it. Read by the daemon, so set it in the environment the CLI or UI mode starts from. |
 
 ## iOS Network Capture
