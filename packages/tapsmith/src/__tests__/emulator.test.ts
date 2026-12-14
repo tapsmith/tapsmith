@@ -3103,6 +3103,18 @@ describe('compareInstalledApk (PILOT-1642)', () => {
       .toEqual({ installed: undefined, matches: undefined });
   });
 
+  it('still knows the app is installed when the call is cut short after pm answered', async () => {
+    // md5sum past the timeout, or adb dropping mid-script: execFile's error carries what was printed.
+    const cutShort = (stdout: string) => vi.fn(async () => { throw Object.assign(new Error('killed'), { stdout, stderr: '' }); });
+    expect(await compareInstalledApk('e', 'com.example.app', apk, cutShort(`tapsmith-pm-exit:0\npackage:${DEVICE_PATH}\n`)))
+      .toEqual({ installed: true, matches: undefined });
+    // A not-installed answer is not taken from a failed call, nor a bare package line.
+    expect(await compareInstalledApk('e', 'com.example.app', apk, cutShort('tapsmith-pm-exit:1\n\n')))
+      .toEqual({ installed: undefined, matches: undefined });
+    expect(await compareInstalledApk('e', 'com.example.app', apk, cutShort(`package:${DEVICE_PATH}\n`)))
+      .toEqual({ installed: undefined, matches: undefined });
+  });
+
   it('never passes a package name that is not an identifier to the shell', async () => {
     const exec = answers('');
     expect(await compareInstalledApk('e', 'com.example; reboot', apk, exec)).toEqual({ installed: undefined, matches: undefined });

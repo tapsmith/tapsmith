@@ -577,8 +577,16 @@ export async function compareInstalledApk(
   let stdout: string;
   try {
     ({ stdout } = await exec('adb', ['-s', serial, 'shell', script], { timeout: 30_000 }));
-  } catch {
-    return unknown;
+  } catch (err) {
+    // A call cut short (md5sum past the timeout, adb dropping mid-script)
+    // still tells what pm had already said: a package line means it is
+    // installed, so a reinstall is not taken for a fresh install, which
+    // would skip the startup clear. Nothing else is read from it.
+    const partial = (err as { stdout?: unknown }).stdout;
+    const pmSaid = typeof partial === 'string' ? partial.split('\n').map((l) => l.trim()) : [];
+    return pmSaid.some((l) => l.startsWith(PM_EXIT_MARKER)) && pmSaid.some((l) => l.startsWith('package:'))
+      ? { installed: true, matches: undefined }
+      : unknown;
   }
   const lines = stdout.split('\n').map((l) => l.trim());
   const exitLine = lines.find((l) => l.startsWith(PM_EXIT_MARKER));
