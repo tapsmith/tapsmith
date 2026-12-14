@@ -434,6 +434,10 @@ async fn start_agent_impl(
     // On a simulator, launch the prebuilt runner directly (PILOT-1640),
     // once the simulator is known to hold this exact runner build. Anything
     // in the way of that starts it through xcodebuild instead.
+    // The start's 150 s window opens here, before any runner install a
+    // direct launch needs, as it did when xcodebuild installed the runner
+    // itself: the SDK's StartAgent deadline (240 s) is sized on it.
+    let deadline = tokio::time::Instant::now() + AGENT_START_WINDOW;
     let launch_mode = std::env::var(super::direct_launch::LAUNCH_MODE_ENV).ok();
     let direct = if super::direct_launch::enabled(is_physical, launch_mode.as_deref()) {
         match prepare_direct_launch(&patched_xctestrun, udid).await {
@@ -493,7 +497,7 @@ async fn start_agent_impl(
     // xcodebuild processes compete for resources in parallel mode. Physical
     // devices on first run may also trigger a Developer Disk Image mount which
     // adds ~30s to the first-ever invocation — 150s still covers it.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(150);
+    // (`deadline`, set above, before the direct launch's preparation.)
     // xcodebuild occasionally crashes or exits early on contended CI runners.
     // One in-place relaunch (budget permitting) recovers that case without a
     // full RPC round trip; the first attempt has usually warmed the simulator.
@@ -502,6 +506,8 @@ async fn start_agent_impl(
     // daemon (another token, an older build) says so here.
     let mut last_ping_error = String::from("none answered");
     loop {
+        // What the running attempt's host process is, for logs and errors.
+        let host = agent_host(direct_attempt);
         // The daemon is shutting down (and is stopping this agent): stop here
         // rather than reading its exit as a crash and running the relaunch
         // sequence, which would kill the app and burn the shutdown budget on a
@@ -540,11 +546,7 @@ async fn start_agent_impl(
                 "{}",
                 agent_start_timeout_message(
                     target_kind,
-                    if direct_attempt {
-                        "the agent runner's simctl launch"
-                    } else {
-                        "xcodebuild"
-                    },
+                    host,
                     udid,
                     &last_ping_error,
                     &out_lines,
@@ -641,7 +643,7 @@ async fn start_agent_impl(
                 warn!(
                     udid,
                     remaining_secs = remaining.as_secs(),
-                    "XCUITest runner timed out launching the target app; killing xcodebuild and relaunching"
+                    "XCUITest runner timed out launching the target app; killing {host} and relaunching"
                 );
                 let _ = child.kill().await;
                 kill_existing_agents_on(udid).await;
@@ -734,9 +736,8 @@ async fn start_agent_impl(
                     warn!(
                         udid,
                         %status,
-                        "xcodebuild exited before the iOS agent became ready; relaunching once.\n\
-                         xcodebuild output (last lines):\n{out_lines}\n\
-                         xcodebuild stderr (last lines):\n{err_lines}"
+                        "{host} exited before the iOS agent became ready; relaunching once.{}",
+                        agent_tail_blocks(host, &out_lines, &err_lines)
                     );
                     kill_existing_agents_on(udid).await;
                     // Clear a possibly-stuck target app instance so the fresh
@@ -760,16 +761,16 @@ async fn start_agent_impl(
                 }
                 drop(iproxy_handle);
                 bail!(
-                    "xcodebuild exited with {status} before the iOS agent became \
+                    "{host} exited with {status} before the iOS agent became \
                      ready on {target_kind} {udid}.{hint}{blocks}",
                     hint = arch_hint.map(|h| format!("\n{h}")).unwrap_or_default(),
-                    blocks = xcodebuild_tail_blocks(&out_lines, &err_lines)
+                    blocks = agent_tail_blocks(host, &out_lines, &err_lines)
                 );
             }
             Ok(None) => {} // still running, continue probing
             Err(e) => {
                 drop(iproxy_handle);
-                bail!("Failed to check xcodebuild status: {e}");
+                bail!("Failed to check {host} status: {e}");
             }
         }
 
@@ -855,6 +856,18 @@ fn ping_interval(progress: &LaunchProgress) -> Duration {
         Duration::from_millis(100)
     } else {
         Duration::from_millis(500)
+    }
+}
+
+/// How long one agent start may take, runner install included.
+const AGENT_START_WINDOW: Duration = Duration::from_secs(150);
+
+/// The host process of an agent start attempt, as logs and errors name it.
+fn agent_host(direct_attempt: bool) -> &'static str {
+    if direct_attempt {
+        "the agent runner's simctl launch"
+    } else {
+        "xcodebuild"
     }
 }
 
@@ -1828,18 +1841,16 @@ pub(crate) async fn port_listener_commands(port: u16) -> Vec<String> {
 /// something, under its heading, each on lines of its own after the message.
 /// An empty block only suggests xcodebuild's silence means something
 /// (PILOT-1591).
-fn xcodebuild_tail_blocks(out_lines: &str, err_lines: &str) -> String {
+fn agent_tail_blocks(host: &str, out_lines: &str, err_lines: &str) -> String {
     let mut blocks = String::new();
-    for (heading, tail) in [
-        ("xcodebuild output (last lines):", out_lines),
-        ("xcodebuild stderr (last lines):", err_lines),
-    ] {
+    for (stream, tail) in [("output", out_lines), ("stderr", err_lines)] {
+        let heading = format!("{host} {stream} (last lines):");
         let tail = tail.trim_end();
         if tail.trim().is_empty() {
             continue;
         }
         blocks.push('\n');
-        blocks.push_str(heading);
+        blocks.push_str(&heading);
         blocks.push('\n');
         blocks.push_str(tail);
     }
@@ -1879,7 +1890,7 @@ fn agent_start_timeout_message(
         "Timed out waiting for iOS agent to start on {target_kind} {udid} after 150s. \
          Killed {killed}, {advice}\n\
          Last ping: {last_ping_error}{blocks}",
-        blocks = xcodebuild_tail_blocks(out_lines, err_lines)
+        blocks = agent_tail_blocks(killed, out_lines, err_lines)
     )
 }
 
@@ -1934,6 +1945,17 @@ mod tests {
             now,
         );
         assert_eq!(ping_interval(&p), Duration::from_millis(100));
+    }
+
+    #[test]
+    fn a_stuck_runner_install_leaves_xcodebuild_most_of_the_start_window() {
+        // xcode-select (10 s) and the runner install both count against the
+        // window; what is left is xcodebuild's, which needs 90+ s on a
+        // freshly booted simulator.
+        let left = AGENT_START_WINDOW
+            - Duration::from_secs(10)
+            - super::super::direct_launch::RUNNER_INSTALL_TIMEOUT;
+        assert!(left >= Duration::from_secs(90), "{left:?}");
     }
 
     #[test]
@@ -2031,7 +2053,7 @@ mod tests {
 
     #[test]
     fn xcodebuild_tail_blocks_shows_nothing_for_two_empty_tails() {
-        assert_eq!(xcodebuild_tail_blocks("", "  \n"), "");
+        assert_eq!(agent_tail_blocks("xcodebuild", "", "  \n"), "");
     }
 
     #[test]

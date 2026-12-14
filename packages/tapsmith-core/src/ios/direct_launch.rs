@@ -42,8 +42,10 @@ pub(crate) const DIRECT_LAUNCH_ENV: &str = "TAPSMITH_DIRECT_LAUNCH";
 pub(crate) const RUNNER_BUNDLE_ID: &str = "dev.tapsmith.agent.xctrunner";
 
 /// Bound on installing the runner app. A just-booted simulator has been seen
-/// to take ~20 s.
-const RUNNER_INSTALL_TIMEOUT: Duration = Duration::from_secs(120);
+/// to take ~20 s. Counted inside the agent start's 150 s window, so a stuck
+/// install still leaves xcodebuild, which installs the runner itself, most
+/// of it.
+pub(crate) const RUNNER_INSTALL_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// Whether this start may launch the runner directly: simulators only, and
 /// not when `TAPSMITH_IOS_AGENT_LAUNCH=xcodebuild`.
