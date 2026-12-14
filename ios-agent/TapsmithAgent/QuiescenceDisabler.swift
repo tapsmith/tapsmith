@@ -1048,8 +1048,20 @@ enum EventSynthesizer {
             record.perform(addPathSel, with: path)
         }
 
-        // Dispatch via daemon session (Maestro approach)
-        return dispatchViaDaemonSession(record) || dispatchSync(record) || dispatchViaDevice(record)
+        // Dispatch via daemon session (Maestro approach). Keys are never
+        // played twice: once the daemon session was asked to play the record,
+        // a timeout or an error may come after it played (a loaded host can
+        // confirm late), so the other paths are only for a session that
+        // cannot be asked. The caller reads the field back.
+        switch synthesizeViaDaemonSession(record) {
+        case .played:
+            return true
+        case .unavailable:
+            return dispatchSync(record) || dispatchViaDevice(record)
+        case .failed:
+            NSLog("[EventSynth] Typing record not confirmed by the daemon session: not sent again")
+            return false
+        }
     }
 
     // MARK: - Private
@@ -1203,9 +1215,24 @@ enum EventSynthesizer {
 
     /// Dispatch event via XCTRunnerDaemonSession (Maestro approach, fallback)
     private static func dispatchViaDaemonSession(_ record: NSObject) -> Bool {
+        synthesizeViaDaemonSession(record) == .played
+    }
+
+    /// How asking the daemon session to play a record ended.
+    private enum DaemonSynthesis: Equatable {
+        /// It confirmed the record played.
+        case played
+        /// It could not be asked (no session, proxy or selector): nothing played.
+        case unavailable
+        /// It was asked, and reported an error or did not confirm within 10 s:
+        /// the record may still have played.
+        case failed
+    }
+
+    private static func synthesizeViaDaemonSession(_ record: NSObject) -> DaemonSynthesis {
         guard let sessionClass = objc_lookUpClass("XCTRunnerDaemonSession") else {
             NSLog("[EventSynth] XCTRunnerDaemonSession not available")
-            return false
+            return .unavailable
         }
 
         let sharedSel = NSSelectorFromString("sharedSession")
@@ -1214,7 +1241,7 @@ enum EventSynthesizer {
               let session = sessionNSObj.perform(sharedSel)?.takeUnretainedValue() as? NSObject
         else {
             NSLog("[EventSynth] Could not get shared XCTRunnerDaemonSession")
-            return false
+            return .unavailable
         }
 
         let proxySel = NSSelectorFromString("daemonProxy")
@@ -1222,13 +1249,13 @@ enum EventSynthesizer {
               let proxy = session.perform(proxySel)?.takeUnretainedValue() as? NSObject
         else {
             NSLog("[EventSynth] Could not get daemonProxy")
-            return false
+            return .unavailable
         }
 
         let synthSel = NSSelectorFromString("_XCT_synthesizeEvent:completion:")
         guard proxy.responds(to: synthSel) else {
             NSLog("[EventSynth] _XCT_synthesizeEvent:completion: not available on proxy")
-            return false
+            return .unavailable
         }
 
         var success = false
@@ -1252,7 +1279,8 @@ enum EventSynthesizer {
         while !done && Date() < deadline {
             RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
         }
-        return success
+        if !done { NSLog("[EventSynth] Daemon synthesis not confirmed within 10 s") }
+        return success ? .played : .failed
     }
 
 }

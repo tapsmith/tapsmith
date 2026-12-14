@@ -175,6 +175,14 @@ describe("type() with no typing delay types lost keys again (iOS)", () => {
     await expect(typingScreen.slowInput).toHaveValue(text)
   })
 
+  test("a controlled field that falls far behind a long burst ends up with the text", async ({ typingScreen }) => {
+    // About 4 s of change handlers (40 ms a key) to catch up on once the keys are in.
+    const text = "pack my box with five dozen liquor jugs and the quick brown fox jumps over the lazy dog again"
+    await typingScreen.slowInput.type(text, { delay: 0 })
+    await expect(typingScreen.slowValue).toHaveText(`slow=${text}`)
+    await expect(typingScreen.slowInput).toHaveValue(text)
+  })
+
   test("characters off the plain keyboard arrive", async ({ typingScreen }) => {
     await typingScreen.slowInput.type("café 😀", { delay: 0 })
     await expect(typingScreen.slowValue).toHaveText("slow=café 😀")

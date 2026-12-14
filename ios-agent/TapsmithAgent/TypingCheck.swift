@@ -119,9 +119,10 @@ enum TypingCheck {
 
     /// The most keys one burst of key events carries with no typing delay
     /// (PILOT-1641): 2 s of keys at `maxCharactersPerSecond`. The agent waits
-    /// up to 10 s for testmanagerd to confirm a record played, then sends it
-    /// again by another path, so a longer text goes as several bursts, each
-    /// confirmed well inside that, even on a loaded machine.
+    /// up to 10 s for testmanagerd to confirm a record played, and a record
+    /// not confirmed by then fails the action (it is never sent again: it may
+    /// have played), so a longer text goes as several bursts, each confirmed
+    /// well inside that, even on a loaded machine.
     static let maxBurstKeys = 200
 
     /// `keys` as the bursts typing with no delay sends, in order, at most
@@ -374,6 +375,11 @@ enum TypingCheck {
     /// After the burst: how long the field may take to show the text, on
     /// top of the time the burst itself takes to type.
     static let burstWait: TimeInterval = 2.0
+    /// After a burst of key events with no typing delay: how long the field
+    /// may keep changing before the read-back gives up and fails the action.
+    /// A React Native controlled field whose change handler takes 40 ms
+    /// catches up on a 200-key burst (`maxBurstKeys`) in 8 s.
+    static let burstSettleBudget: TimeInterval = 15
     /// How long a short or scrambled reading must hold still before it is
     /// repaired: a slow app can still be catching up on the keys.
     static let stillWait: TimeInterval = 0.5
