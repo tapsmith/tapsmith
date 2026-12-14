@@ -43,7 +43,7 @@ import {
 import { watchForDevScreens } from './locator-miss-hint.js';
 import { forgetBuildCapabilities, satisfies, type AppResetPolicy, type PreparedState, type ResetCapabilities } from './app-reset.js';
 import { findDaemonBin } from './daemon-bin.js';
-import { timingLog } from './timing-log.js';
+import { PhaseTimeline, timingLog } from './timing-log.js';
 import { resolveAppArtifact } from './app-artifact.js';
 import { installedApkStamp, installedSimulatorAppStamp, localBuildStamp } from './build-stamp.js';
 import { verifiedBuilds } from './installed-builds.js';
@@ -868,10 +868,14 @@ export async function openDeviceSession(
   const label = `${opts.label} (${spec.serial})`;
   const config: TapsmithConfig = { ...baseConfig, device: spec.serial, daemonAddress: spec.daemonAddress };
 
+  // Each step of the open, as `scope=session` lines in the timing log.
+  const timeline = new PhaseTimeline('session', `platform=${config.platform}`);
+  timeline.phase('connect');
   progress(`connecting to daemon on ${spec.daemonAddress}`);
   const client = opts.client ?? new TapsmithGrpcClient(spec.daemonAddress);
   const ready = await client.waitForReady(opts.connectTimeoutMs ?? 10_000);
   if (!ready) {
+    timeline.end('failed');
     if (!opts.client) client.close();
     throw tagFailureKind(new Error(`${label}: Failed to connect to daemon at ${spec.daemonAddress}`), 'infrastructure');
   }
@@ -934,9 +938,11 @@ export async function openDeviceSession(
   // nothing about that.
   let claimed = false;
   try {
+    timeline.phase('claim');
     progress(`claiming device ${spec.serial}`);
     await claimForSession(client, spec, opts.claimSession);
     claimed = true;
+    timeline.phase('select');
     progress(`selecting device ${spec.serial}`);
     if (opts.refreshDeviceList) await device.listDevices();
     let unreachableSince: number | undefined;
@@ -971,6 +977,7 @@ export async function openDeviceSession(
     );
 
     if (!opts.skipWakeUnlock) {
+      timeline.phase('wake');
       try {
         progress('waking and unlocking device');
         await device.wake();
@@ -985,6 +992,7 @@ export async function openDeviceSession(
     // Extension has picked up the app's process, within about 2 s of launch).
     // Silent: see `Device._startNetworkProxyForSession`.
     if (opts.startNetworkProxy && !opts.adopt) {
+      timeline.phase('proxy');
       progress('starting the network proxy');
       await device._startNetworkProxyForSession({
         requireIsolation: opts.startNetworkProxy.multiDevice,
@@ -993,6 +1001,7 @@ export async function openDeviceSession(
     }
 
     if (opts.adopt) {
+      timeline.phase('adopt');
       // The daemon already installed, started the agent and launched (the
       // CLI's primary setup, or a previous run through the same daemon).
       // Resolve the artifact paths recovery needs, then verify and probe.
@@ -1005,6 +1014,7 @@ export async function openDeviceSession(
       const build = await reinstallChangedBuild(session, { onProgress: progress });
       if (build.reinstalled) {
         opts.onReinstalled?.(spec.serial, build);
+        timeline.end();
         return session;
       }
       if (opts.adoptVerify ?? true) {
@@ -1022,9 +1032,11 @@ export async function openDeviceSession(
       session.prepared = opts.adoptPrepared
         ? { policy: { mode: 'clear', scope: 'file' }, preparedAt: Date.now(), durationMs: 0, source: 'startup launch' }
         : undefined;
+      timeline.end();
       return session;
     }
 
+    timeline.phase('install');
     const checkStarted = Date.now();
     const install = await checkInstallAndRemember(config, device, spec.serial, {
       absentApp: 'refuse',
@@ -1037,6 +1049,7 @@ export async function openDeviceSession(
     // Resolving the agent artifacts may build the simulator agent; a pending
     // simulator install runs alongside it, and is awaited before the agent
     // starts because the iOS agent launches the app as soon as it is up.
+    timeline.phase('artifacts');
     let artifacts: AgentArtifacts;
     try {
       artifacts = opts.artifacts ?? await resolveAgentArtifacts(config, spec.serial, progress, { requireXctestrun: true });
@@ -1047,7 +1060,12 @@ export async function openDeviceSession(
       throw err;
     }
     Object.assign(session.context, artifacts);
-    if (install.pending) await install.pending;
+    if (install.pending) {
+      // A simulator install runs alongside the artifacts: what is left of it
+      // once they are resolved is its own step, failure included.
+      timeline.phase('install_wait');
+      await install.pending;
+    }
     // A long-lived parent that opens sessions itself (a UI worker respawned
     // on its own daemon) learns of a replaced build the same way as after an
     // adopt: it says so, and drops what it knew about the old build — once
@@ -1080,6 +1098,7 @@ export async function openDeviceSession(
       earlyLaunch = await startAndroidLaunchEarly(session.context, { freshInstall });
     }
 
+    timeline.phase('agent');
     progress('starting Tapsmith agent');
     phase('agent', 'start', isIos
       ? `starting iOS agent (${artifacts.iosXctestrunPath ? path.basename(artifacts.iosXctestrunPath) : 'xctestrun not set'})`
@@ -1125,6 +1144,7 @@ export async function openDeviceSession(
       }
     }
 
+    timeline.phase('launch');
     const launchPhase = opts.launchPhase ?? 'startup launch';
     if (config.package) {
       progress(`launching ${config.package}`);
@@ -1157,6 +1177,7 @@ export async function openDeviceSession(
     // that makes the first few tests unreasonably slow or time out.
     if (opts.freshDevice && config.package) {
       const fresh = config.platform === 'ios' ? 'simulator' : 'emulator';
+      timeline.phase('warmup');
       progress(`warming up fresh ${fresh}`);
       await device.waitForIdle(WARMUP_IDLE_TIMEOUT_MS);
       await device.terminateApp(config.package);
@@ -1164,8 +1185,10 @@ export async function openDeviceSession(
       await device.waitForIdle(WARMUP_IDLE_TIMEOUT_MS);
     }
 
+    timeline.end();
     return session;
   } catch (err) {
+    timeline.end('failed');
     await closeDeviceSession(session);
     if (claimed && !opts.adopt) releaseDeviceClaim(spec.serial, opts.claimSession);
     const message = err instanceof Error ? err.message : String(err);
