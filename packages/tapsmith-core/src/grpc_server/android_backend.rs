@@ -1334,21 +1334,19 @@ impl DeviceBackend for AndroidBackend<'_> {
                 .is_none()
         {
             if let Ok(serial) = self.svc.active_serial().await {
+                // Read before resolving: the session may be installing a new
+                // build of the app meanwhile (PILOT-1642), and an answer
+                // that overlapped the install is not kept.
+                let epoch = self.svc.launcher_epoch();
                 let activity = self
                     .svc
                     .resolve_launcher_activity(&serial, target_package)
                     .await
                     .ok()
                     .flatten();
-                let mut cache = self.svc.android_launcher_activity.write().await;
-                match activity {
-                    Some(activity) => {
-                        cache.insert(target_package.to_string(), activity);
-                    }
-                    None => {
-                        cache.remove(target_package);
-                    }
-                }
+                self.svc
+                    .cache_launcher_activity(target_package, activity, epoch)
+                    .await;
             }
         }
     }

@@ -59,7 +59,7 @@ vi.mock('../emulator.js', () => ({
   isPackageInstalled: vi.fn(() => true),
   packageInstallState: vi.fn(() => true),
   // The installed build matches: only `forceInstall` can make a worker reinstall.
-  installedApkMatches: vi.fn(() => true),
+  compareInstalledApk: vi.fn(async () => ({ installed: true, matches: true })),
   waitForPackageIndexed: vi.fn(async () => {}),
 }));
 
