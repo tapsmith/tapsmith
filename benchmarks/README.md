@@ -77,6 +77,24 @@ Useful options:
 
 Each run's full output is in `logs/<timestamp>/`.
 
+## Published results (December 2026)
+
+`results/2026-12-12-summary.json` combines five runs files, all on one machine with the same tool
+versions:
+
+- `2026-12-12T10-19-46-android-runs.json`: Tapsmith, Appium and Detox on Android, interleaved.
+  The emulator stalled after about 10.5 hours; it was rebooted and the run resumed twice. The runs
+  the stall failed, and the first cold runs after the reboot, are in `excluded` with the reason.
+- `2026-12-12T21-28-56-android-runs.json`: Maestro on Android, rerun on a native arm64 JDK (the
+  first run used an x86_64 JDK under Rosetta).
+- `2026-12-12T23-47-19-ios-runs.json`: Tapsmith, Maestro, Appium and Detox on iOS, interleaved.
+- `2026-12-13T19-45-43-ios-runs.json` and `2026-12-13T23-43-02-android-runs.json`: e2e and
+  Mobilewright, rerun once the harness stopped the host daemons they leave behind, so that every
+  tool starts cold. Mobilewright's numbers matched its first run to within about 2%, which shows the
+  machine had not drifted between the runs; e2e's were 0.4 s (Android) to 1 s (iOS) slower.
+
+So Maestro, e2e and Mobilewright were not interleaved with the other tools.
+
 ## Videos
 
 ```bash

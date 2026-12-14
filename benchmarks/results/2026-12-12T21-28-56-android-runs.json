@@ -1,0 +1,3513 @@
+{
+  "schemaVersion": 1,
+  "startedAt": "2026-12-12T21:28:56.753Z",
+  "finishedAt": "2026-12-12T23:43:38.821Z",
+  "environment": {
+    "machine": "MacBookPro18,4 (Apple M1 Max, 64 GB)",
+    "os": "macOS 27.2.1",
+    "xcode": "Xcode 27.2",
+    "android": "Emulator (Tapsmith_Phone_API_36), Android 16 (API 36), arm64-v8a",
+    "animations": "on"
+  },
+  "tools": [
+    {
+      "id": "maestro",
+      "name": "Maestro",
+      "version": "2.13.0 (Java 27.0.1.1, aarch64)",
+      "url": "https://maestro.dev",
+      "license": "Apache-2.0",
+      "highlight": false
+    }
+  ],
+  "unsupported": [],
+  "runs": [
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S1",
+      "iteration": 0,
+      "warmup": true,
+      "wallMs": 9853,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S1-0.log",
+      "loadAverage": 8.34,
+      "hostCpu": {
+        "device": 0.29,
+        "other": 1.72
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S2",
+      "iteration": 0,
+      "warmup": true,
+      "wallMs": 55673,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S2-0.log",
+      "loadAverage": 7.8,
+      "hostCpu": {
+        "device": 0.19,
+        "other": 0.85
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S3",
+      "iteration": 0,
+      "warmup": true,
+      "wallMs": 24025,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S3-0.log",
+      "loadAverage": 6.96,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.96
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S4",
+      "iteration": 0,
+      "warmup": true,
+      "wallMs": 132980,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S4-0.log",
+      "loadAverage": 7.1,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 0.89
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S5",
+      "iteration": 0,
+      "warmup": true,
+      "wallMs": 58072,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S5-0.log",
+      "loadAverage": 7.79,
+      "hostCpu": {
+        "device": 0.12,
+        "other": 1.46
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S6",
+      "iteration": 0,
+      "warmup": true,
+      "wallMs": 15506,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S6-0.log",
+      "loadAverage": 6.06,
+      "hostCpu": {
+        "device": 0.13,
+        "other": 0.92
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S7",
+      "iteration": 0,
+      "warmup": true,
+      "wallMs": 16442,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S7-0.log",
+      "loadAverage": 6.86,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 1
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 0,
+      "warmup": true,
+      "wallMs": 24594,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-0.log",
+      "loadAverage": 5.94,
+      "hostCpu": {
+        "device": 0.29,
+        "other": 1.34
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 0,
+      "warmup": true,
+      "wallMs": 14216,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-0.log",
+      "loadAverage": 6.44,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 1.37
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 0,
+      "warmup": true,
+      "wallMs": 19771,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-0.log",
+      "loadAverage": 6.37,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.93
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 0,
+      "warmup": true,
+      "wallMs": 14798,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-0.log",
+      "loadAverage": 6.48,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 1.02
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 0,
+      "warmup": true,
+      "wallMs": 29536,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-0.log",
+      "loadAverage": 5.6,
+      "hostCpu": {
+        "device": 0.13,
+        "other": 1.15
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "J1",
+      "iteration": 0,
+      "warmup": true,
+      "wallMs": 71631,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-J1-0.log",
+      "loadAverage": 5.05,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 1.06
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S1",
+      "iteration": 1,
+      "warmup": false,
+      "wallMs": 9472,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S1-1.log",
+      "loadAverage": 3.43,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 0.96
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S2",
+      "iteration": 1,
+      "warmup": false,
+      "wallMs": 55005,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S2-1.log",
+      "loadAverage": 3.29,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 0.86
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S3",
+      "iteration": 1,
+      "warmup": false,
+      "wallMs": 22750,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S3-1.log",
+      "loadAverage": 2.76,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.86
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S4",
+      "iteration": 1,
+      "warmup": false,
+      "wallMs": 130463,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S4-1.log",
+      "loadAverage": 3.45,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.95
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S5",
+      "iteration": 1,
+      "warmup": false,
+      "wallMs": 57291,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S5-1.log",
+      "loadAverage": 6.54,
+      "hostCpu": {
+        "device": 0.29,
+        "other": 0.81
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S6",
+      "iteration": 1,
+      "warmup": false,
+      "wallMs": 15907,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S6-1.log",
+      "loadAverage": 4.07,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.91
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S7",
+      "iteration": 1,
+      "warmup": false,
+      "wallMs": 16124,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S7-1.log",
+      "loadAverage": 4.2,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.88
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 1,
+      "warmup": false,
+      "wallMs": 24606,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-1.log",
+      "loadAverage": 5.29,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1.06
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 1,
+      "warmup": false,
+      "wallMs": 14659,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-1.log",
+      "loadAverage": 6.27,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 1.24
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 1,
+      "warmup": false,
+      "wallMs": 19687,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-1.log",
+      "loadAverage": 5.2,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.84
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 1,
+      "warmup": false,
+      "wallMs": 14305,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-1.log",
+      "loadAverage": 6.66,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 1.31
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 1,
+      "warmup": false,
+      "wallMs": 29663,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-1.log",
+      "loadAverage": 6.17,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.86
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "J1",
+      "iteration": 1,
+      "warmup": false,
+      "wallMs": 70826,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-J1-1.log",
+      "loadAverage": 5.67,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 0.89
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S1",
+      "iteration": 2,
+      "warmup": false,
+      "wallMs": 9605,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S1-2.log",
+      "loadAverage": 4.52,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.92
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S2",
+      "iteration": 2,
+      "warmup": false,
+      "wallMs": 55571,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S2-2.log",
+      "loadAverage": 4.02,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.87
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S3",
+      "iteration": 2,
+      "warmup": false,
+      "wallMs": 22847,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S3-2.log",
+      "loadAverage": 3.12,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.9
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S4",
+      "iteration": 2,
+      "warmup": false,
+      "wallMs": 130295,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S4-2.log",
+      "loadAverage": 2.92,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 1.05
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S5",
+      "iteration": 2,
+      "warmup": false,
+      "wallMs": 56916,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S5-2.log",
+      "loadAverage": 4.8,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.84
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S6",
+      "iteration": 2,
+      "warmup": false,
+      "wallMs": 15979,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S6-2.log",
+      "loadAverage": 5.59,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 0.87
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S7",
+      "iteration": 2,
+      "warmup": false,
+      "wallMs": 16347,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S7-2.log",
+      "loadAverage": 5.08,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.88
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 2,
+      "warmup": false,
+      "wallMs": 24485,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-2.log",
+      "loadAverage": 4.43,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.91
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 2,
+      "warmup": false,
+      "wallMs": 14259,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-2.log",
+      "loadAverage": 3.52,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.95
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 2,
+      "warmup": false,
+      "wallMs": 19573,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-2.log",
+      "loadAverage": 3.87,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.83
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 2,
+      "warmup": false,
+      "wallMs": 14277,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-2.log",
+      "loadAverage": 3.57,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1.16
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 2,
+      "warmup": false,
+      "wallMs": 29364,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-2.log",
+      "loadAverage": 5.62,
+      "hostCpu": {
+        "device": 0.23,
+        "other": 1.32
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "J1",
+      "iteration": 2,
+      "warmup": false,
+      "wallMs": 70251,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-J1-2.log",
+      "loadAverage": 6.32,
+      "hostCpu": {
+        "device": 0.21,
+        "other": 1.2
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S1",
+      "iteration": 3,
+      "warmup": false,
+      "wallMs": 9490,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S1-3.log",
+      "loadAverage": 5.34,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.87
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S2",
+      "iteration": 3,
+      "warmup": false,
+      "wallMs": 54199,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S2-3.log",
+      "loadAverage": 4.71,
+      "hostCpu": {
+        "device": 0.12,
+        "other": 1.17
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S3",
+      "iteration": 3,
+      "warmup": false,
+      "wallMs": 23099,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S3-3.log",
+      "loadAverage": 3.69,
+      "hostCpu": {
+        "device": 0.13,
+        "other": 0.9
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S4",
+      "iteration": 3,
+      "warmup": false,
+      "wallMs": 129985,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S4-3.log",
+      "loadAverage": 3.24,
+      "hostCpu": {
+        "device": 0.12,
+        "other": 0.89
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S5",
+      "iteration": 3,
+      "warmup": false,
+      "wallMs": 58332,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S5-3.log",
+      "loadAverage": 7.1,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.84
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S6",
+      "iteration": 3,
+      "warmup": false,
+      "wallMs": 15277,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S6-3.log",
+      "loadAverage": 5.07,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1.1
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S7",
+      "iteration": 3,
+      "warmup": false,
+      "wallMs": 15745,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S7-3.log",
+      "loadAverage": 5,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 0.93
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 3,
+      "warmup": false,
+      "wallMs": 24495,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-3.log",
+      "loadAverage": 5.72,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.9
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 3,
+      "warmup": false,
+      "wallMs": 14023,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-3.log",
+      "loadAverage": 5.28,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.91
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 3,
+      "warmup": false,
+      "wallMs": 19012,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-3.log",
+      "loadAverage": 5.49,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 0.89
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 3,
+      "warmup": false,
+      "wallMs": 14458,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-3.log",
+      "loadAverage": 4.64,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.96
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 3,
+      "warmup": false,
+      "wallMs": 29396,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-3.log",
+      "loadAverage": 5.86,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.86
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "J1",
+      "iteration": 3,
+      "warmup": false,
+      "wallMs": 71734,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-J1-3.log",
+      "loadAverage": 4.98,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 1.19
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S1",
+      "iteration": 4,
+      "warmup": false,
+      "wallMs": 9464,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S1-4.log",
+      "loadAverage": 5.37,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.87
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S2",
+      "iteration": 4,
+      "warmup": false,
+      "wallMs": 53882,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S2-4.log",
+      "loadAverage": 5.17,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.91
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S3",
+      "iteration": 4,
+      "warmup": false,
+      "wallMs": 22427,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S3-4.log",
+      "loadAverage": 3.74,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1.15
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S4",
+      "iteration": 4,
+      "warmup": false,
+      "wallMs": 132611,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S4-4.log",
+      "loadAverage": 4.9,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 1.6
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S5",
+      "iteration": 4,
+      "warmup": false,
+      "wallMs": 58250,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S5-4.log",
+      "loadAverage": 6.42,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.87
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S6",
+      "iteration": 4,
+      "warmup": false,
+      "wallMs": 15756,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S6-4.log",
+      "loadAverage": 5.69,
+      "hostCpu": {
+        "device": 0.07,
+        "other": 0.89
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S7",
+      "iteration": 4,
+      "warmup": false,
+      "wallMs": 16297,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S7-4.log",
+      "loadAverage": 4.79,
+      "hostCpu": {
+        "device": 0.07,
+        "other": 0.92
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 4,
+      "warmup": false,
+      "wallMs": 24634,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-4.log",
+      "loadAverage": 4.59,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 0.88
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 4,
+      "warmup": false,
+      "wallMs": 14002,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-4.log",
+      "loadAverage": 4.82,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1.1
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 4,
+      "warmup": false,
+      "wallMs": 19426,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-4.log",
+      "loadAverage": 4.43,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1.17
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 4,
+      "warmup": false,
+      "wallMs": 14285,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-4.log",
+      "loadAverage": 3.81,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 1.32
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 4,
+      "warmup": false,
+      "wallMs": 29633,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-4.log",
+      "loadAverage": 3.43,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1.06
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "J1",
+      "iteration": 4,
+      "warmup": false,
+      "wallMs": 71178,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-J1-4.log",
+      "loadAverage": 3.96,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 1.9
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S1",
+      "iteration": 5,
+      "warmup": false,
+      "wallMs": 9565,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S1-5.log",
+      "loadAverage": 3.66,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 1.11
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S2",
+      "iteration": 5,
+      "warmup": false,
+      "wallMs": 53693,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S2-5.log",
+      "loadAverage": 3.99,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.87
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S3",
+      "iteration": 5,
+      "warmup": false,
+      "wallMs": 23514,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S3-5.log",
+      "loadAverage": 2.7,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 0.83
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S4",
+      "iteration": 5,
+      "warmup": false,
+      "wallMs": 131776,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S4-5.log",
+      "loadAverage": 6.02,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.98
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S5",
+      "iteration": 5,
+      "warmup": false,
+      "wallMs": 57550,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S5-5.log",
+      "loadAverage": 6.37,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 0.9
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S6",
+      "iteration": 5,
+      "warmup": false,
+      "wallMs": 15736,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S6-5.log",
+      "loadAverage": 6.38,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.85
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S7",
+      "iteration": 5,
+      "warmup": false,
+      "wallMs": 15964,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S7-5.log",
+      "loadAverage": 5.11,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.86
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 5,
+      "warmup": false,
+      "wallMs": 25692,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-5.log",
+      "loadAverage": 4.07,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 1.12
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 5,
+      "warmup": false,
+      "wallMs": 14331,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-5.log",
+      "loadAverage": 4.28,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.86
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 5,
+      "warmup": false,
+      "wallMs": 19783,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-5.log",
+      "loadAverage": 3.7,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 1.95
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 5,
+      "warmup": false,
+      "wallMs": 14288,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-5.log",
+      "loadAverage": 3.56,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 0.91
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 5,
+      "warmup": false,
+      "wallMs": 29271,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-5.log",
+      "loadAverage": 3.23,
+      "hostCpu": {
+        "device": 0.25,
+        "other": 0.92
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "J1",
+      "iteration": 5,
+      "warmup": false,
+      "wallMs": 70518,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-J1-5.log",
+      "loadAverage": 2.91,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.93
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S1",
+      "iteration": 6,
+      "warmup": false,
+      "wallMs": 9768,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S1-6.log",
+      "loadAverage": 3.23,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 1.23
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S2",
+      "iteration": 6,
+      "warmup": false,
+      "wallMs": 54329,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S2-6.log",
+      "loadAverage": 7.34,
+      "hostCpu": {
+        "device": 0.28,
+        "other": 0.86
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S3",
+      "iteration": 6,
+      "warmup": false,
+      "wallMs": 22903,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S3-6.log",
+      "loadAverage": 6.36,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 1.41
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S4",
+      "iteration": 6,
+      "warmup": false,
+      "wallMs": 131447,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S4-6.log",
+      "loadAverage": 5.91,
+      "hostCpu": {
+        "device": 0.12,
+        "other": 0.92
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S5",
+      "iteration": 6,
+      "warmup": false,
+      "wallMs": 58612,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S5-6.log",
+      "loadAverage": 7.18,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.92
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S6",
+      "iteration": 6,
+      "warmup": false,
+      "wallMs": 16198,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S6-6.log",
+      "loadAverage": 4.36,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.84
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S7",
+      "iteration": 6,
+      "warmup": false,
+      "wallMs": 16351,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S7-6.log",
+      "loadAverage": 3.61,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1.26
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 6,
+      "warmup": false,
+      "wallMs": 25640,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-6.log",
+      "loadAverage": 3.73,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.9
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 6,
+      "warmup": false,
+      "wallMs": 14195,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-6.log",
+      "loadAverage": 3.21,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.84
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 6,
+      "warmup": false,
+      "wallMs": 20067,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-6.log",
+      "loadAverage": 3.58,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.95
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 6,
+      "warmup": false,
+      "wallMs": 15488,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-6.log",
+      "loadAverage": 3.52,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.84
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 6,
+      "warmup": false,
+      "wallMs": 29647,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-6.log",
+      "loadAverage": 3.07,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1.08
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "J1",
+      "iteration": 6,
+      "warmup": false,
+      "wallMs": 69854,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-J1-6.log",
+      "loadAverage": 3.73,
+      "hostCpu": {
+        "device": 0.14,
+        "other": 0.85
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S1",
+      "iteration": 7,
+      "warmup": false,
+      "wallMs": 9485,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S1-7.log",
+      "loadAverage": 5.48,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.86
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S2",
+      "iteration": 7,
+      "warmup": false,
+      "wallMs": 55717,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S2-7.log",
+      "loadAverage": 5.07,
+      "hostCpu": {
+        "device": 0.2,
+        "other": 0.97
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S3",
+      "iteration": 7,
+      "warmup": false,
+      "wallMs": 22926,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S3-7.log",
+      "loadAverage": 3.59,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 1.11
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S4",
+      "iteration": 7,
+      "warmup": false,
+      "wallMs": 130440,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S4-7.log",
+      "loadAverage": 4.15,
+      "hostCpu": {
+        "device": 0.12,
+        "other": 0.86
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S5",
+      "iteration": 7,
+      "warmup": false,
+      "wallMs": 57486,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S5-7.log",
+      "loadAverage": 7.33,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 0.97
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S6",
+      "iteration": 7,
+      "warmup": false,
+      "wallMs": 15735,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S6-7.log",
+      "loadAverage": 4.26,
+      "hostCpu": {
+        "device": 0.12,
+        "other": 0.87
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S7",
+      "iteration": 7,
+      "warmup": false,
+      "wallMs": 16299,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S7-7.log",
+      "loadAverage": 6.85,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.86
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 7,
+      "warmup": false,
+      "wallMs": 25728,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-7.log",
+      "loadAverage": 6.07,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.83
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 7,
+      "warmup": false,
+      "wallMs": 14203,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-7.log",
+      "loadAverage": 5.1,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1.09
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 7,
+      "warmup": false,
+      "wallMs": 19511,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-7.log",
+      "loadAverage": 5.09,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.92
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 7,
+      "warmup": false,
+      "wallMs": 14211,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-7.log",
+      "loadAverage": 4.58,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.92
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 7,
+      "warmup": false,
+      "wallMs": 29691,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-7.log",
+      "loadAverage": 5.08,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.88
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "J1",
+      "iteration": 7,
+      "warmup": false,
+      "wallMs": 69601,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-J1-7.log",
+      "loadAverage": 3.76,
+      "hostCpu": {
+        "device": 0.12,
+        "other": 0.87
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S1",
+      "iteration": 8,
+      "warmup": false,
+      "wallMs": 9589,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S1-8.log",
+      "loadAverage": 2.98,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.9
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S2",
+      "iteration": 8,
+      "warmup": false,
+      "wallMs": 54116,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S2-8.log",
+      "loadAverage": 3.04,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.89
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S3",
+      "iteration": 8,
+      "warmup": false,
+      "wallMs": 22902,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S3-8.log",
+      "loadAverage": 2.74,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.93
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S4",
+      "iteration": 8,
+      "warmup": false,
+      "wallMs": 131333,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S4-8.log",
+      "loadAverage": 5.16,
+      "hostCpu": {
+        "device": 0.13,
+        "other": 0.84
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S5",
+      "iteration": 8,
+      "warmup": false,
+      "wallMs": 57191,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S5-8.log",
+      "loadAverage": 8.77,
+      "hostCpu": {
+        "device": 0.28,
+        "other": 0.81
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S6",
+      "iteration": 8,
+      "warmup": false,
+      "wallMs": 15829,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S6-8.log",
+      "loadAverage": 7.25,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.93
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S7",
+      "iteration": 8,
+      "warmup": false,
+      "wallMs": 16195,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S7-8.log",
+      "loadAverage": 6.59,
+      "hostCpu": {
+        "device": 0.12,
+        "other": 0.87
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 8,
+      "warmup": false,
+      "wallMs": 24923,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-8.log",
+      "loadAverage": 6.74,
+      "hostCpu": {
+        "device": 0.19,
+        "other": 1.24
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 8,
+      "warmup": false,
+      "wallMs": 14183,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-8.log",
+      "loadAverage": 4.91,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.97
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 8,
+      "warmup": false,
+      "wallMs": 19855,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-8.log",
+      "loadAverage": 4.94,
+      "hostCpu": {
+        "device": 0.13,
+        "other": 1
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 8,
+      "warmup": false,
+      "wallMs": 14431,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-8.log",
+      "loadAverage": 4.02,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 1.17
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 8,
+      "warmup": false,
+      "wallMs": 29640,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-8.log",
+      "loadAverage": 3.5,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 0.86
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "J1",
+      "iteration": 8,
+      "warmup": false,
+      "wallMs": 71022,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-J1-8.log",
+      "loadAverage": 3.43,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1.08
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S1",
+      "iteration": 9,
+      "warmup": false,
+      "wallMs": 9509,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S1-9.log",
+      "loadAverage": 3.85,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.84
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S2",
+      "iteration": 9,
+      "warmup": false,
+      "wallMs": 54707,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S2-9.log",
+      "loadAverage": 3.63,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.91
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S3",
+      "iteration": 9,
+      "warmup": false,
+      "wallMs": 22698,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S3-9.log",
+      "loadAverage": 3.22,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.9
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S4",
+      "iteration": 9,
+      "warmup": false,
+      "wallMs": 131574,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S4-9.log",
+      "loadAverage": 3.92,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 0.87
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S5",
+      "iteration": 9,
+      "warmup": false,
+      "wallMs": 57689,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S5-9.log",
+      "loadAverage": 6.29,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 0.89
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S6",
+      "iteration": 9,
+      "warmup": false,
+      "wallMs": 15765,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S6-9.log",
+      "loadAverage": 4.94,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 0.88
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S7",
+      "iteration": 9,
+      "warmup": false,
+      "wallMs": 16614,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S7-9.log",
+      "loadAverage": 5.61,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.88
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 9,
+      "warmup": false,
+      "wallMs": 24755,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-9.log",
+      "loadAverage": 4.79,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 1.05
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 9,
+      "warmup": false,
+      "wallMs": 13504,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-9.log",
+      "loadAverage": 3.95,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.97
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 9,
+      "warmup": false,
+      "wallMs": 19847,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-9.log",
+      "loadAverage": 5.31,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.87
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 9,
+      "warmup": false,
+      "wallMs": 14422,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-9.log",
+      "loadAverage": 6.79,
+      "hostCpu": {
+        "device": 0.13,
+        "other": 0.85
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 9,
+      "warmup": false,
+      "wallMs": 29425,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-9.log",
+      "loadAverage": 6.67,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.8
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "J1",
+      "iteration": 9,
+      "warmup": false,
+      "wallMs": 71351,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-J1-9.log",
+      "loadAverage": 5.09,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 1.59
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S1",
+      "iteration": 10,
+      "warmup": false,
+      "wallMs": 9497,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S1-10.log",
+      "loadAverage": 3.25,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.88
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S2",
+      "iteration": 10,
+      "warmup": false,
+      "wallMs": 54352,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S2-10.log",
+      "loadAverage": 4.62,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.88
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S3",
+      "iteration": 10,
+      "warmup": false,
+      "wallMs": 23145,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S3-10.log",
+      "loadAverage": 3.97,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.9
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S4",
+      "iteration": 10,
+      "warmup": false,
+      "wallMs": 131765,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S4-10.log",
+      "loadAverage": 3.54,
+      "hostCpu": {
+        "device": 0.29,
+        "other": 0.9
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S5",
+      "iteration": 10,
+      "warmup": false,
+      "wallMs": 56906,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S5-10.log",
+      "loadAverage": 7.8,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.88
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S6",
+      "iteration": 10,
+      "warmup": false,
+      "wallMs": 15743,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S6-10.log",
+      "loadAverage": 7.22,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.94
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "S7",
+      "iteration": 10,
+      "warmup": false,
+      "wallMs": 16462,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-S7-10.log",
+      "loadAverage": 6.57,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 0.87
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 10,
+      "warmup": false,
+      "wallMs": 24562,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-10.log",
+      "loadAverage": 6.18,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.87
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 10,
+      "warmup": false,
+      "wallMs": 14118,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-10.log",
+      "loadAverage": 4.91,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 1.02
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 10,
+      "warmup": false,
+      "wallMs": 19728,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-10.log",
+      "loadAverage": 4.21,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 0.88
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 10,
+      "warmup": false,
+      "wallMs": 14264,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-10.log",
+      "loadAverage": 3.62,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.91
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 10,
+      "warmup": false,
+      "wallMs": 29744,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-10.log",
+      "loadAverage": 4.3,
+      "hostCpu": {
+        "device": 0.13,
+        "other": 0.84
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "J1",
+      "iteration": 10,
+      "warmup": false,
+      "wallMs": 70264,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-J1-10.log",
+      "loadAverage": 5.03,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.99
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 11,
+      "warmup": false,
+      "wallMs": 25223,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-11.log",
+      "loadAverage": 6.34,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 0.89
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 11,
+      "warmup": false,
+      "wallMs": 14112,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-11.log",
+      "loadAverage": 5.77,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.86
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 11,
+      "warmup": false,
+      "wallMs": 20642,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-11.log",
+      "loadAverage": 5.87,
+      "hostCpu": {
+        "device": 0.12,
+        "other": 1.36
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 11,
+      "warmup": false,
+      "wallMs": 14461,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-11.log",
+      "loadAverage": 5.54,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.86
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 11,
+      "warmup": false,
+      "wallMs": 29959,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-11.log",
+      "loadAverage": 5.06,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 0.98
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 12,
+      "warmup": false,
+      "wallMs": 25157,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-12.log",
+      "loadAverage": 4.61,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 0.96
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 12,
+      "warmup": false,
+      "wallMs": 14183,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-12.log",
+      "loadAverage": 4.63,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.81
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 12,
+      "warmup": false,
+      "wallMs": 19978,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-12.log",
+      "loadAverage": 5.03,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 0.9
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 12,
+      "warmup": false,
+      "wallMs": 14430,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-12.log",
+      "loadAverage": 5.27,
+      "hostCpu": {
+        "device": 0.12,
+        "other": 0.9
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 12,
+      "warmup": false,
+      "wallMs": 29679,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-12.log",
+      "loadAverage": 6.5,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 1.46
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 13,
+      "warmup": false,
+      "wallMs": 25468,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-13.log",
+      "loadAverage": 4.62,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.86
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 13,
+      "warmup": false,
+      "wallMs": 14166,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-13.log",
+      "loadAverage": 5.71,
+      "hostCpu": {
+        "device": 0.28,
+        "other": 0.85
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 13,
+      "warmup": false,
+      "wallMs": 20550,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-13.log",
+      "loadAverage": 5.86,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 0.94
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 13,
+      "warmup": false,
+      "wallMs": 14184,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-13.log",
+      "loadAverage": 5.9,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.96
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 13,
+      "warmup": false,
+      "wallMs": 29573,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-13.log",
+      "loadAverage": 4.68,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.97
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 14,
+      "warmup": false,
+      "wallMs": 24599,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-14.log",
+      "loadAverage": 4.21,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.88
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 14,
+      "warmup": false,
+      "wallMs": 14303,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-14.log",
+      "loadAverage": 3.64,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.9
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 14,
+      "warmup": false,
+      "wallMs": 19888,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-14.log",
+      "loadAverage": 3.76,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.96
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 14,
+      "warmup": false,
+      "wallMs": 14320,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-14.log",
+      "loadAverage": 3.64,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1.09
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 14,
+      "warmup": false,
+      "wallMs": 30222,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-14.log",
+      "loadAverage": 3.99,
+      "hostCpu": {
+        "device": 0.26,
+        "other": 0.92
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 15,
+      "warmup": false,
+      "wallMs": 25788,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-15.log",
+      "loadAverage": 5.13,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.85
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 15,
+      "warmup": false,
+      "wallMs": 13545,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-15.log",
+      "loadAverage": 4.21,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.91
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 15,
+      "warmup": false,
+      "wallMs": 19984,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-15.log",
+      "loadAverage": 5.52,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.83
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 15,
+      "warmup": false,
+      "wallMs": 14730,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-15.log",
+      "loadAverage": 5.69,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.91
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 15,
+      "warmup": false,
+      "wallMs": 29262,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-15.log",
+      "loadAverage": 5.82,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 1.07
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 16,
+      "warmup": false,
+      "wallMs": 24599,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-16.log",
+      "loadAverage": 4.23,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.85
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 16,
+      "warmup": false,
+      "wallMs": 14195,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-16.log",
+      "loadAverage": 3.1,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.87
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 16,
+      "warmup": false,
+      "wallMs": 20034,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-16.log",
+      "loadAverage": 4.6,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 0.86
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 16,
+      "warmup": false,
+      "wallMs": 14312,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-16.log",
+      "loadAverage": 4.25,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1.28
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 16,
+      "warmup": false,
+      "wallMs": 29137,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-16.log",
+      "loadAverage": 3.7,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1.43
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 17,
+      "warmup": false,
+      "wallMs": 24418,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-17.log",
+      "loadAverage": 4.7,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 1.5
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 17,
+      "warmup": false,
+      "wallMs": 14165,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-17.log",
+      "loadAverage": 3.65,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1.14
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 17,
+      "warmup": false,
+      "wallMs": 19942,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-17.log",
+      "loadAverage": 2.96,
+      "hostCpu": {
+        "device": 0.11,
+        "other": 1
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 17,
+      "warmup": false,
+      "wallMs": 14263,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-17.log",
+      "loadAverage": 6.26,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 1.29
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 17,
+      "warmup": false,
+      "wallMs": 29691,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-17.log",
+      "loadAverage": 5.51,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 1.03
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 18,
+      "warmup": false,
+      "wallMs": 25955,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-18.log",
+      "loadAverage": 4.3,
+      "hostCpu": {
+        "device": 0.07,
+        "other": 1.96
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 18,
+      "warmup": false,
+      "wallMs": 14029,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-18.log",
+      "loadAverage": 5.06,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.87
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 18,
+      "warmup": false,
+      "wallMs": 19721,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-18.log",
+      "loadAverage": 5.54,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 1.33
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 18,
+      "warmup": false,
+      "wallMs": 14082,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-18.log",
+      "loadAverage": 5.25,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.89
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 18,
+      "warmup": false,
+      "wallMs": 30325,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-18.log",
+      "loadAverage": 5.31,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.96
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 19,
+      "warmup": false,
+      "wallMs": 26098,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-19.log",
+      "loadAverage": 3.66,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.85
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 19,
+      "warmup": false,
+      "wallMs": 14202,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-19.log",
+      "loadAverage": 3.11,
+      "hostCpu": {
+        "device": 0.12,
+        "other": 1.5
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 19,
+      "warmup": false,
+      "wallMs": 19853,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-19.log",
+      "loadAverage": 3.63,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 1.3
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 19,
+      "warmup": false,
+      "wallMs": 14456,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-19.log",
+      "loadAverage": 3.04,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.85
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 19,
+      "warmup": false,
+      "wallMs": 29439,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-19.log",
+      "loadAverage": 2.59,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.85
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 20,
+      "warmup": false,
+      "wallMs": 24488,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-20.log",
+      "loadAverage": 4.35,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 1.01
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 20,
+      "warmup": false,
+      "wallMs": 14207,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-20.log",
+      "loadAverage": 3.23,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1.1
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 20,
+      "warmup": false,
+      "wallMs": 19898,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-20.log",
+      "loadAverage": 2.96,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.97
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 20,
+      "warmup": false,
+      "wallMs": 14771,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-20.log",
+      "loadAverage": 4.23,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1.05
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 20,
+      "warmup": false,
+      "wallMs": 28884,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-20.log",
+      "loadAverage": 3.65,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.89
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 21,
+      "warmup": false,
+      "wallMs": 25837,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-21.log",
+      "loadAverage": 3.14,
+      "hostCpu": {
+        "device": 0.07,
+        "other": 1.26
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 21,
+      "warmup": false,
+      "wallMs": 13518,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-21.log",
+      "loadAverage": 4.17,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 0.97
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 21,
+      "warmup": false,
+      "wallMs": 19539,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-21.log",
+      "loadAverage": 5.1,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.86
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 21,
+      "warmup": false,
+      "wallMs": 14448,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-21.log",
+      "loadAverage": 5.14,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1.13
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 21,
+      "warmup": false,
+      "wallMs": 29922,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-21.log",
+      "loadAverage": 4.56,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.86
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 22,
+      "warmup": false,
+      "wallMs": 25076,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-22.log",
+      "loadAverage": 3.17,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.83
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 22,
+      "warmup": false,
+      "wallMs": 14225,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-22.log",
+      "loadAverage": 3.45,
+      "hostCpu": {
+        "device": 0.07,
+        "other": 1.11
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 22,
+      "warmup": false,
+      "wallMs": 19646,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-22.log",
+      "loadAverage": 3.03,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.88
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 22,
+      "warmup": false,
+      "wallMs": 14550,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-22.log",
+      "loadAverage": 2.83,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.94
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 22,
+      "warmup": false,
+      "wallMs": 29120,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-22.log",
+      "loadAverage": 5.17,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.9
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 23,
+      "warmup": false,
+      "wallMs": 24643,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-23.log",
+      "loadAverage": 5.05,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 1.12
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 23,
+      "warmup": false,
+      "wallMs": 14272,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-23.log",
+      "loadAverage": 6.5,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 0.91
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 23,
+      "warmup": false,
+      "wallMs": 19824,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-23.log",
+      "loadAverage": 6.49,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.9
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 23,
+      "warmup": false,
+      "wallMs": 14380,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-23.log",
+      "loadAverage": 5.53,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.94
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 23,
+      "warmup": false,
+      "wallMs": 29863,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-23.log",
+      "loadAverage": 5.61,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.97
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 24,
+      "warmup": false,
+      "wallMs": 24489,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-24.log",
+      "loadAverage": 9.39,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1.13
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 24,
+      "warmup": false,
+      "wallMs": 14304,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-24.log",
+      "loadAverage": 6.55,
+      "hostCpu": {
+        "device": 0.12,
+        "other": 0.86
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 24,
+      "warmup": false,
+      "wallMs": 19584,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-24.log",
+      "loadAverage": 5.67,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.85
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 24,
+      "warmup": false,
+      "wallMs": 14414,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-24.log",
+      "loadAverage": 5.51,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 1
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 24,
+      "warmup": false,
+      "wallMs": 29919,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-24.log",
+      "loadAverage": 5.36,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 0.91
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R1",
+      "iteration": 25,
+      "warmup": false,
+      "wallMs": 25129,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R1-25.log",
+      "loadAverage": 4.57,
+      "hostCpu": {
+        "device": 0.09,
+        "other": 0.91
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R2",
+      "iteration": 25,
+      "warmup": false,
+      "wallMs": 14383,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R2-25.log",
+      "loadAverage": 3.24,
+      "hostCpu": {
+        "device": 0.27,
+        "other": 1.07
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R3",
+      "iteration": 25,
+      "warmup": false,
+      "wallMs": 20016,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R3-25.log",
+      "loadAverage": 2.53,
+      "hostCpu": {
+        "device": 0.13,
+        "other": 0.83
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R4",
+      "iteration": 25,
+      "warmup": false,
+      "wallMs": 15693,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R4-25.log",
+      "loadAverage": 2.96,
+      "hostCpu": {
+        "device": 0.1,
+        "other": 0.85
+      }
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "R5",
+      "iteration": 25,
+      "warmup": false,
+      "wallMs": 29699,
+      "passed": true,
+      "error": null,
+      "log": "logs/2026-12-12T21-28-56/maestro-android-R5-25.log",
+      "loadAverage": 2.95,
+      "hostCpu": {
+        "device": 0.08,
+        "other": 1.08
+      }
+    }
+  ]
+}
