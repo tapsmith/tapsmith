@@ -869,6 +869,47 @@ describe('openDeviceSession phases (the sequential CLI\'s step rows)', () => {
     }
   });
 
+  // Reads the scope=session phase lines one open writes to the timing log.
+  const sessionPhases = async (open: () => Promise<unknown>): Promise<string[]> => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tapsmith-timing-'));
+    const log = path.join(dir, 'timing.log');
+    const saved = process.env.TAPSMITH_TIMING_LOG;
+    process.env.TAPSMITH_TIMING_LOG = log;
+    try {
+      await open().catch(() => {});
+      return fs.readFileSync(log, 'utf8').trim().split('\n')
+        .filter((l) => l.includes(' name=phase scope=session '))
+        .map((l) => /phase=(\w+) .*?(outcome=\w+)?(?: platform=|$)/.exec(l)!.slice(1).filter(Boolean).join(' '));
+    } finally {
+      if (saved === undefined) delete process.env.TAPSMITH_TIMING_LOG;
+      else process.env.TAPSMITH_TIMING_LOG = saved;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it('times a simulator install still running after the artifacts as its own step, failure included', async () => {
+    const { installAppAsync } = await import('../ios-simulator.js');
+    vi.mocked(installAppAsync).mockRejectedValueOnce(new Error('simctl install failed'));
+    mocks.simAppMatches = false;
+    const phases = await sessionPhases(() => openDeviceSession(
+      { name: 'device-1', serial: 'SIM-1', daemonAddress: 'localhost:50052' },
+      makeConfig({ platform: 'ios', apk: undefined, app: './Build/App.app' }),
+      { claimSession: SESSION, startNetworkProxy: false, label: 'Device' },
+    ));
+    expect(phases.slice(-3)).toEqual(['install', 'artifacts', 'install_wait outcome=failed']);
+  });
+
+  it('ends the adopt step when an adopt reinstalls a changed build', async () => {
+    const { installedApkMatches } = await import('../emulator.js');
+    vi.mocked(installedApkMatches).mockReturnValueOnce(false);
+    const phases = await sessionPhases(() => openDeviceSession(
+      { name: 'device-1', serial: 'emulator-5554', daemonAddress: 'localhost:50051' },
+      makeConfig(),
+      { claimSession: SESSION, startNetworkProxy: false, label: 'Run', adopt: true, adoptVerify: false },
+    ));
+    expect(phases.at(-1)).toBe('adopt');
+  });
+
   it('trusts an install made right after the simulator booted: no recheck, no reinstall, and a fresh-install launch (PILOT-496)', async () => {
     // The sequential CLI installs the app straight after booting a simulator
     // that lacked it. The session must neither check and reinstall it nor

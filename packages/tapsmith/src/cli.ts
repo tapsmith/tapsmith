@@ -658,15 +658,20 @@ interface SequentialDeviceState {
  * not hold a device it is not driving.
  */
 async function setupSequentialDevice(
-  ...args: Parameters<typeof setupSequentialDeviceClaimed>
+  ...args: SequentialSetupArgs
 ): Promise<SequentialDeviceState> {
   const session = currentSession();
   // This process's holds, not the session's: another process of the session
   // (an MCP server whose run_tests child this is) may claim meanwhile.
   const heldBefore = devicesHeldByThisProcess(session);
+  // The sequential setup's steps, as `scope=setup` lines in the timing log
+  // (the session's own steps follow as `scope=session`). Here, so a failure
+  // at any step ends the step it was in.
+  const timeline = new PhaseTimeline('setup', `platform=${args[0].platform}`);
   try {
-    return await setupSequentialDeviceClaimed(...args);
+    return await setupSequentialDeviceClaimed(timeline, ...args);
   } catch (err) {
+    timeline.end('failed');
     for (const device of devicesHeldByThisProcess(session)) {
       if (!heldBefore.has(device)) releaseDeviceClaim(device, session);
     }
@@ -674,7 +679,10 @@ async function setupSequentialDevice(
   }
 }
 
+type SequentialSetupArgs = Parameters<typeof setupSequentialDeviceClaimed> extends [PhaseTimeline, ...infer Rest] ? Rest : never;
+
 async function setupSequentialDeviceClaimed(
+  timeline: PhaseTimeline,
   cfg: TapsmithConfig,
   forceInstall: boolean,
   signature: string,
@@ -685,9 +693,6 @@ async function setupSequentialDeviceClaimed(
   deviceGroup?: DeviceGroupEntry[],
 ): Promise<SequentialDeviceState> {
   progress?.start('primary-device');
-  // The sequential setup's steps, as `scope=setup` lines in the timing log
-  // (the session's own steps follow as `scope=session`).
-  const timeline = new PhaseTimeline('setup', `platform=${cfg.platform}`);
   timeline.phase('target');
   const target = await ensureSequentialTargetDevice(cfg, progress);
   const launchedEmulators = target.launched;
@@ -884,7 +889,6 @@ async function setupSequentialDeviceClaimed(
       },
     );
   } catch (err) {
-    timeline.end('failed');
     if (!primaryCompleted) progress?.fail('primary-device', `failed to set up ${deviceSerial}`);
     // A multi-target run goes on without this target (PILOT-400); don't
     // leave a channel reconnecting to a daemon that is about to be killed.

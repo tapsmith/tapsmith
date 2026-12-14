@@ -1014,6 +1014,7 @@ export async function openDeviceSession(
       const build = await reinstallChangedBuild(session, { onProgress: progress });
       if (build.reinstalled) {
         opts.onReinstalled?.(spec.serial, build);
+        timeline.end();
         return session;
       }
       if (opts.adoptVerify ?? true) {
@@ -1059,7 +1060,12 @@ export async function openDeviceSession(
       throw err;
     }
     Object.assign(session.context, artifacts);
-    if (install.pending) await install.pending;
+    if (install.pending) {
+      // A simulator install runs alongside the artifacts: what is left of it
+      // once they are resolved is its own step, failure included.
+      timeline.phase('install_wait');
+      await install.pending;
+    }
     // A long-lived parent that opens sessions itself (a UI worker respawned
     // on its own daemon) learns of a replaced build the same way as after an
     // adopt: it says so, and drops what it knew about the old build — once
