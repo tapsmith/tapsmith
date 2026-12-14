@@ -9,6 +9,7 @@ import {
   NativeListScreen,
   NativeLoginScreen,
   NativePickersScreen,
+  NativePrefilledScreen,
   NativeScrollScreen,
   NativeSidebarTabsScreen,
   NativeSlowLoadScreen,
@@ -20,6 +21,7 @@ import {
   UIKitEditScreen,
   UIKitGesturesScreen,
   UIKitKeyboardScreen,
+  UIKitPrefilledScreen,
   UIKitSettingsScreen,
   UIKitTableScreen,
 } from "./screens/native-screens.js"
@@ -47,6 +49,8 @@ type NativeFixtures = {
   uikitGestures: UIKitGesturesScreen
   uikitSettings: UIKitSettingsScreen
   uikitEdit: UIKitEditScreen
+  prefilled: NativePrefilledScreen
+  uikitPrefilled: UIKitPrefilledScreen
 }
 
 export const test = base.extend<NativeFixtures>({
@@ -72,6 +76,8 @@ export const test = base.extend<NativeFixtures>({
   uikitGestures: async ({ device }, use) => { await use(new UIKitGesturesScreen(device)) },
   uikitSettings: async ({ device }, use) => { await use(new UIKitSettingsScreen(device)) },
   uikitEdit: async ({ device }, use) => { await use(new UIKitEditScreen(device)) },
+  prefilled: async ({ device }, use) => { await use(new NativePrefilledScreen(device)) },
+  uikitPrefilled: async ({ device }, use) => { await use(new UIKitPrefilledScreen(device)) },
 })
 
 export { describe, expect } from "tapsmith"

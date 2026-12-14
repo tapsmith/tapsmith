@@ -329,3 +329,33 @@ export class NativeBackKeyScreen {
   get openUIKitDetail() { return this.device.getByRole("button", { name: "Open UIKit Detail" }) }
   get uikitDetail() { return this.device.getByText("UIKit detail content", { exact: true }) }
 }
+
+/** Fields that start holding a value wider than they are (PILOT-1653). */
+export class NativePrefilledScreen {
+  constructor(private device: Device) {}
+
+  get email() { return this.device.getByPlaceholder("Long email") }
+  emailIs(text: string) { return this.device.getByText(`Email: ${text}`, { exact: true }) }
+  get card() { return this.device.getByPlaceholder("Card number") }
+  cardIs(text: string) { return this.device.getByText(`Card: ${text}`, { exact: true }) }
+  get notes() { return this.device.getByTestId("prefilled-notes") }
+  /** The notes as echoed: each line break shown as "|". */
+  notesAre(text: string) { return this.device.getByText(`Notes: ${text.replace(/\n/g, "|")}`, { exact: true }) }
+  get secret() { return this.device.getByPlaceholder("PIN") }
+  secretLength(length: number) { return this.device.getByText(`Secret length: ${length}`, { exact: true }) }
+}
+
+/** The UIKit counterparts of the prefilled fields (PILOT-1653). */
+export class UIKitPrefilledScreen {
+  constructor(private device: Device) {}
+
+  get email() { return this.device.getByPlaceholder("UIKit long email") }
+  emailIs(text: string) { return this.device.getByText(`UIKit email: ${text}`, { exact: true }) }
+  get card() { return this.device.getByPlaceholder("UIKit card number") }
+  cardIs(text: string) { return this.device.getByText(`UIKit card: ${text}`, { exact: true }) }
+  get notes() { return this.device.getByTestId("uikit-prefilled-notes") }
+  /** The notes as echoed: each line break shown as "|". */
+  notesAre(text: string) { return this.device.getByText(`UIKit notes: ${text.replace(/\n/g, "|")}`, { exact: true }) }
+  get secret() { return this.device.getByPlaceholder("UIKit PIN") }
+  secretLength(length: number) { return this.device.getByText(`UIKit secret length: ${length}`, { exact: true }) }
+}

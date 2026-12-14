@@ -258,3 +258,40 @@ describe("type() and clear() empty a field reliably and type it again (iOS)", ()
     await expect(typingScreen.plainInput).toHaveValue("")
   })
 })
+
+// PILOT-1653: a tap to focus a field that already holds a value wider than
+// the field (or several lines) puts the caret where the tap lands, mid-text,
+// and type() used to insert the text there ("…@example-xdomain.co.uk"). The
+// caret is now moved to the end first, and the read-back checks the field
+// holds its value followed by the typed text. With no delay and with one:
+// the two paths type and read back differently.
+describe("type() appends to a field that already holds a long value (iOS)", () => {
+  test.use({ appResetScope: "test" })
+
+  const prefilled = "someone.with.a.long.address+tag@example-domain.co.uk"
+  const notes = "line one is here|line two is a bit longer than one|line three ends it all now"
+  const digits = "4000123456789010400012345678901040001234567890"
+
+  test.beforeEach(async ({ device, typingScreen }) => {
+    await openScreen(device, "/typing-prefilled")
+    await expect(typingScreen.prefilledValue).toHaveText(`prefilled=${prefilled}`)
+  })
+
+  for (const delay of [0, 10]) {
+    test(`a single-line field, typing delay ${delay}`, async ({ typingScreen }) => {
+      await typingScreen.prefilledInput.type("XYZ", { delay })
+      await expect(typingScreen.prefilledValue).toHaveText(`prefilled=${prefilled}XYZ`)
+      await expect(typingScreen.prefilledInput).toHaveValue(`${prefilled}XYZ`)
+    })
+
+    test(`a multi-line field, typing delay ${delay}`, async ({ typingScreen }) => {
+      await typingScreen.prefilledNotes.type(" and more", { delay })
+      await expect(typingScreen.prefilledNotesValue).toHaveText(`notes=${notes} and more`)
+    })
+
+    test(`a number-pad field, typing delay ${delay}`, async ({ typingScreen }) => {
+      await typingScreen.prefilledDigits.type("987", { delay })
+      await expect(typingScreen.prefilledDigitsValue).toHaveText(`digits=${digits}987`)
+    })
+  }
+})

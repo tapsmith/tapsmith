@@ -30,6 +30,7 @@ struct TapsmithNativeTestApp: App {
 enum Screen: String, CaseIterable, Hashable {
     case login, toggles, list, dialogs, scroll, keyboard, tabs, gestures, slowload, accessibility, toolbar, backkey, sidebartabs, pickers
     case uikitcontrols, uikittable, uikitdialogs, uikitkeyboard, uikitgestures, uikitsettings, uikitedit
+    case prefilled, uikitprefilled
 
     var title: String {
         switch self {
@@ -54,6 +55,8 @@ enum Screen: String, CaseIterable, Hashable {
         case .uikitgestures: "UIKit Gestures"
         case .uikitsettings: "UIKit Settings"
         case .uikitedit: "UIKit Edit"
+        case .prefilled: "Prefilled Fields"
+        case .uikitprefilled: "UIKit Prefilled Fields"
         }
     }
 
@@ -80,6 +83,8 @@ enum Screen: String, CaseIterable, Hashable {
         case .uikitgestures: UIKitScreen { UIKitGesturesViewController() }.navigationTitle(title)
         case .uikitsettings: UIKitScreen { UIKitSettingsViewController() }.navigationTitle(title)
         case .uikitedit: UIKitScreen { UIKitEditTableViewController() }.navigationTitle(title)
+        case .prefilled: PrefilledView()
+        case .uikitprefilled: UIKitScreen { UIKitPrefilledViewController() }.navigationTitle(title)
         }
     }
 }

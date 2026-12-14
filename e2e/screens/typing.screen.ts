@@ -52,4 +52,16 @@ export class TypingScreen {
   get firstSlowCodeBox() { return this.device.getByTestId("typing-slow-code-1") }
   /** What the slow code boxes hold, as `slowcode=<digits>`. */
   get slowCodeValue() { return this.device.getByTestId("typing-slow-code-value") }
+  /** Starts out holding a value wider than it is (typing-prefilled screen, PILOT-1653). */
+  get prefilledInput() { return this.device.getByRole("textfield", { name: "Prefilled input" }) }
+  /** What the prefilled field holds, as `prefilled=<value>`. */
+  get prefilledValue() { return this.device.getByTestId("typing-prefilled-value") }
+  /** A multi-line field that starts out holding three lines (typing-prefilled screen). */
+  get prefilledNotes() { return this.device.getByTestId("typing-prefilled-notes") }
+  /** What the notes hold, each line break shown as "|", as `notes=<value>`. */
+  get prefilledNotesValue() { return this.device.getByTestId("typing-prefilled-notes-value") }
+  /** A number-pad field that starts out holding a long number (typing-prefilled screen). */
+  get prefilledDigits() { return this.device.getByTestId("typing-prefilled-digits") }
+  /** What the digits field holds, as `digits=<value>`. */
+  get prefilledDigitsValue() { return this.device.getByTestId("typing-prefilled-digits-value") }
 }

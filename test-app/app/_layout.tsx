@@ -90,6 +90,7 @@ export default function RootLayout() {
             <Stack.Screen name="keyboard" options={{ title: "Keyboard" }} />
             <Stack.Screen name="typing" options={{ title: "Typing" }} />
             <Stack.Screen name="typing-repair" options={{ title: "Typing repair" }} />
+            <Stack.Screen name="typing-prefilled" options={{ title: "Typing prefilled" }} />
             <Stack.Screen name="text-matching" options={{ title: "Text Matching" }} />
             <Stack.Screen name="webview" options={{ title: "WebView" }} />
             <Stack.Screen name="tabs" options={{ title: "Tabs" }} />

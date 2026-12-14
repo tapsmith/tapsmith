@@ -99,7 +99,7 @@ For emulator-managed runs, the recommended path is to set `avd`, which turns `la
 
 ### `typingDelay` on iOS
 
-On iOS, any delay above `0` also makes typing check what arrived:
+On iOS, `type()` into a field that already holds text first moves the caret to the end of that text (a tap to focus the field can leave it mid-text), and the read-back checks that the field holds its text followed by the typed text. Any delay above `0` also makes typing check what arrived:
 
 - The first key is sent alone and waited for. The rest go at least `typingDelay` apart, at most 100 a second. A burst's rate is rounded to whole keys a second, and a delay over a second sends them one at a time.
 - The field is then read back, and typed again a key at a time if keys came out short or out of order. The action fails if the field changed the text.
@@ -108,7 +108,7 @@ On iOS, any delay above `0` also makes typing check what arrived:
 With no delay, the first key is sent alone and waited for (a React Native field can re-render as it takes its first character, and keys arriving meanwhile come out of order), the rest goes at once, as key events at 100 a second, and the field is read back once it holds still:
 
 - A field that moves the focus on by itself (one box per digit) gets the rest a key at a time, following the focus, and the fields are read back together, as with a typing delay. If the app moves the focus only while the rest arrives (it is slow to), the field shows the keys short: once the focus has moved, the text is typed again that way, emptying each field it reaches.
-- If the field was empty and still has the focus, and its keys came out of order, or fewer than half are missing and what it shows is not the start of the text, it is emptied and typed again, then read back: first as a typing delay types (the first key alone, then the rest), then, if that comes out wrong too, a key at a time, each waited for. The action fails if the text still does not go in. A field that ends up exactly as it did the first time (it filters out a character it does not take) is left as it is.
+- If the field still has the focus, and its keys came out of order, or fewer than half are missing and what it shows is not the start of the text, it is emptied and typed again (a field that held text gets that text back, followed by the typed text), then read back: first as a typing delay types (the first key alone, then the rest), then, if that comes out wrong too, a key at a time, each waited for. The action fails if the text still does not go in. A field that ends up exactly as it did the first time (it filters out a character it does not take) is left as it is.
 - A field still changing when the action's timeout runs out (a slow app catching up on the keys) fails the action.
 - Anything else the field shows is left as it is. A field can format, filter or limit what is typed (an input mask, a digits-only filter, `maxLength`: a field showing the start of the text stopped taking keys), the app can remove the field or move the focus away from the text fields, and a read-back cannot tell those from lost keys.
 - Secure fields, `device.inputText()` and text with a control character (a tab, a newline) are not read back.
