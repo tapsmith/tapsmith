@@ -1120,10 +1120,18 @@ export async function openDeviceSession(
     // only once the install has gone through. Only with an APK to install
     // from (`earlyApk`): without one (a missing build, or a package-only
     // config whose app may be absent) the check refuses before any agent
-    // work, as it always has.
+    // work, as it always has. And only when the device already has the app:
+    // a fresh install gives the app a new Linux uid, and with the agent
+    // starting alongside it (it installs its own packages when they are
+    // missing or changed) which uid each gets would depend on timing. A
+    // saved app state (`appState`) holds files owned by the app's uid, so a
+    // fresh install keeps the old order — the app first, then the agent —
+    // and gets the uid it always got. A reinstall (`install -r`) keeps the
+    // uid.
+    const installedBefore = installReads ? (await installReads.comparison).installed === true : false;
     let earlyArtifacts: { artifacts: AgentArtifacts } | { error: unknown } | undefined;
     let earlyAgent: Promise<{ appLaunchedFresh: boolean }> | undefined;
-    if (earlyApk) {
+    if (earlyApk && installedBefore) {
       timeline.phase('artifacts');
       earlyArtifacts = await resolveArtifacts().then((artifacts) => ({ artifacts }), (error: unknown) => ({ error }));
       if ('artifacts' in earlyArtifacts) {

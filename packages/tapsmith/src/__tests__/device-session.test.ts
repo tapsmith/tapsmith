@@ -1004,6 +1004,30 @@ describe('openDeviceSession phases (the sequential CLI\'s step rows)', () => {
       expect(seen.map(([p, st]) => `${p} ${st}`)).toEqual(['install start', 'install complete', 'agent start', 'agent fail']);
     });
 
+    it('installs an app the device does not have before the agent starts, so its uid does not depend on timing', async () => {
+      const order: string[] = [];
+      // Not installed: both the read during the selection and the check after it.
+      emulatorMocks.isPackageInstalled.mockReturnValue(false);
+      const Device = await mockedDevice();
+      Device.mockImplementationOnce(function (this: unknown, ...args: unknown[]) {
+        const device = (Device.getMockImplementation() as (...a: unknown[]) => MockDevice).apply(this, args);
+        const start = device._startAgent;
+        device._startAgent = vi.fn(async (...a: unknown[]) => { order.push('agent start'); return start(...a); });
+        const install = device.installApk;
+        device.installApk = vi.fn(async (...a: unknown[]) => { order.push('app install'); return install(...a); });
+        return device;
+      });
+      try {
+        const phases = await sessionPhases(() => openDeviceSession(
+          androidSpec, makeConfig(), { claimSession: SESSION, startNetworkProxy: false, label: 'Device' },
+        ));
+        expect(order).toEqual(['app install', 'agent start']);
+        expect(phases).toEqual(['connect', 'claim', 'select', 'wake', 'install', 'artifacts', 'clear', 'agent', 'launch']);
+      } finally {
+        emulatorMocks.isPackageInstalled.mockImplementation((_s, _p) => mocks.installed);
+      }
+    });
+
     it('starts the agent only after the install on an emulator this run just booted', async () => {
       const order: string[] = [];
       emulatorMocks.isPackageInstalled.mockImplementationOnce(() => { order.push('install check'); return true; });
