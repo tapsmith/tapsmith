@@ -13,7 +13,8 @@ import { useTapsmithResetEpoch } from "@tapsmith/react-native"
 // - "Quantity input": holds "1" and selects it as it takes the focus, so the
 //   first key typed replaces it with the same character, in "quantity=<value>".
 const PREFILLED = "someone.with.a.long.address+tag@example-domain.co.uk"
-const PREFILLED_NOTES = "line one is here\nline two is a bit longer than one\nline three ends it all now"
+const PREFILLED_NOTES =
+  "line one is here\nline two is a bit longer than one\nline three ends it all now"
 const PREFILLED_DIGITS = "4000123456789010400012345678901040001234567890"
 const QUANTITY = "1"
 
