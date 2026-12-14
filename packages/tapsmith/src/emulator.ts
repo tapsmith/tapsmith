@@ -571,6 +571,9 @@ export async function compareInstalledApk(
   // Exits 0 whatever pm said, so a failed adb is the only failed call.
   const script = `out=$(pm path ${packageName} 2>&1); s=$?; echo "${PM_EXIT_MARKER}$s"; echo "$out";`
     + ` p=$(echo "$out" | sed -n 's/^package://p' | head -n 1); [ -n "$p" ] && md5sum "$p"; exit 0`;
+  // The local build is hashed while the device hashes its copy.
+  const localMd5 = fs.promises.readFile(apkPath)
+    .then((bytes) => createHash('md5').update(bytes).digest('hex'), () => undefined);
   let stdout: string;
   try {
     ({ stdout } = await exec('adb', ['-s', serial, 'shell', script], { timeout: 30_000 }));
@@ -587,13 +590,9 @@ export async function compareInstalledApk(
     return { installed: pmExit === 1 && pmOutput === '' ? false : undefined, matches: undefined };
   }
   const remote = lines.find((l) => /^[0-9a-f]{32}\s/.test(l) && l.endsWith(devicePath))?.split(/\s+/)[0];
-  if (!remote) return { installed: true, matches: undefined };
-  try {
-    const local = createHash('md5').update(await fs.promises.readFile(apkPath)).digest('hex');
-    return { installed: true, matches: remote === local };
-  } catch {
-    return { installed: true, matches: undefined };
-  }
+  const local = await localMd5;
+  if (!remote || !local) return { installed: true, matches: undefined };
+  return { installed: true, matches: remote === local };
 }
 
 /**

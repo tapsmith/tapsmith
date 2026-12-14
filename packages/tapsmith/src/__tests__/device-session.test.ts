@@ -332,7 +332,7 @@ describe('openDeviceSession', () => {
   describe('Android app launch alongside the agent start', () => {
     const spec = { name: 'device-1', serial: 'emulator-5554', daemonAddress: 'localhost:50052' };
 
-    it('starts the agent, then checks the install and clears and starts the launch while it starts (PILOT-1642)', async () => {
+    it('reads the installed app while selecting, then starts the agent and clears and starts the launch while it starts (PILOT-1642)', async () => {
       const order: string[] = [];
       let finishLaunch!: (ok: boolean) => void;
       let launchStarted!: () => void;
@@ -369,7 +369,7 @@ describe('openDeviceSession', () => {
 
       await openDeviceSession(spec, makeConfig(), { claimSession: SESSION, startNetworkProxy: false, label: 'Device' });
 
-      expect(order).toEqual(['agent start', 'install check', 'early launch', 'agent up', 'launch']);
+      expect(order).toEqual(['install check', 'agent start', 'early launch', 'agent up', 'launch']);
       expect(mocks.preflight.startAndroidLaunchEarly).toHaveBeenCalledWith(
         expect.objectContaining({ deviceSerial: 'emulator-5554' }), { freshInstall: false },
       );
@@ -952,6 +952,37 @@ describe('openDeviceSession phases (the sequential CLI\'s step rows)', () => {
       } finally {
         process.off('unhandledRejection', onUnhandled);
       }
+    });
+
+    it('reads the installed app while the device is being selected', async () => {
+      const order: string[] = [];
+      emulatorMocks.isPackageInstalled.mockImplementationOnce(() => { order.push('install read'); return true; });
+      const Device = await mockedDevice();
+      Device.mockImplementationOnce(function (this: unknown, ...args: unknown[]) {
+        const device = (Device.getMockImplementation() as (...a: unknown[]) => MockDevice).apply(this, args);
+        const select = device.setDevice;
+        device.setDevice = vi.fn(async (...a: unknown[]) => {
+          order.push('select start');
+          // The daemon's selection (the CA install) takes a while.
+          await new Promise((r) => setTimeout(r, 20));
+          order.push('select end');
+          return select(...a);
+        });
+        return device;
+      });
+      await openDeviceSession(androidSpec, makeConfig(), { claimSession: SESSION, startNetworkProxy: false, label: 'Device' });
+      expect(order).toEqual(['select start', 'install read', 'select end']);
+    });
+
+    it('asks again, after the selection, when the read made during it got no answer', async () => {
+      const { compareInstalledApk } = await import('../emulator.js');
+      // adbd restarting under the read (the selection's adb root).
+      vi.mocked(compareInstalledApk).mockResolvedValueOnce({ installed: undefined, matches: undefined });
+      const calls = vi.mocked(compareInstalledApk).mock.calls.length;
+      await openDeviceSession(androidSpec, makeConfig(), { claimSession: SESSION, startNetworkProxy: false, label: 'Device' });
+      expect(vi.mocked(compareInstalledApk).mock.calls.length - calls).toBe(2);
+      // The second read's answer (installed, matching) stands: no install.
+      expect(mocks.devices[0].installApk).not.toHaveBeenCalled();
     });
 
     it('reports an agent failure at the agent step, once the install step is done', async () => {

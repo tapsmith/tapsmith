@@ -17,7 +17,7 @@ import { TapsmithGrpcClient } from './grpc-client.js';
 import { Device } from './device.js';
 import { deviceGroupSize, type TapsmithConfig } from './config.js';
 import { isNetworkTracingEnabled, networkHostsForPac, networkPassthroughHosts, resolveTraceConfig } from './trace/types.js';
-import { compareInstalledApk, packageInstallState, waitForPackageIndexed } from './emulator.js';
+import { compareInstalledApk, packageInstallState, waitForPackageIndexed, type InstalledApkComparison } from './emulator.js';
 import { installApp, installAppAsync, installedAppMatches, isAppInstalled, probeSimulatorHealth, rebootSimulator } from './ios-simulator.js';
 import { findAgentApk, findAgentTestApk, missingAndroidAgentError } from './agent-resolve.js';
 import {
@@ -461,6 +461,8 @@ async function installAppUnderTest(
     appInstalledFresh?: boolean
     onProgress?: (m: string) => void
     onPhase?: OpenDeviceSessionOptions['onPhase']
+    /** Android: the device reads of this check, already started ({@link startAndroidInstallReads}). */
+    reads?: AndroidInstallReads
   },
 ): Promise<InstallOutcome> {
   const progress = opts.onProgress ?? (() => {});
@@ -507,9 +509,13 @@ async function installAppUnderTest(
     }
     const resolvedApk = artifact;
     phase('install', 'start', `checking ${path.basename(resolvedApk)}`);
-    // One adb shell, and asynchronous: on Android this runs while the agent
-    // starts, whose RPC a blocking call would hold back (PILOT-1642).
-    const found = config.package ? await compareInstalledApk(serial, config.package, resolvedApk) : undefined;
+    // One adb shell, and asynchronous: on Android this runs while the device
+    // is selected and the agent starts, whose RPCs a blocking call would hold
+    // back (PILOT-1642). A read made during the selection that could not get
+    // an answer is asked again now: the selection's CA install restarts
+    // adbd once per boot on a rootable image that is not root yet.
+    let found = opts.reads ? await opts.reads.comparison : undefined;
+    if (found?.installed === undefined && config.package) found = await compareInstalledApk(serial, config.package, resolvedApk);
     const wasInstalled = found?.installed === true;
     // A rebuilt APK must replace the installed one; a freshly-launched AVD
     // snapshot may hold a stale build *with* data, so it is always reinstalled.
@@ -680,6 +686,36 @@ function simulatorContainerOf(token: string | undefined, bundleId: string, artif
  * so the session's first check compares it in full once (unless the copy
  * cannot be compared at all, see below).
  */
+function readBuildStamps(config: TapsmithConfig, serial: string, artifact: string): Promise<[string | undefined, string | undefined]> {
+  return Promise.all([localBuildStamp(artifact), installedBuildStamp(config, serial, artifact).catch(() => undefined)]);
+}
+
+/**
+ * The Android install check's device reads, started before the check itself
+ * (PILOT-1642): the build stamps, then the comparison of the installed APK
+ * with the local build. Neither promise rejects.
+ */
+interface AndroidInstallReads {
+  stamps: Promise<[string | undefined, string | undefined]>
+  comparison: Promise<InstalledApkComparison>
+}
+
+/**
+ * Starts the reads of the Android install check, so they run while the
+ * daemon selects the device (about 0.25 s, mostly the CA install) instead of
+ * after it. Only reads: whatever they find, the check itself decides and
+ * installs, as it always has. The stamps are read before the comparison
+ * starts, as {@link checkInstallAndRemember} reads them.
+ */
+function startAndroidInstallReads(config: TapsmithConfig, serial: string, apk: string): AndroidInstallReads {
+  const stamps = readBuildStamps(config, serial, apk).catch((): [undefined, undefined] => [undefined, undefined]);
+  const pkg = config.package;
+  const comparison = stamps.then(() => (pkg
+    ? compareInstalledApk(serial, pkg, apk)
+    : { installed: undefined, matches: undefined }));
+  return { stamps, comparison };
+}
+
 /** The config's APK, when it names one that exists; never throws (the install check reports a missing one). */
 function apkToInstallFrom(config: TapsmithConfig): string | undefined {
   if (!config.package) return undefined;
@@ -707,9 +743,9 @@ async function checkInstallAndRemember(
   // Both stamps are read before the comparison starts (together, so the
   // tree walk and the device query overlap): one read during it could see a
   // rebuild, or another tool's install, that the comparison never saw.
-  const [localBefore, installedBefore] = artifact
-    ? await Promise.all([localBuildStamp(artifact), installedBuildStamp(config, serial, artifact).catch(() => undefined)])
-    : [undefined, undefined];
+  const [localBefore, installedBefore] = opts.reads
+    ? await opts.reads.stamps
+    : artifact ? await readBuildStamps(config, serial, artifact) : [undefined, undefined];
   const install = await installAppUnderTest(config, device, serial, opts);
   if (artifact && !install.installed) {
     const verified = verifiedBuildToken(config, artifact, localBefore, installedBefore);
@@ -953,6 +989,12 @@ export async function openDeviceSession(
     progress(`claiming device ${spec.serial}`);
     await claimForSession(client, spec, opts.claimSession);
     claimed = true;
+    // Android with an APK to install from: the install check's device reads
+    // start now and run while the device is selected, and the agent starts
+    // ahead of the check (below). Not when adopting, nor on an emulator this
+    // run just booted, which gets the whole sequence one step at a time.
+    const earlyApk = config.platform !== 'ios' && !opts.adopt && !opts.freshDevice ? apkToInstallFrom(config) : undefined;
+    const installReads = earlyApk ? startAndroidInstallReads(config, spec.serial, earlyApk) : undefined;
     timeline.phase('select');
     progress(`selecting device ${spec.serial}`);
     if (opts.refreshDeviceList) await device.listDevices();
@@ -1073,13 +1115,12 @@ export async function openDeviceSession(
     // them. Everything is still awaited, and reported, in the usual order:
     // an install failure before an agent failure, and the agent's failure
     // only once the install has gone through. Only with an APK to install
-    // from: without one (a missing build, or a package-only config whose app
-    // may be absent) the check refuses before any agent work, as it always
-    // has. Not on an emulator this run just booted, which gets the whole
-    // sequence one step at a time.
+    // from (`earlyApk`): without one (a missing build, or a package-only
+    // config whose app may be absent) the check refuses before any agent
+    // work, as it always has.
     let earlyArtifacts: { artifacts: AgentArtifacts } | { error: unknown } | undefined;
     let earlyAgent: Promise<{ appLaunchedFresh: boolean }> | undefined;
-    if (!isIos && !opts.freshDevice && apkToInstallFrom(config)) {
+    if (earlyApk) {
       timeline.phase('artifacts');
       earlyArtifacts = await resolveArtifacts().then((artifacts) => ({ artifacts }), (error: unknown) => ({ error }));
       if ('artifacts' in earlyArtifacts) {
@@ -1099,6 +1140,7 @@ export async function openDeviceSession(
       appInstalledFresh: opts.appInstalledFresh,
       onProgress: progress,
       onPhase: phase,
+      ...(installReads ? { reads: installReads } : {}),
     });
     let artifacts: AgentArtifacts;
     if (earlyArtifacts) {
