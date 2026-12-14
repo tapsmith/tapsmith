@@ -91,6 +91,7 @@ import {
   type LaunchStepId,
 } from './launch-progress.js';
 import { killAgentRunnersForSimulators } from './ios-simulator.js';
+import { PhaseTimeline, timingLog } from './timing-log.js';
 
 // ─── ANSI helpers ───
 
@@ -684,6 +685,10 @@ async function setupSequentialDeviceClaimed(
   deviceGroup?: DeviceGroupEntry[],
 ): Promise<SequentialDeviceState> {
   progress?.start('primary-device');
+  // The sequential setup's steps, as `scope=setup` lines in the timing log
+  // (the session's own steps follow as `scope=session`).
+  const timeline = new PhaseTimeline('setup', `platform=${cfg.platform}`);
+  timeline.phase('target');
   const target = await ensureSequentialTargetDevice(cfg, progress);
   const launchedEmulators = target.launched;
 
@@ -712,7 +717,9 @@ async function setupSequentialDeviceClaimed(
     await checkDeviceHealth(deviceSerial, progress);
   }
 
+  timeline.phase('daemon');
   const { client, address: daemonAddress } = await ensureDaemonRunning(cfg.daemonAddress, cfg.daemonBin, cfg.platform, progress);
+  timeline.phase('preflight');
   // Workers, the UI server and recovery all read the address from the config.
   cfg.daemonAddress = daemonAddress;
 
@@ -824,6 +831,7 @@ async function setupSequentialDeviceClaimed(
     progress?.complete('primary-device', detail);
   };
   let session: DeviceSession;
+  timeline.phase('session');
   try {
     session = await openDeviceSession(
       { name: group[0].name, serial: deviceSerial, daemonAddress },
@@ -876,12 +884,14 @@ async function setupSequentialDeviceClaimed(
       },
     );
   } catch (err) {
+    timeline.end('failed');
     if (!primaryCompleted) progress?.fail('primary-device', `failed to set up ${deviceSerial}`);
     // A multi-target run goes on without this target (PILOT-400); don't
     // leave a channel reconnecting to a daemon that is about to be killed.
     try { client.close(); } catch { /* already closed */ }
     throw err;
   }
+  timeline.end();
   completePrimary(selectedLine);
   if (!progress) console.log(dim(`Using device: ${deviceSerial}`));
 
@@ -3158,6 +3168,8 @@ async function runTestCommand(args: TestCommandArgs): Promise<void> {
     const allResults: TestResult[] = [];
     const allSuites: SuiteResult[] = [];
     const setupDuration = Date.now() - sequentialStart;
+    // The summary's "setup", with when it ended since the process started.
+    timingLog(`kind=boot name=setup dur_ms=${setupDuration} at_ms=${Math.round(performance.now())} platform=${config.platform}`);
 
     const screenshotDir =
       config.screenshot !== 'never'

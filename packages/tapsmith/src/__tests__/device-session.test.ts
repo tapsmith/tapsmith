@@ -835,10 +835,33 @@ describe('openDeviceSession phases (the sequential CLI\'s step rows)', () => {
       await open();
       mocks.simAppMatches = true;
       await open();
-      const lines = fs.readFileSync(log, 'utf8').trim().split('\n');
+      const all = fs.readFileSync(log, 'utf8').trim().split('\n');
+      const lines = all.filter((l) => l.includes(' name=app_install '));
       expect(lines).toHaveLength(2);
       expect(lines[0]).toMatch(/^\[TIMING\] pid=\d+ kind=boot name=app_install dur_ms=\d+ result=reinstalled check_ms=\d+ platform=ios$/);
       expect(lines[1]).toMatch(/ result=matching check_ms=\d+ platform=ios$/);
+    } finally {
+      if (saved === undefined) delete process.env.TAPSMITH_TIMING_LOG;
+      else process.env.TAPSMITH_TIMING_LOG = saved;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('times each step of the open as scope=session phase lines (PILOT-1640)', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tapsmith-timing-'));
+    const log = path.join(dir, 'timing.log');
+    const saved = process.env.TAPSMITH_TIMING_LOG;
+    process.env.TAPSMITH_TIMING_LOG = log;
+    try {
+      await openDeviceSession(
+        { name: 'device-1', serial: 'SIM-1', daemonAddress: 'localhost:50052' },
+        makeConfig({ platform: 'ios', apk: undefined, app: './Build/App.app' }),
+        { claimSession: SESSION, startNetworkProxy: false, label: 'Device' },
+      );
+      const phases = fs.readFileSync(log, 'utf8').trim().split('\n')
+        .filter((l) => l.includes(' name=phase scope=session '))
+        .map((l) => /phase=(\w+)/.exec(l)?.[1]);
+      expect(phases).toEqual(['connect', 'claim', 'select', 'wake', 'install', 'artifacts', 'agent', 'launch']);
     } finally {
       if (saved === undefined) delete process.env.TAPSMITH_TIMING_LOG;
       else process.env.TAPSMITH_TIMING_LOG = saved;
