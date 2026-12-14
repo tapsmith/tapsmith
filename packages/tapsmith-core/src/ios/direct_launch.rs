@@ -48,9 +48,24 @@ pub(crate) const RUNNER_BUNDLE_ID: &str = "dev.tapsmith.agent.xctrunner";
 pub(crate) const RUNNER_INSTALL_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// Whether this start may launch the runner directly: simulators only, and
-/// not when `TAPSMITH_IOS_AGENT_LAUNCH=xcodebuild`.
+/// only when `TAPSMITH_IOS_AGENT_LAUNCH` is unset, empty or `direct` (any
+/// case). `xcodebuild` turns it off; so does any other value, with a
+/// warning, as the setting was most likely meant to turn it off.
 pub(crate) fn enabled(is_physical: bool, launch_mode: Option<&str>) -> bool {
-    !is_physical && launch_mode.map(str::trim) != Some("xcodebuild")
+    if is_physical {
+        return false;
+    }
+    let mode = launch_mode.map(str::trim).unwrap_or_default();
+    if mode.is_empty() || mode.eq_ignore_ascii_case("direct") {
+        return true;
+    }
+    if !mode.eq_ignore_ascii_case("xcodebuild") {
+        tracing::warn!(
+            value = mode,
+            "{LAUNCH_MODE_ENV} is neither `direct` nor `xcodebuild`; starting the iOS agent through xcodebuild"
+        );
+    }
+    false
 }
 
 /// What a direct launch runs: the runner app and the environment it gets.
@@ -383,6 +398,11 @@ mod tests {
         assert!(enabled(false, Some("direct")));
         assert!(!enabled(false, Some("xcodebuild")));
         assert!(!enabled(false, Some(" xcodebuild ")));
+        assert!(!enabled(false, Some("XCODEBUILD")));
+        assert!(enabled(false, Some("Direct")));
+        assert!(enabled(false, Some("")));
+        // Anything else was most likely meant to turn it off.
+        assert!(!enabled(false, Some("off")));
         assert!(!enabled(true, None));
     }
 

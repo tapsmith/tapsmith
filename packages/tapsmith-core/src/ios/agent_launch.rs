@@ -390,7 +390,7 @@ async fn start_agent_impl(
 
     info!(
         udid,
-        xctestrun_path, agent_port, is_physical, "Starting iOS agent via xcodebuild"
+        xctestrun_path, agent_port, is_physical, "Starting iOS agent"
     );
 
     // Patch the xctestrun file to inject target bundle ID and env vars.
@@ -736,7 +736,7 @@ async fn start_agent_impl(
                     warn!(
                         udid,
                         %status,
-                        "{host} exited before the iOS agent became ready; relaunching once.{}",
+                        "{host} exited before the iOS agent became ready; relaunching it through xcodebuild.{}",
                         agent_tail_blocks(host, &out_lines, &err_lines)
                     );
                     kill_existing_agents_on(udid).await;
