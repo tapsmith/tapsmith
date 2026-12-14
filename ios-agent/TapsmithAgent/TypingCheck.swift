@@ -456,6 +456,74 @@ enum TypingCheck {
         return pattern.stringByReplacingMatches(in: marked, range: range, withTemplate: "$1\u{200B}$2")
     }
 
+    // ─── The caret (PILOT-1653) ───
+    //
+    // type() appends to what a field holds. A focusing tap puts the caret
+    // where it lands, which in a value wider than the field (or a multi-line
+    // one) is mid-text, so before typing into a field that holds text the
+    // agent reads where the caret is (the focused input's selected text
+    // range) and, unless it is at the end, moves it there with ⌘↓ and reads
+    // it again. A field whose whole value is selected (select-on-focus) keeps
+    // the selection: typing replaces it, as for a user.
+
+    /// Where the caret is in a field showing `shown`, from its selected text
+    /// range (UTF-16 units, as UIKit counts them).
+    enum CaretPlace: Equatable {
+        /// The field holds nothing: the caret can only be at the end.
+        case empty
+        /// No selection, after the last character.
+        case atEnd
+        /// The whole value is selected: typing replaces it.
+        case wholeSelected
+        /// Anywhere else, a partial selection included: moved to the end
+        /// before typing.
+        case elsewhere
+    }
+
+    static func caretPlace(shown: String, selection: NSRange) -> CaretPlace {
+        let length = (shown as NSString).length
+        if length == 0 { return .empty }
+        if selection.location == length && selection.length == 0 { return .atEnd }
+        if selection.location == 0 && selection.length == length { return .wholeSelected }
+        return .elsewhere
+    }
+
+    /// The selected text range as XCTest's accessibility client returns it:
+    /// a string such as "{40, 0}" (or an NSValue holding a range). Nil for
+    /// anything else, never a guess.
+    static func selectedRange(from value: Any?) -> NSRange? {
+        if let value = value as? NSValue, !(value is NSNumber) {
+            let range = value.rangeValue
+            return range.location == NSNotFound ? nil : range
+        }
+        guard let text = value as? String,
+              let regex = try? NSRegularExpression(pattern: #"^\{\s*(\d+)\s*,\s*(\d+)\s*\}$"#),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let locationRange = Range(match.range(at: 1), in: text),
+              let lengthRange = Range(match.range(at: 2), in: text),
+              let location = Int(text[locationRange]), let length = Int(text[lengthRange])
+        else { return nil }
+        return NSRange(location: location, length: length)
+    }
+
+    /// The text input with keyboard focus, as moving its caret reads it: where
+    /// it is, what it shows, and its selected text range (nil when it does not
+    /// report one).
+    struct FocusedCaret: Equatable {
+        var frame: CGRect
+        var shown: String
+        var selection: NSRange?
+    }
+
+    /// How long the focused input's caret is read for before it is taken as
+    /// one the input does not report.
+    static let caretReadWait: TimeInterval = 0.5
+    /// How long the caret may take to show at the end after ⌘↓.
+    static let caretMoveWait: TimeInterval = 1.0
+    /// Times ⌘↓ is sent before typing fails. Sending it again is safe: a
+    /// caret already at the end stays there.
+    static let caretMoveTries = 2
+
     /// How the field's content is described in an error: a secure field's
     /// only by its length.
     static func describe(_ value: String, secure: Bool) -> String {

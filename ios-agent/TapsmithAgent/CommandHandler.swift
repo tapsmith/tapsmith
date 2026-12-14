@@ -2096,6 +2096,77 @@ class CommandHandler {
         }
     }
 
+    /// Before typing into a field that holds text, put the caret after its
+    /// last character (PILOT-1653): `type()` appends, but a focusing tap puts
+    /// the caret where it lands, mid-text in a value wider than the tap's
+    /// distance from the field's end (or in a multi-line one). The focused
+    /// input's caret is read (`liveFocusedInputCaret`); unless it is at the
+    /// end, or the whole value is selected (a select-on-focus field: typing
+    /// replaces it, as for a user), ⌘↓ moves it to the end of the text, and
+    /// it is read again until it shows there. ⌘↓ may be sent again (a caret
+    /// at the end stays there). A caret that never shows at the end fails
+    /// the action before anything is typed: typing there would put the text
+    /// in the middle of the field's value.
+    ///
+    /// A focused input that reports no selection gets ⌘↓ unchecked, and
+    /// typing goes on as before. When no text input reports the keyboard
+    /// focus (a focus taken on the keyboard's evidence alone), nothing is
+    /// sent: ⌘↓ to whatever has it could scroll a view to its end.
+    private func moveCaretToEndForTyping() throws {
+        let endKey = XCUIKeyboardKey.downArrow.rawValue
+        // One read can miss (a snapshot taken mid-animation): read again for
+        // a moment before taking the caret as unreported.
+        var read = snapshotFinder.liveFocusedInputCaret()
+        let readBy = Date(timeIntervalSinceNow: TypingCheck.caretReadWait)
+        while read?.selection == nil, Date() < readBy {
+            Thread.sleep(forTimeInterval: 0.05)
+            read = snapshotFinder.liveFocusedInputCaret()
+        }
+        guard let start = read else {
+            NSLog("[typeText] no text input reports the keyboard focus: the caret is left where it is")
+            return
+        }
+        guard let selection = start.selection else {
+            NSLog("[typeText] the focused input reports no caret: moving it to the end unchecked")
+            _ = EventSynthesizer.keyPress(key: endKey, modifiers: .command)
+            return
+        }
+        switch TypingCheck.caretPlace(shown: start.shown, selection: selection) {
+        case .empty, .atEnd, .wholeSelected:
+            return
+        case .elsewhere:
+            break
+        }
+        let length = (start.shown as NSString).length
+        var last = selection
+        for attempt in 1...TypingCheck.caretMoveTries {
+            NSLog("[typeText] the caret is at \(last.location) of \(length) character(s)\(last.length > 0 ? " with \(last.length) selected" : ""): moving it to the end (try \(attempt))")
+            _ = EventSynthesizer.keyPress(key: endKey, modifiers: .command)
+            let deadline = Date(timeIntervalSinceNow: TypingCheck.caretMoveWait)
+            repeat {
+                // The same input, read again: one the focus moved to is not
+                // the field being typed into.
+                if let now = snapshotFinder.liveFocusedInputCaret(), let range = now.selection,
+                   TypingCheck.contains([start.frame], now.frame) {
+                    last = range
+                    switch TypingCheck.caretPlace(shown: now.shown, selection: range) {
+                    case .empty, .atEnd, .wholeSelected:
+                        return
+                    case .elsewhere:
+                        break
+                    }
+                }
+                Thread.sleep(forTimeInterval: 0.05)
+            } while Date() < deadline
+        }
+        throw AgentError.actionFailed(
+            "typeText could not move the caret to the end of the field's text, so nothing was typed: " +
+                "after ⌘↓ (\(TypingCheck.caretMoveTries) tries) it is still at character \(last.location) of \(length)" +
+                (last.length > 0 ? " with \(last.length) selected" : "") +
+                ". Typing there would put the text in the middle of the field's value; use clearAndType() to replace it"
+        )
+    }
+
     /// Type `text` with a typing delay, checking that it arrives
     /// (PILOT-1012; the rules are in `TypingCheck`). The first key goes
     /// alone and is waited for: a field just focused can drop keys while the
@@ -2500,15 +2571,21 @@ class CommandHandler {
     /// cannot be read is left to the read-back after the rest, but a key
     /// that could not be synthesized at all fails the command.
     /// The field as read once the key showed; nil when it could not be read.
+    /// What the field held before the key: `before`, or nothing when the key
+    /// replaced it (its text was selected).
     @discardableResult
-    private func typeLenientFirstKey(_ key: String, selectorParams: [String: Any]) throws -> ElementInfo? {
+    private func typeLenientFirstKey(
+        _ key: String, before: String = "", selectorParams: [String: Any]
+    ) throws -> (field: ElementInfo?, before: String) {
         do {
-            return try typeFirstKey(key, before: "", secure: false, selectorParams: selectorParams, lenient: true).field
+            let (field, base) = try typeFirstKey(key, before: before, secure: false, selectorParams: selectorParams,
+                                                 lenient: true)
+            return (field, base)
         } catch let error as AgentError where error.message == Self.firstKeyNotSynthesized.message {
             throw error
         } catch {
             // Unreadable field: judged by the read-back.
-            return nil
+            return (nil, before)
         }
     }
 
@@ -2626,6 +2703,11 @@ class CommandHandler {
                 // The type alone names the cause without echoing a cover's
                 // label (which could contain anything).
                 throw AgentError.actionFailed("typeText could not refocus the field to type into it (\(error.type))")
+            }
+            // The refocusing tap put the caret where it landed: the key goes
+            // after the field's text, or not at all (PILOT-1653).
+            if !before.isEmpty {
+                try moveCaretToEndForTyping()
             }
         }
         throw AgentError.actionFailed(
@@ -3318,6 +3400,12 @@ class CommandHandler {
                     case nil:
                         break
                     }
+                    // A field that holds text gets the typed text after it
+                    // (PILOT-1653). An empty one has nowhere else for the
+                    // caret to be: no read, nothing sent.
+                    if !(element.text ?? "").isEmpty {
+                        try moveCaretToEndForTyping()
+                    }
                 }
                 if delayMs > 0 {
                     let focused = isFocusedOnlySelector ? element : try resolveElement(selectorParams)
@@ -3327,24 +3415,32 @@ class CommandHandler {
                         initialElement: focused,
                         delayMs: delayMs
                     )
-                } else if TypingCheck.repairsInto(element.className), (element.text ?? "").isEmpty,
+                } else if TypingCheck.repairsInto(element.className),
                           TypingCheck.repairs(text), let first = text.first {
-                    // Read back, and repaired: only a text input that was
-                    // empty (one that held text may have replaced it as it
-                    // took the focus, select- or clear-on-focus, which reads
-                    // the same as keys lost). The first key goes alone and
+                    // Read back, and repaired. A field that holds text is
+                    // read again now it has the focus (a clear-on-focus field
+                    // has emptied), with the caret at its end
+                    // (`moveCaretToEndForTyping`), and must end up holding
+                    // that text followed by the typed text (PILOT-1653).
+                    // The first key goes alone and
                     // is waited for (PILOT-1545): a React Native field
                     // re-renders as it takes its first character, and keys
                     // arriving meanwhile came out of order ("E2E Char …" as
                     // "EE Char …2"). The rest goes as one burst of key
                     // events (PILOT-1641), as a typing delay sends it.
+                    let held = (element.text ?? "").isEmpty ? "" : try resolveElement(selectorParams).text ?? ""
                     do {
                         // A field that cannot be read now is judged by the
-                        // read-back after the rest, as it was before.
-                        let field = try typeLenientFirstKey(String(first), selectorParams: selectorParams)
+                        // read-back after the rest, as it was before. A key
+                        // that replaced the field's selected text (a
+                        // select-on-focus field) leaves nothing before the
+                        // typed text.
+                        let (field, before) = try typeLenientFirstKey(String(first), before: held,
+                                                                      selectorParams: selectorParams)
+                        let expected = before + text
                         let rest = String(text.dropFirst())
                         if rest.isEmpty {
-                            try repairDroppedKeys(text, selectorParams: selectorParams)
+                            try repairDroppedKeys(expected, selectorParams: selectorParams)
                         } else if field != nil, let current = try? resolveElement(selectorParams),
                                   !current.className.isEmpty, focusMovedOn(from: current) {
                             // A field that moves the focus on by itself (one
@@ -3361,11 +3457,11 @@ class CommandHandler {
                             // apart: the read-back after the burst catches a
                             // focus that moved.
                             NSLog("[typeText] the focus moved on after the first key: typing the rest a key at a time")
-                            try typeFollowingFocus(rest, from: current, before: "", typedBefore: String(first),
+                            try typeFollowingFocus(rest, from: current, before: before, typedBefore: String(first),
                                                    delayMs: 0, lastSentAt: nil)
                         } else {
-                            try sendNoDelayBurst(rest, text: text, selectorParams: selectorParams)
-                            try repairDroppedKeys(text, selectorParams: selectorParams, afterBurst: true)
+                            try sendNoDelayBurst(rest, text: expected, selectorParams: selectorParams)
+                            try repairDroppedKeys(expected, selectorParams: selectorParams, afterBurst: true)
                         }
                     } catch let error as AgentError where TypingCheck.readsAsStale(error.message) {
                         // The field's text, quoted, must not read as a

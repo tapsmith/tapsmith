@@ -388,6 +388,43 @@ do {
                && TypingCheck.firstKeyWait > TypingCheck.keyWait)
 }
 
+// type() appends at the end of what a field holds (PILOT-1653): where the
+// caret is decides whether it is moved there first. A focusing tap puts it
+// where the tap lands, mid-text in a long value. A field whose whole value is
+// selected (select-on-focus) keeps the selection: typing replaces it, as for
+// a user. Ranges count UTF-16 units, as UIKit's do.
+do {
+    func range(_ location: Int, _ length: Int) -> NSRange { NSRange(location: location, length: length) }
+    let long = "someone.with.a.long.address+tag@example-domain.co.uk"
+    expect("an empty field needs no move", TypingCheck.caretPlace(shown: "", selection: range(0, 0)) == .empty)
+    expect("a caret after the text is at the end", TypingCheck.caretPlace(shown: long, selection: range(52, 0)) == .atEnd)
+    expect("a caret mid-text is elsewhere", TypingCheck.caretPlace(shown: long, selection: range(40, 0)) == .elsewhere)
+    expect("a caret at the start is elsewhere", TypingCheck.caretPlace(shown: long, selection: range(0, 0)) == .elsewhere)
+    expect("the whole value selected is kept (typing replaces it)",
+           TypingCheck.caretPlace(shown: "old", selection: range(0, 3)) == .wholeSelected)
+    expect("part of the value selected is elsewhere", TypingCheck.caretPlace(shown: "old", selection: range(1, 2)) == .elsewhere)
+    expect("a selection up to the end, not from the start, is elsewhere",
+           TypingCheck.caretPlace(shown: "old", selection: range(0, 2)) == .elsewhere)
+    expect("a range past the value is elsewhere (it cannot be confirmed at the end)",
+           TypingCheck.caretPlace(shown: "old", selection: range(5, 0)) == .elsewhere)
+    // "café 😀 ok": é is one UTF-16 unit, 😀 two, so the end is 10, not 9.
+    expect("the end counts UTF-16 units (an emoji is two)",
+           TypingCheck.caretPlace(shown: "café 😀 ok", selection: range(10, 0)) == .atEnd)
+    expect("a caret before the emoji's second unit is elsewhere",
+           TypingCheck.caretPlace(shown: "café 😀 ok", selection: range(9, 0)) == .elsewhere)
+    expect("a multi-line value's end is after its last line",
+           TypingCheck.caretPlace(shown: "one\ntwo", selection: range(7, 0)) == .atEnd)
+
+    expect("a range reads from AX's string form", TypingCheck.selectedRange(from: "{40, 0}") == range(40, 0))
+    expect("a selection reads from AX's string form", TypingCheck.selectedRange(from: "{0, 3}") == range(0, 3))
+    expect("a range reads from an NSValue", TypingCheck.selectedRange(from: NSValue(range: range(7, 2))) == range(7, 2))
+    expect("nothing reads as no range", TypingCheck.selectedRange(from: nil) == nil)
+    expect("an empty string reads as no range", TypingCheck.selectedRange(from: "") == nil)
+    expect("a string that is not a range reads as no range", TypingCheck.selectedRange(from: "Email") == nil)
+    expect("a number reads as no range", TypingCheck.selectedRange(from: NSNumber(value: 3)) == nil)
+    expect("NSNotFound reads as no range", TypingCheck.selectedRange(from: NSValue(range: range(NSNotFound, 0))) == nil)
+}
+
 if failures > 0 {
     print("\(failures) failure(s)")
     exit(1)
