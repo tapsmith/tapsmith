@@ -123,7 +123,8 @@ enum TypingCheck {
     /// catches up on a long text for as long as the text is long; without
     /// one, `keyByKeyBudget`.
     static func settleDeadline(now: Date, readDeadline: Date?) -> Date {
-        deadline(now: now, budget: keyByKeyBudget, readDeadline: readDeadline)
+        guard let readDeadline else { return now.addingTimeInterval(keyByKeyBudget) }
+        return readDeadline.addingTimeInterval(-readDeadlineMargin)
     }
 
     /// The most keys one burst of key events carries with no typing delay
@@ -373,6 +374,19 @@ enum TypingCheck {
     static let focusHandOffWait: TimeInterval = 1.0
     /// Times a key that changed nothing is sent again.
     static let keyTries = 3
+
+    /// Typing following the focus: whether a key that changed nothing
+    /// within its wait is sent again. Only one whose send was confirmed (a
+    /// field just focused can drop keys): a send reported failed may still
+    /// play late (its confirmation timed out), and sending it again could
+    /// type it twice, into the next box. Then the command fails, as a first
+    /// key that could not be synthesized does (PILOT-1641).
+    static func resendsFollowingKey(sent: Bool) -> Bool { sent }
+
+    /// Typing following the focus: how long a key may take to show. A send
+    /// reported failed gets the first key's wait, for a record that plays
+    /// late, since it is not sent again.
+    static func followingKeyWait(sent: Bool) -> TimeInterval { sent ? keyWait : firstKeyWait }
 
     /// Times the text is typed again before the action fails.
     static let retypeTries = 2

@@ -2520,8 +2520,16 @@ class CommandHandler {
     /// fails, as it always did when the input could not be synthesized,
     /// unless the field shows the whole text once it holds still.
     private func sendNoDelayBurst(_ rest: String, text: String, selectorParams: [String: Any]) throws {
-        for burst in TypingCheck.bursts(rest)
-        where !EventSynthesizer.typeKeys(burst, charactersPerSecond: TypingCheck.maxCharactersPerSecond) {
+        var unsent = rest.count
+        for burst in TypingCheck.bursts(rest) {
+            // No burst once the daemon has stopped waiting for the answer:
+            // a caller that took the timeout as nothing typed could type the
+            // text again.
+            guard TypingCheck.hasTimeLeft(now: Date(), readDeadline: commandReadDeadline) else {
+                throw AgentError.actionFailed("typeText ran out of time typing with no delay, with \(unsent) key(s) still to type")
+            }
+            unsent -= burst.count
+            if EventSynthesizer.typeKeys(burst, charactersPerSecond: TypingCheck.maxCharactersPerSecond) { continue }
             NSLog("[typeText] a burst of \(burst.count) key(s) could not be synthesized")
             guard try readBackUntilStill(text, selectorParams: selectorParams, afterBurst: true) == text else {
                 throw AgentError.actionFailed("typeText failed to synthesize input")
@@ -2650,7 +2658,10 @@ class CommandHandler {
     /// sent while the focus moves are lost), then waited for until the
     /// focused input shows a change or the focus moves on. A key that changed
     /// nothing is sent again (a field just focused can drop keys for a
-    /// while). A key that changed the input it went to is given the moment
+    /// while), unless its send reported failure: that one may still play, so
+    /// the action fails instead (`TypingCheck.resendsFollowingKey`). Stops,
+    /// failing the action, when the command's read deadline comes close.
+    /// A key that changed the input it went to is given the moment
     /// the app takes to move the focus on (a React Native field moves it from
     /// its JavaScript change handler, after the value shows), so the next key
     /// is not sent to the input being left. Each input the focus reaches is
@@ -2671,9 +2682,21 @@ class CommandHandler {
         var lastSentAt = lastSentAt
         // The inputs emptied (or found empty) so far, when `clearing`.
         var cleared: [CGRect] = []
+        // Keys must not go on arriving after the daemon has stopped waiting
+        // for the answer: a caller that took the timeout as nothing typed
+        // could type the text again.
+        func checkTimeLeft() throws {
+            guard TypingCheck.hasTimeLeft(now: Date(), readDeadline: commandReadDeadline) else {
+                throw AgentError.actionFailed(
+                    "typeText ran out of time typing a key at a time while the focus moved on by itself, " +
+                        "with \(keys.count - typedKeys) key(s) still to type"
+                )
+            }
+        }
         for key in keys {
             // The delay first, so the focus is read just before the key goes.
             Thread.sleep(forTimeInterval: TypingCheck.waitBeforeKey(lastSentAt: lastSentAt, delayMs: delayMs, now: Date()))
+            try checkTimeLeft()
             var at = now()
             let stillBy = Date(timeIntervalSinceNow: TypingCheck.focusStillWait)
             while Date() < stillBy {
@@ -2723,16 +2746,25 @@ class CommandHandler {
                     Thread.sleep(forTimeInterval: TypingCheck.waitBeforeKey(lastSentAt: lastSentAt, delayMs: delayMs, now: Date()))
                     let read = now()
                     if read != focused { after = .some(read); break }
+                    try checkTimeLeft()
                 }
-                _ = EventSynthesizer.typeKeys(String(key), charactersPerSecond: TypingCheck.maxCharactersPerSecond)
+                let sent = EventSynthesizer.typeKeys(String(key), charactersPerSecond: TypingCheck.maxCharactersPerSecond)
+                if !sent { NSLog("[typeText] a key typed following the focus could not be synthesized") }
                 lastSentAt = Date()
-                let keyBy = Date(timeIntervalSinceNow: TypingCheck.keyWait)
+                let keyBy = Date(timeIntervalSinceNow: TypingCheck.followingKeyWait(sent: sent))
                 repeat {
                     let read = now()
                     if read != focused { after = .some(read); break }
                     Thread.sleep(forTimeInterval: 0.01)
                 } while Date() < keyBy
                 if after != nil { break }
+                // A send reported failed may still play: never sent again.
+                guard TypingCheck.resendsFollowingKey(sent: sent) else {
+                    throw AgentError.actionFailed(
+                        "typeText failed to synthesize input while the focus moved on by itself, " +
+                            "with \(keys.count - typedKeys) key(s) still to type"
+                    )
+                }
             }
             guard let after else {
                 throw AgentError.actionFailed(

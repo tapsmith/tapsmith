@@ -357,6 +357,9 @@ do {
     expect("... however long the text was: no fixed budget under it",
            TypingCheck.settleDeadline(now: settleNow, readDeadline: settleNow.addingTimeInterval(100))
                == settleNow.addingTimeInterval(100 - TypingCheck.readDeadlineMargin))
+    expect("... even past the key-at-a-time budget: the read deadline alone bounds it",
+           TypingCheck.settleDeadline(now: settleNow, readDeadline: settleNow.addingTimeInterval(300))
+               == settleNow.addingTimeInterval(300 - TypingCheck.readDeadlineMargin))
     expect("with no read deadline, the key-at-a-time budget",
            TypingCheck.settleDeadline(now: settleNow, readDeadline: nil)
                == settleNow.addingTimeInterval(TypingCheck.keyByKeyBudget))
@@ -368,6 +371,21 @@ do {
     let emoji = String(repeating: "😀", count: TypingCheck.maxBurstKeys + 1)
     let split = TypingCheck.bursts(emoji)
     expect("an emoji is never split across bursts", split.count == 2 && split[1] == "😀" && split.joined() == emoji)
+}
+
+// Typing following the focus (one box per digit): a key whose send was
+// confirmed and changed nothing is sent again (a field just focused can drop
+// keys). One whose send reported failure may still play late (its
+// confirmation timed out), so it is never sent again: sending it twice could
+// put a duplicate digit in the next box. It gets the first key's longer
+// wait to show, then the command fails (PILOT-1641).
+do {
+    expect("a confirmed key that changed nothing is sent again", TypingCheck.resendsFollowingKey(sent: true))
+    expect("a key whose send failed is never sent again", !TypingCheck.resendsFollowingKey(sent: false))
+    expect("a confirmed key waits the key wait", TypingCheck.followingKeyWait(sent: true) == TypingCheck.keyWait)
+    expect("a key whose send failed waits longer for a late record",
+           TypingCheck.followingKeyWait(sent: false) == TypingCheck.firstKeyWait
+               && TypingCheck.firstKeyWait > TypingCheck.keyWait)
 }
 
 if failures > 0 {
