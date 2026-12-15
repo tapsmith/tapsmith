@@ -2113,68 +2113,49 @@ class CommandHandler {
     /// focus (a focus taken on the keyboard's evidence alone), nothing is
     /// sent: ⌘↓ to whatever has it could scroll a view to its end.
     ///
+    /// Stops, failing the action, when the command's read deadline comes
+    /// close (`TypingCheck.moveCaretToEnd`): no ⌘↓, and no typing, once the
+    /// daemon is about to stop waiting for the answer.
+    ///
     /// True when the field's whole value is selected, left for typing to
     /// replace.
     @discardableResult
     private func moveCaretToEndForTyping() throws -> Bool {
         let endKey = XCUIKeyboardKey.downArrow.rawValue
-        // One read can miss (a snapshot taken mid-animation): read again for
-        // a moment before taking the caret as unreported.
-        var read = snapshotFinder.liveFocusedInputCaret()
-        let readBy = Date(timeIntervalSinceNow: TypingCheck.caretReadWait)
-        while read?.selection == nil, Date() < readBy {
-            Thread.sleep(forTimeInterval: 0.05)
-            read = snapshotFinder.liveFocusedInputCaret()
+        let outcome = TypingCheck.moveCaretToEnd(
+            read: { snapshotFinder.liveFocusedInputCaret() },
+            sendEnd: { _ = EventSynthesizer.keyPress(key: endKey, modifiers: .command) },
+            now: { Date() },
+            sleep: { Thread.sleep(forTimeInterval: $0) },
+            readDeadline: commandReadDeadline,
+            log: { NSLog("[typeText] \($0)") }
+        )
+        func at(_ last: NSRange?, _ length: Int) -> String {
+            guard let last else { return "" }
+            return " (the caret is at character \(last.location) of \(length)" +
+                (last.length > 0 ? " with \(last.length) selected)" : ")")
         }
-        guard let start = read else {
+        switch outcome {
+        case .noFocusedInput:
             NSLog("[typeText] no text input reports the keyboard focus: the caret is left where it is")
             return false
-        }
-        guard let selection = start.selection else {
-            NSLog("[typeText] the focused input reports no caret: moving it to the end unchecked")
-            _ = EventSynthesizer.keyPress(key: endKey, modifiers: .command)
-            return false
-        }
-        switch TypingCheck.caretPlace(shown: start.shown, selection: selection) {
-        case .empty, .atEnd:
+        case .movedUnchecked, .atEnd:
             return false
         case .wholeSelected:
             return true
-        case .elsewhere:
-            break
+        case .stuck(let last, let length):
+            throw AgentError.actionFailed(
+                "typeText could not move the caret to the end of the field's text, so nothing was typed: " +
+                    "after ⌘↓ (\(TypingCheck.caretMoveTries) tries) it is still at character \(last.location) of \(length)" +
+                    (last.length > 0 ? " with \(last.length) selected" : "") +
+                    ". Typing there would put the text in the middle of the field's value; use clearAndType() to replace it"
+            )
+        case .outOfTime(let last, let length):
+            throw AgentError.actionFailed(
+                "typeText ran out of time moving the caret to the end of the field's text, so nothing was typed" +
+                    at(last, length)
+            )
         }
-        let length = (start.shown as NSString).length
-        var last = selection
-        for attempt in 1...TypingCheck.caretMoveTries {
-            NSLog("[typeText] the caret is at \(last.location) of \(length) character(s)\(last.length > 0 ? " with \(last.length) selected" : ""): moving it to the end (try \(attempt))")
-            _ = EventSynthesizer.keyPress(key: endKey, modifiers: .command)
-            let deadline = Date(timeIntervalSinceNow: TypingCheck.caretMoveWait)
-            repeat {
-                // The same input, read again: one showing another value is
-                // not the field being typed into (the focus moved on). Not
-                // told by its frame: the field can scroll as the keyboard
-                // comes up, or as its caret goes to the end.
-                if let now = snapshotFinder.liveFocusedInputCaret(), let range = now.selection,
-                   now.shown == start.shown {
-                    last = range
-                    switch TypingCheck.caretPlace(shown: now.shown, selection: range) {
-                    case .empty, .atEnd:
-                        return false
-                    case .wholeSelected:
-                        return true
-                    case .elsewhere:
-                        break
-                    }
-                }
-                Thread.sleep(forTimeInterval: 0.05)
-            } while Date() < deadline
-        }
-        throw AgentError.actionFailed(
-            "typeText could not move the caret to the end of the field's text, so nothing was typed: " +
-                "after ⌘↓ (\(TypingCheck.caretMoveTries) tries) it is still at character \(last.location) of \(length)" +
-                (last.length > 0 ? " with \(last.length) selected" : "") +
-                ". Typing there would put the text in the middle of the field's value; use clearAndType() to replace it"
-        )
     }
 
     /// Type `text` with a typing delay, checking that it arrives
@@ -2576,10 +2557,16 @@ class CommandHandler {
     }
 
     private static let firstKeyNotSynthesized = AgentError.actionFailed("typeText failed to synthesize input")
+    /// The first key was not sent: the command's read deadline came close
+    /// first (`typeFirstKey`).
+    private static let firstKeyOutOfTime = AgentError.actionFailed(
+        "typeText ran out of time before the first key went in, so nothing was typed"
+    )
 
     /// `typeFirstKey(lenient: true)` for the no-delay paths: a field that
     /// cannot be read is left to the read-back after the rest, but a key
-    /// that could not be synthesized at all fails the command.
+    /// that could not be synthesized at all fails the command, as does one
+    /// never sent because the command ran out of time.
     /// The field as read once the key showed; nil when it could not be read.
     /// What the field held before the key: `before`, or nothing when the key
     /// replaced it (its text was selected).
@@ -2591,7 +2578,8 @@ class CommandHandler {
             let (field, base) = try typeFirstKey(key, before: before, secure: false, selectorParams: selectorParams,
                                                  lenient: true)
             return (field, base)
-        } catch let error as AgentError where error.message == Self.firstKeyNotSynthesized.message {
+        } catch let error as AgentError
+            where error.message == Self.firstKeyNotSynthesized.message || error.message == Self.firstKeyOutOfTime.message {
             throw error
         } catch {
             // Unreadable field: judged by the read-back.
@@ -2674,6 +2662,12 @@ class CommandHandler {
             }
         }
         for attempt in 1...TypingCheck.firstKeyTries {
+            // No key once the daemon is about to stop waiting for the answer
+            // (the caret work, a refocus, can take that long): a caller that
+            // took the timeout as nothing typed could type the text again.
+            guard TypingCheck.hasTimeLeft(now: Date(), readDeadline: commandReadDeadline) else {
+                throw Self.firstKeyOutOfTime
+            }
             let sendFailed = !EventSynthesizer.typeKeys(key, charactersPerSecond: TypingCheck.maxCharactersPerSecond)
             if sendFailed { NSLog("[typeText] the first key could not be synthesized") }
             let deadline = Date(timeIntervalSinceNow: TypingCheck.firstKeyWait)
@@ -3493,8 +3487,15 @@ class CommandHandler {
                         // stale element: the SDK would type it all again.
                         throw AgentError.actionFailed(TypingCheck.notStale(error.message))
                     }
-                } else if !actionExecutor.typeViaEventSynthesizer(text, delayMs: delayMs) {
-                    throw AgentError.actionFailed("typeText failed to synthesize input")
+                } else {
+                    // Typed unchecked, still not once the command is about to
+                    // run out of time (the caret work can take that long).
+                    guard TypingCheck.hasTimeLeft(now: Date(), readDeadline: commandReadDeadline) else {
+                        throw Self.firstKeyOutOfTime
+                    }
+                    if !actionExecutor.typeViaEventSynthesizer(text, delayMs: delayMs) {
+                        throw AgentError.actionFailed("typeText failed to synthesize input")
+                    }
                 }
             } else {
                 if !actionExecutor.typeTextWithoutFocus(text, delayMs: delayMs) {

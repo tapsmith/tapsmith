@@ -542,6 +542,100 @@ enum TypingCheck {
     /// in a while the second too.
     static let caretMoveTries = 4
 
+    /// How moving the caret to the end for typing ended (`moveCaretToEnd`).
+    enum CaretMoveOutcome: Equatable {
+        /// No text input reports the keyboard focus (a focus taken on the
+        /// keyboard's evidence alone): nothing was sent, as ⌘↓ to whatever
+        /// has it could scroll a view to its end.
+        case noFocusedInput
+        /// The focused input reports no caret: ⌘↓ was sent unchecked.
+        case movedUnchecked
+        /// The caret is at the end (or the field holds nothing).
+        case atEnd
+        /// The field's whole value is selected: left for typing to replace.
+        case wholeSelected
+        /// After `caretMoveTries` ⌘↓, the caret still shows at `last` in a
+        /// value of `length` UTF-16 units.
+        case stuck(last: NSRange, length: Int)
+        /// The command's read deadline came close before the caret showed at
+        /// the end: the daemon is about to stop waiting for the answer, so
+        /// no further key goes (and no typing follows). `last` is where the
+        /// caret was last read, nil when it was not.
+        case outOfTime(last: NSRange?, length: Int)
+    }
+
+    /// Put the caret after the last character of the focused input before
+    /// typing into it (PILOT-1653): read the caret (`read`, again for up to
+    /// `caretReadWait` while the input reports no selection), and unless it
+    /// is at the end, or the whole value is selected, send ⌘↓ (`sendEnd`)
+    /// and read it again until it shows at the end, up to `caretMoveTries`
+    /// times for `caretMoveWait` each. A read showing another value is not
+    /// the field being typed into (the focus moved on) and is ignored.
+    ///
+    /// Every wait ends by the command's read deadline (less
+    /// `readDeadlineMargin`), and no ⌘↓ is sent once it is that close: work
+    /// past it would go on after the daemon stopped waiting for the answer,
+    /// and the first key with it (`outOfTime`, which the caller fails).
+    static func moveCaretToEnd(
+        read: () -> FocusedCaret?,
+        sendEnd: () -> Void,
+        now: () -> Date,
+        sleep: (TimeInterval) -> Void,
+        readDeadline: Date?,
+        log: (String) -> Void = { _ in }
+    ) -> CaretMoveOutcome {
+        var caret = read()
+        let readBy = deadline(now: now(), budget: caretReadWait, readDeadline: readDeadline)
+        while caret?.selection == nil, now() < readBy {
+            sleep(0.05)
+            caret = read()
+        }
+        guard let start = caret else { return .noFocusedInput }
+        let length = (start.shown as NSString).length
+        guard let selection = start.selection else {
+            guard hasTimeLeft(now: now(), readDeadline: readDeadline) else { return .outOfTime(last: nil, length: length) }
+            log("the focused input reports no caret: moving it to the end unchecked")
+            sendEnd()
+            return .movedUnchecked
+        }
+        switch caretPlace(shown: start.shown, selection: selection) {
+        case .empty, .atEnd:
+            return .atEnd
+        case .wholeSelected:
+            return .wholeSelected
+        case .elsewhere:
+            break
+        }
+        var last = selection
+        for attempt in 1...caretMoveTries {
+            guard hasTimeLeft(now: now(), readDeadline: readDeadline) else { return .outOfTime(last: last, length: length) }
+            log("the caret is at \(last.location) of \(length) character(s)" +
+                "\(last.length > 0 ? " with \(last.length) selected" : ""): moving it to the end (try \(attempt))")
+            sendEnd()
+            let waitBy = deadline(now: now(), budget: caretMoveWait, readDeadline: readDeadline)
+            repeat {
+                // The same input, read again: one showing another value is
+                // not the field being typed into (the focus moved on). Not
+                // told by its frame: the field can scroll as the keyboard
+                // comes up, or as its caret goes to the end.
+                if let again = read(), let range = again.selection, again.shown == start.shown {
+                    last = range
+                    switch caretPlace(shown: again.shown, selection: range) {
+                    case .empty, .atEnd:
+                        return .atEnd
+                    case .wholeSelected:
+                        return .wholeSelected
+                    case .elsewhere:
+                        break
+                    }
+                }
+                sleep(0.05)
+            } while now() < waitBy
+        }
+        guard hasTimeLeft(now: now(), readDeadline: readDeadline) else { return .outOfTime(last: last, length: length) }
+        return .stuck(last: last, length: length)
+    }
+
     /// How the field's content is described in an error: a secure field's
     /// only by its length.
     static func describe(_ value: String, secure: Bool) -> String {
