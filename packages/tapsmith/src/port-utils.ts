@@ -147,6 +147,21 @@ export function freeStaleAgentPort(
   }
 }
 
+/**
+ * {@link freeStaleAgentPort}, without its process lookup when a connection to
+ * `localhost:<port>` is refused on every address: nothing listens there to
+ * shadow the agent forward. `lsof` costs ~0.1 s, more on a loaded host, on
+ * every start; the connect a millisecond. Anything but a refusal
+ * (a connection, a timeout) looks the listeners up as before.
+ */
+export async function freeStaleAgentPortIfListening(
+  port: number,
+  onProgress?: (event: { port: number; pid: number; command: string }) => void,
+): Promise<void> {
+  if (await connectionRefused(`localhost:${port}`)) return;
+  freeStaleAgentPort(port, onProgress);
+}
+
 /** The agent port a daemon started without `--agent-port` forwards to. */
 export const DEFAULT_AGENT_PORT = 18700;
 

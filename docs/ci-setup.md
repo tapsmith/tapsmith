@@ -732,6 +732,19 @@ same two steps replace `npm ci`. If a `setup-node` step stays (for a specific No
 its `cache: "npm"` input, which fails without an npm lockfile; otherwise remove `setup-node`. To cache Bun's downloads, point `actions/cache` at `~/.bun/install/cache`
 keyed on `bun.lock`.
 
+### Start-up time and `npx`
+
+`npx tapsmith test` starts npm first, and npm then starts Tapsmith: that costs about 0.4–0.6 s on
+every run, before Tapsmith does anything (more on a busy machine). It hardly matters for one CI
+run, but it adds up in a script that runs Tapsmith many times. To skip it, run the CLI that
+`npm install` put in the project directly:
+
+```bash
+./node_modules/.bin/tapsmith test
+```
+
+`npm test` and `npm run` scripts start npm too, so they cost the same as `npx`.
+
 ### Caching
 
 GitHub-hosted Ubuntu runners come with the Android SDK installed, so the slow part of an Android

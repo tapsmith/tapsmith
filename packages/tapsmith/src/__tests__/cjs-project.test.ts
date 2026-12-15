@@ -89,13 +89,13 @@ describe.skipIf(!DIST_BUILT && !process.env.CI)('a CommonJS user project', { tim
       return path.join(pkg, 'dist', 'cli.js');
     }
 
-    function runCli(cli: string, env: Record<string, string> = {}): ReturnType<typeof spawnSync> {
+    function runCli(cli: string, env: Record<string, string> = {}, args = ['test', 'tests/login.test.ts']): ReturnType<typeof spawnSync> {
       // A PATH holding node and nothing else: node's own bin directory, or
       // Homebrew's, is exactly where a global tsx would be found.
       const bareBin = path.join(root, 'path-bin');
       fs.mkdirSync(bareBin);
       fs.symlinkSync(process.execPath, path.join(bareBin, 'node'));
-      return spawnSync(process.execPath, [cli, 'test', 'tests/login.test.ts'], {
+      return spawnSync(process.execPath, [cli, ...args], {
         cwd: root,
         encoding: 'utf-8',
         timeout: 60_000,
@@ -120,6 +120,33 @@ describe.skipIf(!DIST_BUILT && !process.env.CI)('a CommonJS user project', { tim
       expect(result.status).toBe(0);
       expect(fs.readFileSync(argsFile, 'utf-8').trim().split('\n'))
         .toEqual([cli, 'test', 'tests/login.test.ts', '--__tsx-reexec']);
+    });
+
+    // PILOT-1647: the CLI registers tsx in its own process, and so does the
+    // child that loads every file before the run, instead of each running
+    // under the tsx binary — whose stand-in here records any start.
+    it.each([
+      ['a CommonJS', undefined, 'cjs'],
+      ['an ES module', 'module', 'esm'],
+    ])('loads %s project\'s TypeScript tests without starting the tsx binary', (_kind, type, format) => {
+      const cli = installHoisted();
+      if (type) fs.writeFileSync(path.join(root, 'package.json'), `{ "name": "app", "private": true, "type": "${type}" }\n`);
+      fs.symlinkSync(path.join(PKG_DIR, 'node_modules', 'tsx'), path.join(root, 'node_modules', 'tsx'));
+      const argsFile = path.join(root, 'tsx-args.txt');
+      const bin = path.join(root, 'node_modules', '.bin');
+      fs.mkdirSync(bin);
+      fs.writeFileSync(path.join(bin, 'tsx'), '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$TSX_ARGS_FILE"\nexit 1\n', { mode: 0o755 });
+      // A sibling imported the ESM way and an enum: only tsx loads either.
+      fs.writeFileSync(path.join(root, 'tests', 'helper.ts'), 'export enum Kind { Login = "login" }\n');
+      fs.writeFileSync(path.join(root, 'tests', 'login.test.ts'), TEST_FILE.replace('describe("login"', 'describe(Kind.Login')
+        .replace('from "tapsmith";\n', 'from "tapsmith";\nimport { Kind } from "./helper.js";\n'));
+
+      const result = runCli(cli, { TSX_ARGS_FILE: argsFile }, ['test', '--list', 'tests/login.test.ts']);
+
+      expect(result.stderr).toBe('');
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain(`tests/login.test.ts:7:3 › login > runs as ${format}`);
+      expect(fs.existsSync(argsFile)).toBe(false);
     });
 
     it('explains what to do when no tsx can be found at all', () => {
@@ -179,15 +206,59 @@ describe.skipIf(!DIST_BUILT && !process.env.CI)('a CommonJS user project', { tim
   // PILOT-953: two projects (or a retry, or a UI rerun) run the same file in
   // one process. A CommonJS module is cached by path in require.cache, where a
   // fresh import URL alone does not reach, so the second run registered nothing.
-  it('runs a CommonJS test file\'s tests every time one process runs it', () => {
+  // A CLI that registered tsx in-process forks its parallel workers and watch
+  // runs from its built scripts, which pick no loader of their own: they start
+  // under tsx only through the flags it passes on (PILOT-1647).
+  it.each([
+    ['a CommonJS', undefined, 'cjs'],
+    ['an ES module', 'module', 'esm'],
+  ])('a child forked after tsx registers in-process loads %s project\'s TypeScript tests', (_kind, type, format) => {
+    linkPackage();
+    if (type) fs.writeFileSync(path.join(root, 'package.json'), `{ "name": "app", "private": true, "type": "${type}" }\n`);
+    fs.writeFileSync(path.join(root, 'tests', 'helper.ts'), 'export enum Kind { Login = "login" }\n');
+    fs.writeFileSync(path.join(root, 'tests', 'login.test.ts'), TEST_FILE.replace('describe("login"', 'describe(Kind.Login')
+      .replace('from "tapsmith";\n', 'from "tapsmith";\nimport { Kind } from "./helper.js";\n'));
+    fs.writeFileSync(path.join(root, 'child.mjs'),
+      `const { discoverTestFile } = await import(${JSON.stringify(path.join(DIST_DIR, 'runner.js'))});\n`
+      + 'const suite = await discoverTestFile(`${process.cwd()}/tests/login.test.ts`);\n'
+      + 'const names = (s) => [...s.tests.map((t) => t.fullName), ...s.suites.flatMap(names)];\n'
+      + 'process.stdout.write(JSON.stringify(names(suite)));\n');
+    // As dispatcher.ts and watch.ts fork from dist/: no execPath, the parent's execArgv.
+    fs.writeFileSync(path.join(root, 'parent.mjs'),
+      `const { passTsxToChildren, registerTsxInProcess } = await import(${JSON.stringify(path.join(DIST_DIR, 'child-scripts.js'))});\n`
+      + `if (!await registerTsxInProcess(${JSON.stringify(PKG_DIR)})) throw new Error('tsx did not register');\n`
+      + 'passTsxToChildren();\n'
+      + 'const { fork } = await import("node:child_process");\n'
+      + 'fork("child.mjs", [], { stdio: "inherit" }).on("exit", (code) => { process.exitCode = code ?? 1; });\n');
+
+    const result = spawnSync(process.execPath, ['parent.mjs'], {
+      cwd: root,
+      encoding: 'utf-8',
+      timeout: 60_000,
+      env: { ...process.env, TAPSMITH_TELEMETRY: '0' },
+    });
+
+    if (result.status !== 0) throw new Error(`the forked child failed:\n${result.stderr}`);
+    expect(JSON.parse(result.stdout)).toEqual([`login > runs as ${format}`]);
+  });
+
+  // Under the tsx binary, as the CLI still re-execs itself when tsx is
+  // reachable only that way, and under Node with tsx registered in-process,
+  // as the CLI loads TypeScript test files now (PILOT-1647).
+  it.each(['the tsx binary', 'tsx registered in-process'])('runs a CommonJS test file\'s tests every time one process runs it, under %s', (how) => {
     linkPackage();
     const tsx = resolveTsxBin(PKG_DIR);
     expect(tsx, 'this checkout has no tsx — run `npm ci`').toBeDefined();
+    const inProcess = how === 'tsx registered in-process';
     // Plain JavaScript in a CommonJS package, as an Appium-style suite writes it.
     fs.writeFileSync(path.join(root, 'tests', 'plain.test.js'),
       'const { test } = require("tapsmith");\n'
       + 'test("plain js", async () => {});\n');
     const script = `const { runTestFile, collectResults } = await import(${JSON.stringify(path.join(DIST_DIR, 'runner.js'))});\n`
+      + (inProcess
+        ? `const { registerTsxInProcess } = await import(${JSON.stringify(path.join(DIST_DIR, 'child-scripts.js'))});\n`
+          + `if (!await registerTsxInProcess(${JSON.stringify(PKG_DIR)})) throw new Error('tsx did not register');\n`
+        : '')
       + 'const config = { timeout: 30000, retries: 0, screenshot: "never", testMatch: [], daemonAddress: "localhost:50051", rootDir: process.cwd(), outputDir: "out", workers: 1, launchEmulators: false };\n'
       + 'const out = [];\n'
       + 'for (const projectName of ["one", "two", "three"]) {\n'
@@ -198,8 +269,7 @@ describe.skipIf(!DIST_BUILT && !process.env.CI)('a CommonJS user project', { tim
       + '}\n'
       + 'process.stdout.write(JSON.stringify(out));\n';
     fs.writeFileSync(path.join(root, 'run-twice.mjs'), script);
-    // Under tsx, as the CLI re-execs itself for TypeScript test files.
-    const result = spawnSync(tsx!, ['run-twice.mjs'], {
+    const result = spawnSync(inProcess ? process.execPath : tsx!, ['run-twice.mjs'], {
       cwd: root,
       encoding: 'utf-8',
       timeout: 60_000,

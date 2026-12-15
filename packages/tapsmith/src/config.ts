@@ -1740,8 +1740,8 @@ function isLoaderError(err: unknown): boolean {
   // Node strips a `.ts` config's types and, finding `import`/`export`, runs it
   // as ESM even in a package without `"type": "module"`, where tsx compiles
   // it to CommonJS and `__dirname`/`require` exist. The config has started
-  // running by then — as it always did in `tapsmith test`'s bare parent
-  // before the tsx child ran it again.
+  // running by then — as it did in `tapsmith test`'s bare parent before the
+  // CLI re-ran itself under tsx (it now registers tsx in-process instead).
   if (err instanceof ReferenceError && /is not defined in ES module scope/.test(err.message)) return true;
   // A SyntaxError is a parse or link failure only when Node's loader threw
   // it: the first located frame is a compile or link step. One the config
@@ -1773,7 +1773,8 @@ function firstStackFrameIsCompileStep(err: Error): boolean {
  * Natively first, exactly as before, so a config the process can import
  * shares its module instances (the SDK included) with the process. Only when
  * the process's loader cannot handle it does the import go through tsx. The
- * CLI loads the config before it re-execs under tsx, and bare Node cannot
+ * CLI loads the config before it registers tsx for the test files (or, with
+ * tsx only on PATH, re-execs under it), and bare Node cannot
  * import every valid config: a TypeScript one with a `./helpers.js`
  * specifier for `helpers.ts` or an `enum`, or a JavaScript one that imports a
  * TypeScript helper. The old warn-and-use-defaults fallback hid that, and

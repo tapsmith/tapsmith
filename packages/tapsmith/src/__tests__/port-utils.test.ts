@@ -19,7 +19,7 @@ const mockedSpawnSync = vi.mocked(childProcess.spawnSync);
 
 import * as dns from 'node:dns/promises';
 import * as net from 'node:net';
-import { connectionRefused, daemonsOnAgentPort, findPidsOnPort, freeStaleAgentPort, parseDaemonsOnAgentPort } from '../port-utils.js';
+import { connectionRefused, daemonsOnAgentPort, findPidsOnPort, freeStaleAgentPort, freeStaleAgentPortIfListening, parseDaemonsOnAgentPort, pickFreePort } from '../port-utils.js';
 
 // ─── Tests ───
 //
@@ -76,6 +76,29 @@ describe('freeStaleAgentPort', () => {
       command: 'TapsmithAgentUITes',
     });
     expect(killSpy).toHaveBeenCalledWith(12345, 'SIGKILL');
+  });
+
+  // PILOT-1647: lsof costs ~0.1 s on every start; a refused connect says
+  // nothing listens there in a millisecond.
+  it('skips the listener lookup when nothing accepts a connection on the port', async () => {
+    mockPidsAndComm(12345, 'TapsmithAgentUITes');
+    await freeStaleAgentPortIfListening(await pickFreePort());
+    expect(mockedExecFileSync).not.toHaveBeenCalled();
+    expect(killSpy).not.toHaveBeenCalled();
+  });
+
+  it('looks the listeners up, and frees the port, when something accepts a connection on it', async () => {
+    const server = net.createServer();
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const port = (server.address() as net.AddressInfo).port;
+      mockPidsAndComm(12345, 'TapsmithAgentUITes');
+      await freeStaleAgentPortIfListening(port);
+      expect(mockedExecFileSync).toHaveBeenCalledWith('lsof', ['-ti', `tcp:${port}`, '-sTCP:LISTEN'], expect.anything());
+      expect(killSpy).toHaveBeenCalledWith(12345, 'SIGKILL');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 
   it('kills a stale tapsmith-core daemon on the port', () => {

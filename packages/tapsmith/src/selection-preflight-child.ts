@@ -9,6 +9,8 @@
  * loading, is not left behind for the run.
  */
 
+import * as path from 'node:path';
+import { registerTsxInProcess } from './child-scripts.js';
 import { loadErrorForReport } from './load-failure.js';
 import { discoverTestFile, type DiscoveredSuite, type DiscoveredTest } from './runner.js';
 import type { FilePreflight, PreflightRequest, PreflightResponse } from './selection-preflight.js';
@@ -28,6 +30,10 @@ const hello: PreflightResponse = { type: 'pid', pid: process.pid };
 process.send?.(hello);
 
 process.once('message', async (msg: PreflightRequest) => {
+  // Without tsx every TypeScript file would seem to fail to load: answer
+  // nothing instead, which the parent takes as for any failed child (the run
+  // goes ahead and reports whatever is wrong itself).
+  if (msg.registerTsx && !await registerTsxInProcess(path.resolve(import.meta.dirname, '..'))) process.exit(1);
   const results: Extract<PreflightResponse, { type: 'names' }>['results'] = [];
   for (const file of msg.files) {
     try {

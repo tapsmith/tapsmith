@@ -1,6 +1,6 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { createRequire } from 'node:module';
+import Module, { createRequire } from 'node:module';
 import * as os from 'node:os';
 
 /**
@@ -65,6 +65,91 @@ export function resolveTsxBin(tapsmithPkgDir: string): string | undefined {
   }
 
   return findExecutableOnPath('tsx');
+}
+
+/**
+ * Whether tsx's register API can be imported from this package, so a process
+ * can load TypeScript with {@link registerTsxInProcess} rather than under the
+ * tsx binary. False for a tsx reachable only on PATH.
+ */
+export function canRegisterTsxInProcess(): boolean {
+  try {
+    import.meta.resolve('tsx/esm/api');
+    import.meta.resolve('tsx/cjs/api');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Register tsx's CommonJS and ESM hooks in this process for the rest of its
+ * life: what `tsx <script>` does (`node --require tsx/preflight --import tsx`),
+ * without starting two more processes and loading every module already
+ * loaded a second time, through the hooks. Only what is imported from here on
+ * goes through tsx; the modules already loaded (Tapsmith's own) stay the
+ * instances the files imported later get.
+ *
+ * `NODE_PATH` is set to the directory holding this package, as the re-exec
+ * under the tsx binary set it, so a test file compiled to CommonJS can
+ * `require('tapsmith')` from a project that does not install it, and so do
+ * the children this process forks, which inherit it.
+ *
+ * False, with nothing registered, when tsx cannot be imported from here.
+ */
+export async function registerTsxInProcess(tapsmithPkgDir: string): Promise<boolean> {
+  let esm: typeof import('tsx/esm/api');
+  let cjs: typeof import('tsx/cjs/api');
+  try {
+    esm = await import('tsx/esm/api');
+    // Its CommonJS build, which `--require tsx/preflight` loads, not the ESM
+    // wrapper `import` gets: the same hooks, and the same frames in the stack
+    // of an error a test file throws while it loads.
+    cjs = createRequire(import.meta.url)('tsx/cjs/api') as typeof import('tsx/cjs/api');
+  } catch {
+    return false;
+  }
+  process.env.NODE_PATH = path.resolve(tapsmithPkgDir, '..');
+  // Node reads NODE_PATH once, at startup; this re-reads it.
+  (Module as unknown as { _initPaths(): void })._initPaths();
+  // The order the tsx binary registers them in.
+  cjs.register();
+  esm.register();
+  return true;
+}
+
+/**
+ * The flags the tsx binary starts Node with (`--require tsx/preflight
+ * --import tsx`), resolved from this package. A process that registers tsx
+ * in-process puts them on `process.execArgv`, which `fork()` passes on, so the
+ * children it forks (parallel workers, watch runs) start under tsx exactly as
+ * they did when the CLI itself ran under the tsx binary and they inherited
+ * these flags from it.
+ */
+export function tsxNodeFlags(): string[] {
+  return ['--require', createRequire(import.meta.url).resolve('tsx/preflight'), '--import', import.meta.resolve('tsx')];
+}
+
+/**
+ * Put {@link tsxNodeFlags} on `process.execArgv`, once, so every child this
+ * process forks from then on starts under tsx: for a process that registered
+ * tsx in-process ({@link registerTsxInProcess}).
+ */
+export function passTsxToChildren(): void {
+  const flags = tsxNodeFlags();
+  if (!process.execArgv.includes(flags[3])) process.execArgv.push(...flags);
+}
+
+/** `execArgv` without {@link tsxNodeFlags}: for a child that registers tsx itself. */
+export function withoutTsxNodeFlags(execArgv: readonly string[]): string[] {
+  const flags = tsxNodeFlags();
+  const out: string[] = [];
+  for (let i = 0; i < execArgv.length; i++) {
+    if (execArgv[i] === flags[0] && execArgv[i + 1] === flags[1]) i++;
+    else if (execArgv[i] === flags[2] && execArgv[i + 1] === flags[3]) i++;
+    else out.push(execArgv[i]);
+  }
+  return out;
 }
 
 /**
