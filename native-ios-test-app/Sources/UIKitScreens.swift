@@ -541,3 +541,73 @@ final class UIKitBackKeyRootViewController: UIViewController {
         editingStatus.text = "Editing: \(editing ? "on" : "off")"
     }
 }
+
+// ─── Prefilled fields ───
+
+/// The UIKit counterparts of `PrefilledView` (PILOT-1653): a text field, a
+/// number-pad field, a text view and a secure field, each starting with a
+/// value, each echoed below it as it changes.
+final class UIKitPrefilledViewController: UIViewController, UITextViewDelegate {
+    private let email = UITextField()
+    private let card = UITextField()
+    private let notes = UITextView()
+    private let secret = UITextField()
+    private let emailEcho = makeLabel("")
+    private let cardEcho = makeLabel("")
+    private let notesEcho = makeLabel("")
+    private let secretEcho = makeLabel("")
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = .systemBackground
+
+        email.placeholder = "UIKit long email"
+        email.text = Prefilled.email
+        email.borderStyle = .roundedRect
+        email.autocorrectionType = .no
+        email.autocapitalizationType = .none
+
+        card.placeholder = "UIKit card number"
+        card.text = Prefilled.card
+        card.borderStyle = .roundedRect
+        card.keyboardType = .numberPad
+
+        notes.text = Prefilled.notes
+        notes.font = .preferredFont(forTextStyle: .body)
+        notes.accessibilityIdentifier = "uikit-prefilled-notes"
+        notes.autocorrectionType = .no
+        notes.autocapitalizationType = .none
+        notes.layer.borderWidth = 1
+        notes.layer.borderColor = UIColor.separator.cgColor
+        notes.heightAnchor.constraint(equalToConstant: 100).isActive = true
+        notes.delegate = self
+
+        secret.placeholder = "UIKit PIN"
+        secret.text = Prefilled.secret
+        secret.isSecureTextEntry = true
+        secret.borderStyle = .roundedRect
+
+        for field in [email, card, secret] {
+            field.addTarget(self, action: #selector(echo), for: .editingChanged)
+        }
+        echo()
+
+        let content = makeStack([email, emailEcho, card, cardEcho, notes, notesEcho, secret, secretEcho])
+        content.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 24),
+            content.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
+            content.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
+        ])
+    }
+
+    func textViewDidChange(_ textView: UITextView) { echo() }
+
+    @objc private func echo() {
+        emailEcho.text = "UIKit email: \(email.text ?? "")"
+        cardEcho.text = "UIKit card: \(card.text ?? "")"
+        notesEcho.text = "UIKit notes: \(Prefilled.oneLine(notes.text ?? ""))"
+        secretEcho.text = "UIKit secret length: \(secret.text?.count ?? 0)"
+    }
+}

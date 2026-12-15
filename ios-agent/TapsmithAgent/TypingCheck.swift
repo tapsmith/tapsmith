@@ -95,6 +95,22 @@ enum TypingCheck {
         (!secure || before.isEmpty) && before != key
     }
 
+    /// With no typing delay, what the field still holds before the typed text
+    /// once its first key showed something the keys cannot have produced
+    /// (typing goes on, the read-back judges it). Nothing when the field shows
+    /// no more than that key typed into an empty field (the app emptied it as
+    /// it took the focus, after it was read); otherwise what it held: a field
+    /// that formats what is typed, or a key that went in among the held text
+    /// (a caret not at the end), which the read-back then finds out of order
+    /// against what it held followed by the typed text.
+    static func heldAfterFirstKey(_ shown: String, before: String, key: String, secure: Bool) -> String {
+        if shown.hasPrefix(before) { return before }
+        switch read(shown, before: "", typed: key, secure: secure) {
+        case .complete, .short: return ""
+        case .scrambled, .changed: return before
+        }
+    }
+
     /// Whether the first key replaced what the field held, rather than going
     /// after it: the field shows that key alone. Its text was selected as it
     /// took the focus (a React Native field with `selectTextOnFocus`, or text
@@ -454,6 +470,170 @@ enum TypingCheck {
         }
         let range = NSRange(marked.startIndex..., in: marked)
         return pattern.stringByReplacingMatches(in: marked, range: range, withTemplate: "$1\u{200B}$2")
+    }
+
+    // ─── The caret (PILOT-1653) ───
+    //
+    // type() appends to what a field holds. A focusing tap puts the caret
+    // where it lands, which in a value wider than the field (or a multi-line
+    // one) is mid-text, so before typing into a field that holds text the
+    // agent reads where the caret is (the focused input's selected text
+    // range) and, unless it is at the end, moves it there with ⌘↓ and reads
+    // it again. A field whose whole value is selected (select-on-focus) keeps
+    // the selection: typing replaces it, as for a user.
+
+    /// Where the caret is in a field showing `shown`, from its selected text
+    /// range (UTF-16 units, as UIKit counts them).
+    enum CaretPlace: Equatable {
+        /// The field holds nothing: the caret can only be at the end.
+        case empty
+        /// No selection, after the last character.
+        case atEnd
+        /// The whole value is selected: typing replaces it.
+        case wholeSelected
+        /// Anywhere else, a partial selection included: moved to the end
+        /// before typing.
+        case elsewhere
+    }
+
+    static func caretPlace(shown: String, selection: NSRange) -> CaretPlace {
+        let length = (shown as NSString).length
+        if length == 0 { return .empty }
+        if selection.location == length && selection.length == 0 { return .atEnd }
+        if selection.location == 0 && selection.length == length { return .wholeSelected }
+        return .elsewhere
+    }
+
+    /// The selected text range as XCTest's accessibility client returns it:
+    /// a string such as "{40, 0}" (or an NSValue holding a range). Nil for
+    /// anything else, never a guess.
+    static func selectedRange(from value: Any?) -> NSRange? {
+        if let value = value as? NSValue, !(value is NSNumber) {
+            let range = value.rangeValue
+            return range.location == NSNotFound ? nil : range
+        }
+        guard let text = value as? String,
+              let regex = try? NSRegularExpression(pattern: #"^\{\s*(\d+)\s*,\s*(\d+)\s*\}$"#),
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+              let locationRange = Range(match.range(at: 1), in: text),
+              let lengthRange = Range(match.range(at: 2), in: text),
+              let location = Int(text[locationRange]), let length = Int(text[lengthRange])
+        else { return nil }
+        return NSRange(location: location, length: length)
+    }
+
+    /// The text input with keyboard focus, as moving its caret reads it: where
+    /// it is, what it shows, and its selected text range (nil when it does not
+    /// report one).
+    struct FocusedCaret: Equatable {
+        var frame: CGRect
+        var shown: String
+        var selection: NSRange?
+    }
+
+    /// How long the focused input's caret is read for before it is taken as
+    /// one the input does not report.
+    static let caretReadWait: TimeInterval = 0.5
+    /// How long the caret may take to show at the end after ⌘↓.
+    static let caretMoveWait: TimeInterval = 1.0
+    /// Times ⌘↓ is sent before typing fails. Sending it again is safe: a
+    /// caret already at the end stays there. A WebView input that has just
+    /// taken the focus can let the first one go (1 in 4 on iOS 26.4), and once
+    /// in a while the second too.
+    static let caretMoveTries = 4
+
+    /// How moving the caret to the end for typing ended (`moveCaretToEnd`).
+    enum CaretMoveOutcome: Equatable {
+        /// No text input reports the keyboard focus (a focus taken on the
+        /// keyboard's evidence alone): nothing was sent, as ⌘↓ to whatever
+        /// has it could scroll a view to its end.
+        case noFocusedInput
+        /// The focused input reports no caret: ⌘↓ was sent unchecked.
+        case movedUnchecked
+        /// The caret is at the end (or the field holds nothing).
+        case atEnd
+        /// The field's whole value is selected: left for typing to replace.
+        case wholeSelected
+        /// After `caretMoveTries` ⌘↓, the caret still shows at `last` in a
+        /// value of `length` UTF-16 units.
+        case stuck(last: NSRange, length: Int)
+        /// The command's read deadline came close before the caret showed at
+        /// the end: the daemon is about to stop waiting for the answer, so
+        /// no further key goes (and no typing follows). `last` is where the
+        /// caret was last read, nil when it was not.
+        case outOfTime(last: NSRange?, length: Int)
+    }
+
+    /// Put the caret after the last character of the focused input before
+    /// typing into it (PILOT-1653): read the caret (`read`, again for up to
+    /// `caretReadWait` while the input reports no selection), and unless it
+    /// is at the end, or the whole value is selected, send ⌘↓ (`sendEnd`)
+    /// and read it again until it shows at the end, up to `caretMoveTries`
+    /// times for `caretMoveWait` each. A read showing another value is not
+    /// the field being typed into (the focus moved on) and is ignored.
+    ///
+    /// Every wait ends by the command's read deadline (less
+    /// `readDeadlineMargin`), and no ⌘↓ is sent once it is that close: work
+    /// past it would go on after the daemon stopped waiting for the answer,
+    /// and the first key with it (`outOfTime`, which the caller fails).
+    static func moveCaretToEnd(
+        read: () -> FocusedCaret?,
+        sendEnd: () -> Void,
+        now: () -> Date,
+        sleep: (TimeInterval) -> Void,
+        readDeadline: Date?,
+        log: (String) -> Void = { _ in }
+    ) -> CaretMoveOutcome {
+        var caret = read()
+        let readBy = deadline(now: now(), budget: caretReadWait, readDeadline: readDeadline)
+        while caret?.selection == nil, now() < readBy {
+            sleep(0.05)
+            caret = read()
+        }
+        guard let start = caret else { return .noFocusedInput }
+        let length = (start.shown as NSString).length
+        guard let selection = start.selection else {
+            guard hasTimeLeft(now: now(), readDeadline: readDeadline) else { return .outOfTime(last: nil, length: length) }
+            log("the focused input reports no caret: moving it to the end unchecked")
+            sendEnd()
+            return .movedUnchecked
+        }
+        switch caretPlace(shown: start.shown, selection: selection) {
+        case .empty, .atEnd:
+            return .atEnd
+        case .wholeSelected:
+            return .wholeSelected
+        case .elsewhere:
+            break
+        }
+        var last = selection
+        for attempt in 1...caretMoveTries {
+            guard hasTimeLeft(now: now(), readDeadline: readDeadline) else { return .outOfTime(last: last, length: length) }
+            log("the caret is at \(last.location) of \(length) character(s)" +
+                "\(last.length > 0 ? " with \(last.length) selected" : ""): moving it to the end (try \(attempt))")
+            sendEnd()
+            let waitBy = deadline(now: now(), budget: caretMoveWait, readDeadline: readDeadline)
+            repeat {
+                // The same input, read again: one showing another value is
+                // not the field being typed into (the focus moved on). Not
+                // told by its frame: the field can scroll as the keyboard
+                // comes up, or as its caret goes to the end.
+                if let again = read(), let range = again.selection, again.shown == start.shown {
+                    last = range
+                    switch caretPlace(shown: again.shown, selection: range) {
+                    case .empty, .atEnd:
+                        return .atEnd
+                    case .wholeSelected:
+                        return .wholeSelected
+                    case .elsewhere:
+                        break
+                    }
+                }
+                sleep(0.05)
+            } while now() < waitBy
+        }
+        guard hasTimeLeft(now: now(), readDeadline: readDeadline) else { return .outOfTime(last: last, length: length) }
+        return .stuck(last: last, length: length)
     }
 
     /// How the field's content is described in an error: a secure field's

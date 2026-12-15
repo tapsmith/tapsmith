@@ -1340,7 +1340,7 @@ await device.getByText("Item 1", { exact: true }).longPress({ duration: 2000, ti
 
 #### `elementHandle.type(text: string, options?): Promise<void>`
 
-Type text into this element.
+Type text into this element. On iOS the text goes after what the element already holds. A tap that focuses a field holding a long value can put the caret in the middle of the text, so `type()` moves the caret to the end before typing. When the field reports where its caret is and the caret doesn't reach the end, `type()` fails and types nothing. A field that doesn't report its caret gets the move unchecked. A field that selects all its text as it takes focus normally still has that text replaced, as it would for a user typing. On Android, `type()` normally replaces the element's text with `text`.
 
 - `options.delay?`: `number` — delay in milliseconds between keystrokes. Overrides the global `typingDelay` config for this call. Defaults to `0` (no delay). On iOS a delay above `0` also checks what arrived; with no delay, keys lost or out of order on the way into an empty field are typed again (see [`typingDelay` on iOS](configuration.md#typingdelay-on-ios)). iOS empties a secure (password) field that already holds text when it is typed into after taking focus. On iOS, `type()` with a delay then fails rather than leave the field holding something else. Appending to a secure field that still has focus works. Use `clearAndType()` to replace a password.
 - `options.timeout?`: `number` — see [Per-call timeout](#per-call-timeout).

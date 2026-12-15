@@ -388,6 +388,166 @@ do {
                && TypingCheck.firstKeyWait > TypingCheck.keyWait)
 }
 
+// type() appends at the end of what a field holds (PILOT-1653): where the
+// caret is decides whether it is moved there first. A focusing tap puts it
+// where the tap lands, mid-text in a long value. A field whose whole value is
+// selected (select-on-focus) keeps the selection: typing replaces it, as for
+// a user. Ranges count UTF-16 units, as UIKit's do.
+do {
+    func range(_ location: Int, _ length: Int) -> NSRange { NSRange(location: location, length: length) }
+    let long = "someone.with.a.long.address+tag@example-domain.co.uk"
+    expect("an empty field needs no move", TypingCheck.caretPlace(shown: "", selection: range(0, 0)) == .empty)
+    expect("a caret after the text is at the end", TypingCheck.caretPlace(shown: long, selection: range(52, 0)) == .atEnd)
+    expect("a caret mid-text is elsewhere", TypingCheck.caretPlace(shown: long, selection: range(40, 0)) == .elsewhere)
+    expect("a caret at the start is elsewhere", TypingCheck.caretPlace(shown: long, selection: range(0, 0)) == .elsewhere)
+    expect("the whole value selected is kept (typing replaces it)",
+           TypingCheck.caretPlace(shown: "old", selection: range(0, 3)) == .wholeSelected)
+    expect("part of the value selected is elsewhere", TypingCheck.caretPlace(shown: "old", selection: range(1, 2)) == .elsewhere)
+    expect("a selection up to the end, not from the start, is elsewhere",
+           TypingCheck.caretPlace(shown: "old", selection: range(0, 2)) == .elsewhere)
+    expect("a range past the value is elsewhere (it cannot be confirmed at the end)",
+           TypingCheck.caretPlace(shown: "old", selection: range(5, 0)) == .elsewhere)
+    // "café 😀 ok": é is one UTF-16 unit, 😀 two, so the end is 10, not 9.
+    expect("the end counts UTF-16 units (an emoji is two)",
+           TypingCheck.caretPlace(shown: "café 😀 ok", selection: range(10, 0)) == .atEnd)
+    expect("a caret before the emoji's second unit is elsewhere",
+           TypingCheck.caretPlace(shown: "café 😀 ok", selection: range(9, 0)) == .elsewhere)
+    expect("a multi-line value's end is after its last line",
+           TypingCheck.caretPlace(shown: "one\ntwo", selection: range(7, 0)) == .atEnd)
+
+    expect("a range reads from AX's string form", TypingCheck.selectedRange(from: "{40, 0}") == range(40, 0))
+    expect("a selection reads from AX's string form", TypingCheck.selectedRange(from: "{0, 3}") == range(0, 3))
+    expect("a range reads from an NSValue", TypingCheck.selectedRange(from: NSValue(range: range(7, 2))) == range(7, 2))
+    expect("nothing reads as no range", TypingCheck.selectedRange(from: nil) == nil)
+    expect("an empty string reads as no range", TypingCheck.selectedRange(from: "") == nil)
+    expect("a string that is not a range reads as no range", TypingCheck.selectedRange(from: "Email") == nil)
+    expect("a number reads as no range", TypingCheck.selectedRange(from: NSNumber(value: 3)) == nil)
+    expect("NSNotFound reads as no range", TypingCheck.selectedRange(from: NSValue(range: range(NSNotFound, 0))) == nil)
+}
+
+// Moving the caret to the end before typing (PILOT-1653), on a fake clock:
+// what is sent, and that nothing is sent once the command's read deadline is
+// close (the daemon stops waiting for the answer then, and a caller that took
+// the timeout as nothing typed could type the text again).
+do {
+    func range(_ location: Int, _ length: Int) -> NSRange { NSRange(location: location, length: length) }
+    let value = "someone.with.a.long.address+tag@example-domain.co.uk" // 52 units
+    func caret(_ selection: NSRange?, shown: String = value) -> TypingCheck.FocusedCaret {
+        TypingCheck.FocusedCaret(frame: .zero, shown: shown, selection: selection)
+    }
+    final class Run {
+        static let value = "someone.with.a.long.address+tag@example-domain.co.uk"
+        var clock = Date(timeIntervalSinceReferenceDate: 1000)
+        var sentAt: [Date] = []
+        var reads = 0
+        // Reads in order; the last repeats.
+        var script: [TypingCheck.FocusedCaret?]
+        // A ⌘↓ takes this long to send (the key press is synchronous).
+        let sendCost: TimeInterval
+        // Reads after this many sends show the caret at the end.
+        let movesAfterSends: Int?
+        init(_ script: [TypingCheck.FocusedCaret?], sendCost: TimeInterval = 0.1, movesAfterSends: Int? = nil) {
+            self.script = script
+            self.sendCost = sendCost
+            self.movesAfterSends = movesAfterSends
+        }
+        func go(readDeadline: Date?) -> TypingCheck.CaretMoveOutcome {
+            TypingCheck.moveCaretToEnd(
+                read: {
+                    self.reads += 1
+                    self.clock.addTimeInterval(0.01)
+                    if let n = self.movesAfterSends, self.sentAt.count >= n {
+                        return TypingCheck.FocusedCaret(frame: .zero, shown: Run.value, selection: NSRange(location: 52, length: 0))
+                    }
+                    return self.script.count > 1 ? self.script.removeFirst() : self.script.first ?? nil
+                },
+                sendEnd: { self.sentAt.append(self.clock); self.clock.addTimeInterval(self.sendCost) },
+                now: { self.clock },
+                sleep: { self.clock.addTimeInterval($0) },
+                readDeadline: readDeadline
+            )
+        }
+    }
+
+    let atEnd = Run([caret(range(52, 0))])
+    expect("a caret at the end sends nothing", atEnd.go(readDeadline: nil) == .atEnd && atEnd.sentAt.isEmpty)
+
+    let whole = Run([caret(range(0, 52))])
+    expect("a whole selection is kept, nothing sent", whole.go(readDeadline: nil) == .wholeSelected && whole.sentAt.isEmpty)
+
+    let none = Run([nil])
+    expect("no focused input sends nothing", none.go(readDeadline: nil) == .noFocusedInput && none.sentAt.isEmpty)
+
+    let unreported = Run([caret(nil)])
+    expect("a caret never reported gets one ⌘↓ unchecked",
+           unreported.go(readDeadline: nil) == .movedUnchecked && unreported.sentAt.count == 1)
+
+    let moves = Run([caret(range(40, 0))], movesAfterSends: 1)
+    expect("a mid-text caret is moved with one ⌘↓", moves.go(readDeadline: nil) == .atEnd && moves.sentAt.count == 1)
+
+    let late = Run([caret(range(40, 0))], movesAfterSends: 3)
+    expect("⌘↓ is sent again until the caret shows at the end", late.go(readDeadline: nil) == .atEnd && late.sentAt.count == 3)
+
+    let other = Run([caret(range(40, 0)), caret(range(5, 0), shown: "other field")])
+    let otherOutcome = other.go(readDeadline: nil)
+    expect("a read of another value is ignored: the caret stays where this field's was",
+           otherOutcome == .stuck(last: range(40, 0), length: 52))
+
+    let stuck = Run([caret(range(40, 0))])
+    expect("a caret that never moves fails after every try",
+           stuck.go(readDeadline: nil) == .stuck(last: range(40, 0), length: 52)
+               && stuck.sentAt.count == TypingCheck.caretMoveTries)
+
+    // The read deadline comes during the tries: no ⌘↓ within the margin of
+    // it, and the outcome says time ran out (the caller fails, typing nothing).
+    let start = Date(timeIntervalSinceReferenceDate: 1000)
+    let readDeadline = start.addingTimeInterval(3.2)
+    let cut = Run([caret(range(40, 0))])
+    let cutOutcome = cut.go(readDeadline: readDeadline)
+    expect("the deadline stops the tries: time ran out", cutOutcome == .outOfTime(last: range(40, 0), length: 52))
+    expect("fewer ⌘↓ than the tries go before the deadline",
+           !cut.sentAt.isEmpty && cut.sentAt.count < TypingCheck.caretMoveTries)
+    expect("no ⌘↓ goes within the read-deadline margin",
+           cut.sentAt.allSatisfy { $0.addingTimeInterval(TypingCheck.readDeadlineMargin) < readDeadline })
+    expect("the caret work ends by the margin (no wait runs past it)",
+           cut.clock <= readDeadline.addingTimeInterval(-TypingCheck.readDeadlineMargin + 0.2))
+
+    let already = Run([caret(range(40, 0))])
+    let alreadyOutcome = already.go(readDeadline: start.addingTimeInterval(0.5))
+    expect("a deadline already within the margin sends no ⌘↓",
+           alreadyOutcome == .outOfTime(last: range(40, 0), length: 52) && already.sentAt.isEmpty)
+
+    let unreportedLate = Run([caret(nil)])
+    let unreportedLateOutcome = unreportedLate.go(readDeadline: start.addingTimeInterval(1.2))
+    expect("a caret unreported until the deadline is close gets no unchecked ⌘↓",
+           unreportedLateOutcome == .outOfTime(last: nil, length: 52) && unreportedLate.sentAt.isEmpty)
+    expect("the caret read wait ends by the margin",
+           unreportedLate.clock <= start.addingTimeInterval(1.2 - TypingCheck.readDeadlineMargin + 0.1))
+}
+
+// With no delay, a first key that shows something the keys cannot have
+// produced keeps what the field held only while the field still starts with
+// it: an app that emptied the field after it was read leaves nothing before
+// the typed text, and the read-back must not expect the old value back
+// (PILOT-1653).
+do {
+    expect("a formatted field keeps what it held",
+           TypingCheck.heldAfterFirstKey("123-4", before: "123", key: "4", secure: false) == "123")
+    expect("a field the app emptied holds nothing before the typed text",
+           TypingCheck.heldAfterFirstKey("h", before: "abc", key: "h", secure: false) == "")
+    expect("a field read empty holds nothing",
+           TypingCheck.heldAfterFirstKey("", before: "abc", key: "h", secure: false) == "")
+    expect("a key that went in among the held text keeps it, for the read-back to find out of order",
+           TypingCheck.heldAfterFirstKey("hello wXorld", before: "hello world", key: "X", secure: false) == "hello world")
+    expect("a key at the start of the held text keeps it",
+           TypingCheck.heldAfterFirstKey("Xabc", before: "abc", key: "X", secure: false) == "abc")
+    expect("a field the app replaced with other text keeps what it held (the read-back leaves a format alone)",
+           TypingCheck.heldAfterFirstKey("$1,234", before: "1234", key: "5", secure: false) == "1234")
+    expect("a key among the held text reads out of order against held + typed",
+           TypingCheck.read("hello wXYZorld", before: "", typed: "hello worldXYZ", secure: false) == .scrambled)
+    expect("an empty field stays empty", TypingCheck.heldAfterFirstKey("x", before: "", key: "x", secure: false) == "")
+}
+
 if failures > 0 {
     print("\(failures) failure(s)")
     exit(1)

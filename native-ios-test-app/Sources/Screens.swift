@@ -414,3 +414,46 @@ struct PickersView: View {
         .navigationTitle("Pickers")
     }
 }
+
+// ─── Prefilled fields ───
+
+/// Values the prefilled screens start with: each is wider than its field
+/// (or, for the notes, several lines), so a tap to focus one puts the caret
+/// mid-text, and type() must still add the typed text at the end (PILOT-1653).
+enum Prefilled {
+    static let email = "someone.with.a.long.address+tag@example-domain.co.uk"
+    static let card = "4000123456789010400012345678901040001234567890"
+    static let notes = "line one is here\nline two is a bit longer than one\nline three ends it all now"
+    static let secret = "hunter2"
+
+    /// A multi-line value on one line, each break shown as "|".
+    static func oneLine(_ text: String) -> String { text.replacingOccurrences(of: "\n", with: "|") }
+}
+
+struct PrefilledView: View {
+    @State private var email = Prefilled.email
+    @State private var card = Prefilled.card
+    @State private var notes = Prefilled.notes
+    @State private var secret = Prefilled.secret
+
+    var body: some View {
+        Form {
+            TextField("Long email", text: $email)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Text("Email: \(email)")
+            TextField("Card number", text: $card)
+                .keyboardType(.numberPad)
+            Text("Card: \(card)")
+            TextEditor(text: $notes)
+                .frame(height: 100)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier("prefilled-notes")
+            Text("Notes: \(Prefilled.oneLine(notes))")
+            SecureField("PIN", text: $secret)
+            Text("Secret length: \(secret.count)")
+        }
+        .navigationTitle("Prefilled Fields")
+    }
+}

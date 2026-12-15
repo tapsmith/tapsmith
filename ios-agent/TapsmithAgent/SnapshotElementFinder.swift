@@ -1334,6 +1334,74 @@ class SnapshotElementFinder {
         return TypingCheck.FocusedInput(frame: snap.frame, value: value)
     }
 
+    /// The text input with keyboard focus: where it is, what it shows (its
+    /// placeholder reads as empty), and its selected text range, which is
+    /// where the caret is (PILOT-1653). Nil when no text input has focus;
+    /// `selection` nil when the input does not report one. Read through
+    /// XCTest's accessibility client (`XC_kAXXCAttributeSelectedTextRange`
+    /// and the value in the same request, so the two agree): an element
+    /// snapshot does not carry the selection.
+    func liveFocusedInputCaret() -> TypingCheck.FocusedCaret? {
+        let textInputTypes: Set<XCUIElement.ElementType> = [
+            .textField, .secureTextField, .textView, .searchField,
+        ]
+        let element = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "hasKeyboardFocus == true"))
+            .firstMatch
+        guard element.exists, let snap = try? element.snapshot(),
+              textInputTypes.contains(snap.elementType) else { return nil }
+        let fallback = TypingCheck.shownValue(snap.value as? String ?? "", placeholder: snap.placeholderValue)
+        guard let attributes = Self.accessibilityAttributes(
+            of: snap, names: [Self.selectedTextRangeAttribute, Self.valueAttribute]
+        ) else {
+            return TypingCheck.FocusedCaret(frame: snap.frame, shown: fallback, selection: nil)
+        }
+        let shown = (attributes[Self.valueAttribute] as? String)
+            .map { TypingCheck.shownValue($0, placeholder: snap.placeholderValue) } ?? fallback
+        return TypingCheck.FocusedCaret(
+            frame: snap.frame,
+            shown: shown,
+            selection: TypingCheck.selectedRange(from: attributes[Self.selectedTextRangeAttribute])
+        )
+    }
+
+    private static let selectedTextRangeAttribute = "XC_kAXXCAttributeSelectedTextRange"
+    private static let valueAttribute = "XC_kAXXCAttributeValue"
+
+    /// Attributes of the element a snapshot was taken of, by XCTest's
+    /// attribute names, from `XCUIDevice`'s accessibility interface
+    /// (`attributesForElement:attributes:error:`). Nil when that API or the
+    /// snapshot's accessibility element is not there, or the request fails.
+    private static func accessibilityAttributes(
+        of snapshot: XCUIElementSnapshot, names: [String]
+    ) -> [String: Any]? {
+        guard let snapshotObject = snapshot as? NSObject,
+              snapshotObject.responds(to: NSSelectorFromString("accessibilityElement")),
+              let axElement = snapshotObject.value(forKey: "accessibilityElement") as AnyObject?
+        else { return nil }
+        let device = XCUIDevice.shared as NSObject
+        let interfaceSelector = NSSelectorFromString("accessibilityInterface")
+        guard device.responds(to: interfaceSelector),
+              let interface = device.perform(interfaceSelector)?.takeUnretainedValue() as? NSObject
+        else { return nil }
+        let selector = NSSelectorFromString("attributesForElement:attributes:error:")
+        guard interface.responds(to: selector) else { return nil }
+        typealias Method = @convention(c) (
+            NSObject, Selector, AnyObject, NSArray, AutoreleasingUnsafeMutablePointer<NSError?>?
+        ) -> NSDictionary?
+        let method = unsafeBitCast(interface.method(for: selector), to: Method.self)
+        var error: NSError?
+        guard let result = method(interface, selector, axElement, names as NSArray, &error) else {
+            NSLog("[typeText] the focused input's attributes could not be read: \(error?.localizedDescription ?? "no result")")
+            return nil
+        }
+        var attributes: [String: Any] = [:]
+        for (key, value) in result {
+            if let key = key as? String { attributes[key] = value }
+        }
+        return attributes
+    }
+
     private func findLiveFocusedTextInput() -> LiveFocusedTextInput? {
         let textInputTypes: Set<XCUIElement.ElementType> = [
             .textField, .secureTextField, .textView, .searchField,
