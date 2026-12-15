@@ -537,8 +537,10 @@ enum TypingCheck {
     /// How long the caret may take to show at the end after ⌘↓.
     static let caretMoveWait: TimeInterval = 1.0
     /// Times ⌘↓ is sent before typing fails. Sending it again is safe: a
-    /// caret already at the end stays there.
-    static let caretMoveTries = 2
+    /// caret already at the end stays there. A WebView input that has just
+    /// taken the focus can let the first one go (1 in 4 on iOS 26.4), and once
+    /// in a while the second too.
+    static let caretMoveTries = 4
 
     /// How the field's content is described in an error: a secure field's
     /// only by its length.
