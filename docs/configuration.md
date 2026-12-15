@@ -99,7 +99,7 @@ For emulator-managed runs, the recommended path is to set `avd`, which turns `la
 
 ### `typingDelay` on iOS
 
-On iOS, `type()` into a field that already holds text first moves the caret to the end of that text (a tap to focus the field can leave it mid-text), and the read-back checks that the field holds its text followed by the typed text. Any delay above `0` also makes typing check what arrived:
+On iOS, `type()` into a field that already holds text first moves the caret to the end of that text (a tap to focus the field can leave it mid-text). When the field reports where its caret is, the move is checked, and the read-back usually checks that the field holds its text followed by the typed text. A field that doesn't report its caret gets the move unchecked. Any delay above `0` also makes typing check what arrived:
 
 - The first key is sent alone and waited for. The rest go at least `typingDelay` apart, at most 100 a second. A burst's rate is rounded to whole keys a second, and a delay over a second sends them one at a time.
 - The field is then read back, and typed again a key at a time if keys came out short or out of order. The action fails if the field changed the text.
