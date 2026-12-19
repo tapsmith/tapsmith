@@ -90,6 +90,17 @@ export function compareControl(results, controlFile, toolId, maxRuns) {
  * session that ran more than the others is summarised the same way. options.controls are
  * { file, tool } sessions reported only as a check on drift between sessions, never as results.
  */
+/**
+ * The page promises a reason for every failure. Returns the failed results that have no note, and
+ * the notes that match no failed result (stale after a rerun), each as "tool platform scenario".
+ */
+export function noteGaps(summary, notes) {
+  const key = (x) => `${x.tool} ${x.platform} ${x.scenario}`
+  const failed = summary.results.filter((r) => r.status === "measured" && r.passed < r.runs)
+  const failedKeys = new Set(failed.map(key))
+  return { unexplained: failed.filter((r) => r.note == null).map(key), stale: notes.map(key).filter((k) => !failedKeys.has(k)) }
+}
+
 export function summarize(runsFiles, scenarios, videos = [], { maxRuns = null, controls = [], notes = [] } = {}) {
   if (runsFiles.length === 0) throw new Error("no runs files")
   // Written by hand after reading the logs: why a tool failed a scenario, and what would make it

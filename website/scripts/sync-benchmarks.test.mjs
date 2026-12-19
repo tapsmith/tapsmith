@@ -440,9 +440,37 @@ describe('comparisons', () => {
     assert.deepEqual(
       measuredBetween({
         runDate: '2026-12-18',
-        sessions: [{ startedAt: '2026-12-18T02:00:00Z' }, { startedAt: '2026-12-12T10:00:00Z' }],
+        sessions: [
+          { startedAt: '2026-12-18T02:00:00Z', finishedAt: '2026-12-18T09:00:00Z', resumedAt: [] },
+          { startedAt: '2026-12-12T10:00:00Z', finishedAt: '2026-12-12T20:00:00Z', resumedAt: [] },
+        ],
       }),
       { from: '2026-12-12', to: '2026-12-18' },
+    )
+    // A session that runs past midnight was still measuring on the later day.
+    assert.deepEqual(
+      measuredBetween({
+        runDate: '2026-12-19',
+        sessions: [
+          { startedAt: '2026-12-19T02:24:03Z', finishedAt: '2026-12-19T17:40:00Z', resumedAt: [] },
+          { startedAt: '2026-12-19T18:05:00Z', finishedAt: '2026-12-20T12:10:00Z', resumedAt: [] },
+        ],
+      }),
+      { from: '2026-12-19', to: '2026-12-20' },
+    )
+    // Unfinished, but resumed on a later day.
+    assert.deepEqual(
+      measuredBetween({
+        runDate: '2026-12-19',
+        sessions: [
+          {
+            startedAt: '2026-12-19T02:24:03Z',
+            finishedAt: null,
+            resumedAt: ['2026-12-21T09:00:00Z'],
+          },
+        ],
+      }),
+      { from: '2026-12-19', to: '2026-12-21' },
     )
   })
 })

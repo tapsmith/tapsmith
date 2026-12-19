@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { compareControl, percentile, selectTools, summarize } from "./summary.mjs"
+import { compareControl, noteGaps, percentile, selectTools, summarize } from "./summary.mjs"
 
 const scenarios = [{ id: "S2", file: "s2", kind: "speed", title: "t", description: "d" }]
 const tool = { id: "x", name: "X", version: "1", url: "u", license: "MIT", highlight: false }
@@ -120,4 +120,16 @@ test("results carry every passing time, failed-run durations and a hand-written 
   assert.deepEqual(r.failedMs, [900])
   assert.deepEqual(r.note, { text: "why", url: "u" })
   assert.equal(summarize([file(runs)], scenarios).results[0].note, null)
+})
+
+test("noteGaps lists failed results without a note and notes that match no failure", () => {
+  const s2 = { id: "S3", file: "s3", kind: "speed", title: "t", description: "d" }
+  const s3 = { id: "S4", file: "s4", kind: "speed", title: "t", description: "d" }
+  const runs = [run(100), run(50, false), { ...run(100), scenario: "S3" }, { ...run(100, false), scenario: "S4" }]
+  const notes = [
+    { tool: "x", platform: "android", scenario: "S4", text: "Why S4 fails." },
+    { tool: "x", platform: "ios", scenario: "S2", text: "From an older run." },
+  ]
+  const summary = summarize([file(runs)], [scenarios[0], s2, s3], [], { notes })
+  assert.deepEqual(noteGaps(summary, notes), { unexplained: ["x android S2"], stale: ["x ios S2"] })
 })

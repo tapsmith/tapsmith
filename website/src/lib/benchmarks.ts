@@ -61,7 +61,7 @@ export type UnsupportedResult = {
   docsUrl: string | null
 }
 
-export type Result = MeasuredResult | UnsupportedResult
+type Result = MeasuredResult | UnsupportedResult
 
 type Video = {
   platform: Platform
@@ -216,7 +216,7 @@ export function scenarioBars(summary: Summary, platform: Platform, scenario: str
     })
 }
 
-export type TracingCost = {
+type TracingCost = {
   platform: Platform
   offMs: number
   onMs: number
@@ -253,9 +253,15 @@ export function runsPerScenario(summary: Summary, kind: Scenario['kind']): numbe
   return counts.length > 0 ? Math.max(...counts) : null
 }
 
-/** First and last day (YYYY-MM-DD) any session started, or the run date when there are none. */
+/**
+ * First and last day (YYYY-MM-DD, UTC) any session was measuring: its start, each resume and its
+ * finish, since a session often runs past midnight. The run date when there are no sessions.
+ */
 export function measuredBetween(summary: Summary): { from: string; to: string } {
-  const days = (summary.sessions ?? []).map((s) => s.startedAt.slice(0, 10)).sort()
+  const days = (summary.sessions ?? [])
+    .flatMap((s) => [s.startedAt, ...s.resumedAt, ...(s.finishedAt ? [s.finishedAt] : [])])
+    .map((t) => t.slice(0, 10))
+    .sort()
   return days.length > 0
     ? { from: days[0], to: days.at(-1)! }
     : { from: summary.runDate, to: summary.runDate }
@@ -429,7 +435,7 @@ export function suiteMembers(summary: Summary, suite: Scenario): Scenario[] {
   return summary.scenarios.filter((s) => s.kind !== 'suite' && ids.has(s.id))
 }
 
-export type SuiteRow = {
+type SuiteRow = {
   tool: Tool
   result: Result
   /**

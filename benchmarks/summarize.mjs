@@ -13,7 +13,7 @@ import { readFileSync, writeFileSync } from "node:fs"
 import path from "node:path"
 import { parseArgs } from "node:util"
 import { BENCH, SCENARIOS } from "./lib/tools.mjs"
-import { selectTools, summarize } from "./lib/summary.mjs"
+import { noteGaps, selectTools, summarize } from "./lib/summary.mjs"
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -60,3 +60,12 @@ const summary = summarize(files, SCENARIOS, videos, { maxRuns, controls, notes }
 const out = values.out ?? path.join(BENCH, "results", `${summary.runDate}-summary.json`)
 writeFileSync(out, JSON.stringify(summary, null, 2) + "\n")
 console.log(`wrote ${path.relative(process.cwd(), out)}`)
+const gaps = noteGaps(summary, notes)
+if (gaps.unexplained.length > 0) {
+  console.warn(`no note for ${gaps.unexplained.length} failed result(s), so the page gives no reason for them:`)
+  for (const k of gaps.unexplained) console.warn(`  ${k}`)
+}
+if (gaps.stale.length > 0) {
+  console.warn(`${gaps.stale.length} note(s) match no failed result, so the page doesn't show them:`)
+  for (const k of gaps.stale) console.warn(`  ${k}`)
+}

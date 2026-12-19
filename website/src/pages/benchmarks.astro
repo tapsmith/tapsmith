@@ -94,6 +94,11 @@ function dayLabel(day: string, parts: 'full' | 'day' | 'dayMonth' | 'monthYear' 
 }
 
 // "12–18 December 2026", "30 November – 2 December 2026" or "18 December 2026".
+/** The text, ending in a full stop unless it already ends a sentence. */
+function sentence(text: string): string {
+  return /[.!?]$/.test(text) ? text : `${text}.`
+}
+
 function dayRangeLabel(from: string, to: string): string {
   if (from.slice(0, 10) === to.slice(0, 10)) return dayLabel(from)
   const sameYear = from.slice(0, 4) === to.slice(0, 4)
@@ -302,6 +307,11 @@ const speedRuns = summary ? runsPerScenario(summary, 'speed') : null
 const journeyRuns = summary ? runsPerScenario(summary, 'journey') : null
 const stressRuns = summary ? runsPerScenario(summary, 'reliability') : null
 const suiteRuns = summary ? runsPerScenario(summary, 'suite') : null
+// Without results, Method states the harness defaults (benchmarks/run.mjs: --runs 10,
+// --reliability-runs 25, --suite-runs 5); with them, the counts the results were measured with.
+const methodRuns = summary
+  ? { speed: speedRuns, journey: journeyRuns, stress: stressRuns, suite: suiteRuns }
+  : { speed: 10, journey: 10, stress: 25, suite: 5 }
 
 // Tapsmith vs each competitor: where it was faster or tied, where its runs failed, its licence.
 const versus = own
@@ -415,27 +425,12 @@ const ownFastestJourney =
   platforms.every((p) => speedRank(summary!, p, journey.id, own.id) === 'fastest') &&
   !edges.some((e) => e.scenario.id === journey.id)
 
-// Search and social metadata, from the data.
-const title = summary
-  ? `${heading} (${dayLabel(summary.runDate, 'monthYear')})`
-  : `${heading}: method`
-const journeyMeta = journey
-  ? platforms.flatMap((p) => {
-      const timed = scenarioBars(summary!, p, journey.id).filter(
-        (b) =>
-          !NOT_COMPARED.includes(b.tool.id) &&
-          b.result.status === 'measured' &&
-          b.result.medianMs != null,
-      )
-      if (timed.length === 0) return []
-      const parts = timed
-        .slice(0, 2)
-        .map((b) => `${shortName(b.tool)} ${formatSeconds((b.result as MeasuredResult).medianMs)}`)
-      return [`${PLATFORM_NAMES[p]}, ${parts.join(', ')}`]
-    })
-  : []
+// Search and social metadata. Keywords come first, so a search result that cuts the title
+// (about 60 characters show) loses only the end of the tool list; the description stays under
+// about 155 characters.
+const title = `Mobile E2E benchmarks: ${ownName} vs ${competitorList}`
 const description = summary
-  ? `${journey ? `${journey.title} test, median time` : 'Median times'}: ${journeyMeta.join('; ')}. ${ownName}, ${competitorList} on ${summary.scenarios.length} scenarios, measured ${measuredLabel}. Method and suites included.`
+  ? `${ownName}, ${competitorList} timed on ${summary.scenarios.length} scenarios, measured ${measuredLabel}, with the method, suites and raw data.`
   : `Speed and reliability benchmarks of ${ownName} against ${competitorList}, coming soon. The method and every suite are on GitHub.`
 
 const jsonLd = summary
@@ -446,6 +441,7 @@ const jsonLd = summary
         headline: heading,
         description,
         url: PAGE_URL,
+        datePublished: summary.runDate,
         dateModified: summary.runDate,
         author: { '@type': 'Organization', name: 'Tapsmith', url: SITE_URL },
         publisher: { '@type': 'Organization', name: 'Tapsmith', url: SITE_URL },
@@ -640,12 +636,10 @@ const githubMark =
                   on one Mac, {measuredLabel}. Most numbers are the wall-clock time of one test file
                   run by the tool's own command, startup included.
                 </p>
+                {/* prettier-ignore */}
                 <p class="bm-lead">
-                  We make {ownName}. We also wrote the benchmark app and{' '}
-                  <a href={SUITES_URL} target="_blank" rel="noopener">
-                    every suite
-                  </a>
-                  , so read the <a href="#method">method</a> and check our work. No other project's
+                  We make {ownName}. We also wrote the benchmark app and <a href={SUITES_URL} target="_blank" rel="noopener">every suite</a>,
+                  so read the <a href="#method">method</a> and check our work. No other project's
                   maintainers have reviewed their suite yet.
                 </p>
                 <p class="bm-meta">
@@ -733,11 +727,9 @@ const githubMark =
               <div class="bm-charts">
                 {charts.map(({ platform, bars }) => (
                   <figure class="bm-chart">
+                    {/* prettier-ignore */}
                     <figcaption class="bm-chart-title">
-                      {PLATFORM_NAMES[platform]}
-                      <span class="bm-sr">
-                        , median {journey.id} time per tool, shorter is better
-                      </span>
+                      {PLATFORM_NAMES[platform]}<span class="bm-sr">, median {journey.id} time per tool, shorter is better</span>
                     </figcaption>
                     <ol class="bm-bars">
                       {bars.map(({ tool, result, widthPct, note }) => (
@@ -892,9 +884,7 @@ const githubMark =
                 <ul>
                   {tracing.map((t) => (
                     <li>
-                      {PLATFORM_NAMES[t.platform]}: {formatSeconds(t.offMs)} off,{' '}
-                      {formatSeconds(t.onMs)} on, {formatDelta(t.deltaMs)} ({signedPct(t.deltaPct)}
-                      ).
+                      {`${PLATFORM_NAMES[t.platform]}: ${formatSeconds(t.offMs)} off, ${formatSeconds(t.onMs)} on, ${formatDelta(t.deltaMs)} (${signedPct(t.deltaPct)}).`}
                     </li>
                   ))}
                 </ul>
@@ -911,9 +901,10 @@ const githubMark =
               <h2 class="tp-h2-medium" id="speed-title">
                 Speed scenarios
               </h2>
+              {/* prettier-ignore */}
               <p class="bm-section-desc">
-                {speedScenarios.length} scenarios, each isolating one kind of work
-                {speedRuns != null && <>, {speedRuns} timed runs per tool</>}. Each cell shows the
+                {speedScenarios.length} scenarios, each isolating one kind of work{speedRuns != null && `, ${speedRuns} timed runs per tool`}.
+                Each cell shows the
                 median and, under it, the fastest and slowest passing run. A pass count appears only
                 when a run failed. S1 is mostly each tool's startup, and that startup is part of
                 every other number too.
@@ -1031,13 +1022,13 @@ const githubMark =
               <h2 class="tp-h2-medium" id="stress-title">
                 Default behaviour under stress
               </h2>
+              {/* prettier-ignore */}
               <p class="bm-section-desc">
-                Each scenario puts something awkward on screen
-                {stressRuns != null && <> and runs {stressRuns} times per tool</>}; the cell shows
-                how many runs passed, with the median time of the passing ones under it. The suites
+                Each scenario puts something awkward on screen{stressRuns != null && ` and runs ${stressRuns} times per tool`};
+                the cell shows how many runs passed, with the median time of the passing ones under it. The suites
                 do what each tool's docs recommend and nothing more, so these measure default
-                behaviour. A tool that fails one here may pass with an explicit wait or a workaround
-                {stressNotes && <>, and where we know of one, the note says so</>}. Passing every
+                behaviour. A tool that fails one here may pass with an explicit wait or a workaround{stressNotes && ', and where we know of one, the note says so'}.
+                Passing every
                 run means a tool handled this screen every time we tried, not that it never flakes.
               </p>
               {stressTables.map((table) => (
@@ -1133,12 +1124,13 @@ const githubMark =
               <h2 class="tp-h2-medium" id="suite-title">
                 Six tests in one run
               </h2>
+              {/* prettier-ignore */}
               <p class="bm-section-desc">
                 Every other number on this page is one test file per command, so each one includes
                 the tool's startup. {suiteScenario.id} runs{' '}
                 {suiteMemberIds.length > 0 ? listJoin(suiteMemberIds) : 'several tests'} with one
-                command, the way a suite usually runs, so startup is paid once
-                {suiteRuns != null && <> ({suiteRuns} timed runs per tool)</>}. The harness resets
+                command, the way a suite usually runs, so startup is paid once{suiteRuns != null && ` (${suiteRuns} timed runs per tool)`}.
+                The harness resets
                 the app once, before the command, and {journey?.id ?? 'the journey'} goes last so
                 its sign-in can't change the screens the other tests start from.
               </p>
@@ -1236,13 +1228,11 @@ const githubMark =
                     </h3>
                     {journeyTimes.length > 0 && journey && (
                       <p>
-                        On the {journey.title.toLowerCase()}, {shortName(tool)} took{' '}
-                        {listJoin(
+                        {`On the ${journey.title.toLowerCase()}, ${shortName(tool)} took ${listJoin(
                           journeyTimes.map(
                             (t) => `${formatSeconds(t.theirs)} on ${PLATFORM_NAMES[t.platform]}`,
                           ),
-                        )}
-                        ; {ownName} took {listJoin(journeyTimes.map((t) => formatSeconds(t.mine)))}.
+                        )}; ${ownName} took ${listJoin(journeyTimes.map((t) => formatSeconds(t.mine)))}.`}
                       </p>
                     )}
                     <p>
@@ -1298,8 +1288,7 @@ const githubMark =
                       {f.kind === 'unsupported' ? (
                         <>
                           {!f.reason.startsWith(f.tool) && `${f.tool}: `}
-                          {f.reason}
-                          {!/[.!?]$/.test(f.reason) && '.'}
+                          {sentence(f.reason)}
                           {f.docsUrl && (
                             <>
                               {' '}
@@ -1314,16 +1303,10 @@ const githubMark =
                           {f.tool}, {f.where}: {f.passes}.{' '}
                           {f.note && (
                             <>
-                              {f.note.text}
-                              {!/[.!?]$/.test(f.note.text) && '.'}{' '}
-                              {f.note.url && (
-                                <>
-                                  <a href={f.note.url} target="_blank" rel="noopener">
-                                    Details
-                                  </a>
-                                  .{' '}
-                                </>
-                              )}
+                              {sentence(f.note.text)}{' '}
+                              {f.note.url &&
+                                // prettier-ignore
+                                <><a href={f.note.url} target="_blank" rel="noopener">Details</a>.{' '}</>}
                             </>
                           )}
                           {failedDurations(f.failedMs)}
@@ -1406,10 +1389,8 @@ const githubMark =
           <h2 class="tp-h2-medium" id="method-title">Method</h2>
           <p class="bm-section-desc">
             The full method is in{' '}
-            <a href={SPEC_URL} target="_blank" rel="noopener">
-              <code>benchmarks/SPEC.md</code>
-            </a>
-            . In short:
+            <a href={SPEC_URL} target="_blank" rel="noopener"><code>benchmarks/SPEC.md</code></a>.
+            In short:
           </p>
           <ul class="bm-limits">
             <li>
@@ -1435,11 +1416,12 @@ const githubMark =
                 ' ' +
                   listJoin(
                     [
-                      speedRuns != null && `${speedRuns} timed runs per speed scenario`,
-                      journeyRuns != null && `${journeyRuns} for the journey`,
-                      stressRuns != null && `${stressRuns} per stress scenario`,
-                      suiteRuns != null &&
-                        `${suiteRuns} for ${suiteScenario?.id ?? 'the suite run'}`,
+                      methodRuns.speed != null &&
+                        `${methodRuns.speed} timed runs per speed scenario`,
+                      methodRuns.journey != null && `${methodRuns.journey} for the journey`,
+                      methodRuns.stress != null && `${methodRuns.stress} per stress scenario`,
+                      methodRuns.suite != null &&
+                        `${methodRuns.suite} for ${suiteScenario?.id ?? 'the suite run'}`,
                     ].filter((x): x is string => typeof x === 'string'),
                   ) +
                   '.'
@@ -1489,8 +1471,7 @@ const githubMark =
                 Environment
               </h2>
               <p class="bm-section-desc">
-                Measured {measuredLabel}
-                {multiSession && <>, in {sessions.length} sessions on one machine</>}.
+                {`Measured ${measuredLabel}${multiSession ? `, in ${sessions.length} sessions on one machine` : ''}.`}
               </p>
               <div class="bm-env-grid">
                 <div class="bm-table-wrap">
@@ -1658,22 +1639,17 @@ const githubMark =
           <h2 class="tp-h2-medium" id="questions-title">Questions</h2>
           <h3>Who ran these?</h3>
           <p>
-            We did: the team that makes {ownName}
-            {
-              summary && (
-                <>
-                  , on the machine listed under <a href="#environment">Environment</a>,{' '}
-                  {measuredLabel}
-                </>
-              )
-            }
-            . No other project has reviewed them yet.
+            We did: the team that makes {ownName}{
+              summary &&
+                // prettier-ignore
+                <>, on the machine listed under <a href="#environment">Environment</a>, {measuredLabel}</>
+            }. No other project has reviewed them yet.
           </p>
           <h3>
             {
               ownFastestJourney
                 ? `Why is ${ownName} fastest in your own benchmark?`
-                : `Why does ${ownName} do well in your own benchmark?`
+                : `Can I trust a benchmark the ${ownName} team ran?`
             }
           </h3>
           <p>
