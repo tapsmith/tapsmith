@@ -18,8 +18,8 @@ export default defineConfig({
   bundleId: "dev.tapsmith.bench",
   ...(id ? { deviceId: id } : {}),
   testDir: "tests",
-  // The Detox and WebdriverIO suites allow 300 s per test too: S4 under load outlasts the 30 s default.
-  timeout: 300_000,
+  // 400 s per test, as the Detox and WebdriverIO suites allow: more than any S4 scroll limit.
+  timeout: 400_000,
   workers: 1,
   retries: 0,
 })

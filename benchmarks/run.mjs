@@ -10,8 +10,9 @@
 //     (carries on an interrupted timed run: same options, skips every run the file already has)
 //
 // Before every run, untimed: the tool's build of the app is installed, the app's data and
-// permissions are reset, and every tool's on-device agent is stopped. Runs interleave the tools
-// (round-robin per iteration), so drift on the host never lands on one tool.
+// permissions are reset, and every tool's on-device agent is stopped. Runs interleave the tools,
+// in a different shuffled order for every round and scenario, so drift on the host never lands on
+// one tool and no tool always runs right after the same other one.
 // Writes results/<timestamp>-<platform>-runs.json (results/verify/ with --verify) as it goes, and logs
 // to logs/<date>/. summarize.mjs turns runs files into the summary the website reads.
 import { spawn } from "node:child_process"
@@ -28,9 +29,11 @@ const { values: opts } = parseArgs({
     tool: { type: "string" },
     scenario: { type: "string" },
     runs: { type: "string", default: "10" },
-    "reliability-runs": { type: "string", default: "50" },
+    "reliability-runs": { type: "string", default: "25" },
+    "suite-runs": { type: "string", default: "5" },
     warmup: { type: "string", default: "1" },
-    timeout: { type: "string", default: "300" },
+    // Seconds per run; a suite run (several files) gets three times as long.
+    timeout: { type: "string", default: "420" },
     verify: { type: "boolean", default: false },
     record: { type: "boolean", default: false },
     // Quiet host, in CPU cores: the device itself idle, and the rest of the machine near its desktop
@@ -54,7 +57,9 @@ const pick = (list, csv, key) => {
 }
 const tools = pick(TOOLS, opts.tool, "id")
 const scenarios = pick(SCENARIOS, opts.scenario, "id")
-const timedRuns = (s) => (opts.verify || opts.record ? 1 : s.kind === "reliability" ? Number(opts["reliability-runs"]) : Number(opts.runs))
+const timedRuns = (s) =>
+  opts.verify || opts.record ? 1 : s.kind === "reliability" ? Number(opts["reliability-runs"]) : s.kind === "suite" ? Number(opts["suite-runs"]) : Number(opts.runs)
+const timeoutMs = (s) => Number(opts.timeout) * 1000 * (s.kind === "suite" ? 3 : 1)
 const warmups = opts.verify || opts.record ? 0 : Number(opts.warmup)
 
 // A timed run has the machine to itself: a second harness (the other platform, say) would load the
@@ -115,6 +120,11 @@ const record = opts.resume ? resumed() : {
   runs: [],
 }
 const save = () => writeFileSync(outFile, JSON.stringify(record, null, 2) + "\n")
+// A timed run names every tool's exact version, or its numbers can't be attributed.
+if (!opts.verify) {
+  const unread = record.tools.filter((t) => !t.version || /unknown|\?|null|undefined/.test(t.version))
+  if (unread.length) fail(`can't read the version of ${unread.map((t) => `${t.id} (${t.version})`).join(", ")}`)
+}
 save()
 
 // Resuming: the same tools at the same versions on the same platform, or the runs wouldn't compare.
@@ -151,9 +161,9 @@ if (opts.resume) {
 for (let iteration = 0; iteration < maxIterations; iteration++) {
   for (const scenario of scenarios) {
     if (iteration >= warmups + timedRuns(scenario)) continue
-    for (const tool of tools) {
+    for (const [position, tool] of toolOrder(iteration, scenario).entries()) {
       if (isUnsupported(tool, scenario) || done(tool, scenario, iteration)) continue
-      await runOnce(tool, scenario, iteration)
+      await runOnce(tool, scenario, iteration, position)
     }
   }
 }
@@ -161,6 +171,25 @@ record.finishedAt = new Date().toISOString()
 save()
 stopLeftovers()
 log("done")
+
+// The tools in a different order for every round and scenario: a seeded shuffle, the same on every
+// machine and on a resume, so no tool always runs first or always follows the same tool.
+function toolOrder(iteration, scenario) {
+  let seed = (iteration + 1) * 1000 + SCENARIOS.findIndex((s) => s.id === scenario.id) + 1
+  const random = () => {
+    // mulberry32
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+  const order = [...tools]
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(random() * (i + 1))
+    ;[order[i], order[j]] = [order[j], order[i]]
+  }
+  return order
+}
 
 function pending() {
   const list = []
@@ -173,25 +202,27 @@ function pending() {
   return list
 }
 
-async function runOnce(tool, scenario, iteration) {
+async function runOnce(tool, scenario, iteration, position = null) {
   const warmup = iteration < warmups
   const label = `${tool.id} ${scenario.id} #${iteration < 0 ? "resume warm-up" : warmup ? "warm-up" : iteration - warmups + 1}`
   device.ensureBuild(tool.build)
   device.reset()
   stopLeftovers()
   // Wait for a quiet host: the device done with the last run, and no build or other emulator
-  // running. Two quiet samples in a row, for at most about 5 minutes; then the run goes ahead and
-  // its CPU figures say how busy the host was. (Verify runs check the suites, not timings, so they
-  // don't wait.)
+  // running. Two quiet samples in a row; until then the run waits, however long that takes, and
+  // says so every 5 minutes. (Verify runs check the suites, not timings, so they don't wait.)
   let cpu = cpuNow(platform, opts.device)
   const isQuiet = (c) => c.device <= Number(opts["max-device-cpu"]) && c.other <= Number(opts["max-other-cpu"])
-  for (let i = 0, quietInARow = 0; !opts.verify && i < 100 && quietInARow < 2; i++) {
+  const waitStarted = Date.now()
+  for (let i = 1, quietInARow = 0; !opts.verify && quietInARow < 2; i++) {
     quietInARow = isQuiet(cpu) ? quietInARow + 1 : 0
     if (quietInARow < 2) {
+      if (i % 300 === 0) log(`${label}: waiting for a quiet host (device ${cpu.device} cores, rest ${cpu.other})`)
       await sleep(1000)
       cpu = cpuNow(platform, opts.device)
     }
   }
+  const waitedMs = Date.now() - waitStarted
   const load = loadAverage()
 
   const logFile = path.join(logDir, `${tool.id}-${platform}-${scenario.id}-${iteration}.log`)
@@ -205,7 +236,7 @@ async function runOnce(tool, scenario, iteration) {
   }
   const recordingStart = Date.now()
   const started = performance.now()
-  const { code, output } = await execTimed(cmd, args, { cwd: tool.dir, env }, Number(opts.timeout) * 1000)
+  const { code, output } = await execTimed(cmd, args, { cwd: tool.dir, env }, timeoutMs(scenario))
   const wallMs = Math.round(performance.now() - started)
   if (stopRecording) {
     await sleep(1500)
@@ -226,6 +257,8 @@ async function runOnce(tool, scenario, iteration) {
     log: path.relative(BENCH, logFile),
     loadAverage: Math.round(load * 100) / 100,
     hostCpu: cpu,
+    position, // where the tool ran in this round's shuffled order
+    waitedMs, // how long it waited for a quiet host
     ...(opts.record ? { recording: { file: `${tool.id}-${platform}-${scenario.id}.mp4`, commandStartMs: 1500, epochMs: recordingStart } } : {}),
   })
   save()

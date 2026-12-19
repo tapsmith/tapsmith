@@ -1,7 +1,7 @@
 // WebdriverIO's test runner with Appium (UiAutomator2 on Android, XCUITest on iOS), started by
 // @wdio/appium-service as most WebdriverIO projects do. The harness (../../run.mjs) sets
-// BENCH_PLATFORM and BENCH_DEVICE, resets the app, and runs one spec per invocation:
-// `npx wdio run wdio.conf.ts --spec tests/<scenario>.e2e.ts`.
+// BENCH_PLATFORM and BENCH_DEVICE, resets the app, and runs one spec per invocation
+// (`npx wdio run wdio.conf.ts --spec tests/<scenario>.e2e.ts`), or several for the suite run.
 import path from "node:path"
 
 const ios = process.env.BENCH_PLATFORM === "ios"
@@ -20,7 +20,7 @@ export const config: WebdriverIO.Config = {
   // The first session on a simulator builds WebDriverAgent, which takes minutes.
   connectionRetryTimeout: 600000,
   framework: "mocha",
-  mochaOpts: { ui: "bdd", timeout: 300000 },
+  mochaOpts: { ui: "bdd", timeout: 400000 },
   reporters: ["spec"],
   // The service knows Appium is up only from its info-level "listener started" line, so Appium's
   // log level must stay at info or below: at "error" the service waits out appiumStartTimeout.
@@ -33,6 +33,8 @@ export const config: WebdriverIO.Config = {
           "appium:app": path.resolve("../../app/build/ios/TapsmithBench.app"),
           "appium:bundleId": APP_ID,
           "appium:noReset": true,
+          // A new session per spec file: start the app afresh for each, as a suite of files needs.
+          "appium:forceAppLaunch": true,
           ...(device ? { "appium:udid": device } : {}),
         }
       : {
@@ -42,6 +44,8 @@ export const config: WebdriverIO.Config = {
           "appium:appPackage": APP_ID,
           "appium:appActivity": ".MainActivity",
           "appium:noReset": true,
+          // A new session per spec file: start the app afresh for each, as a suite of files needs.
+          "appium:forceAppLaunch": true,
           ...(device ? { "appium:udid": device } : {}),
         },
   ],

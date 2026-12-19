@@ -14,7 +14,7 @@ const rows: { id: string; label: string; route: keyof RootStackParamList }[] = [
   { id: "open-r1", label: "R1 · Carousel", route: "Carousel" },
   { id: "open-r2", label: "R2 · Toast", route: "Toast" },
   { id: "open-r3", label: "R3 · Keyboard", route: "Keyboard" },
-  { id: "open-r4", label: "R4 · Late overlay", route: "LateOverlay" },
+  { id: "open-r4", label: "R4 · Loading overlay", route: "LateOverlay" },
   { id: "open-r5", label: "R5 · PIN pad", route: "Pin" },
 ]
 

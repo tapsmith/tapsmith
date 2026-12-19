@@ -5,12 +5,24 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, it } from 'node:test'
 
 import {
+  edgesOver,
+  failuresOf,
+  findingSentence,
   formatDelta,
   formatPassRate,
   formatPercent,
   formatSeconds,
   isSafeAssetName,
+  isTie,
+  listJoin,
+  measuredBetween,
+  runsPerScenario,
   scenarioBars,
+  shortName,
+  speedRank,
+  suiteMembers,
+  suiteRows,
+  timedResults,
   tracingCost,
 } from '../src/lib/benchmarks.ts'
 import {
@@ -265,5 +277,180 @@ describe('picking results', () => {
       deltaPct: 10,
     })
     assert.equal(tracingCost(summary, 'ios'), null)
+  })
+})
+
+describe('comparisons', () => {
+  const tool = (id, highlight = false) => ({
+    id,
+    name: id === 'appium' ? 'Appium (WebdriverIO)' : id,
+    version: '1',
+    url: '',
+    license: 'MIT',
+    highlight,
+  })
+  const res = (tool, scenario, medianMs, passed = 10, runs = 10, platform = 'android') => ({
+    tool,
+    platform,
+    scenario,
+    status: 'measured',
+    runs,
+    passed,
+    passRate: passed / runs,
+    medianMs,
+    p90Ms: medianMs,
+    minMs: medianMs,
+    maxMs: medianMs,
+    lowPassRate: passed / runs < 0.8,
+  })
+  const scenario = (id, kind, description = '') => ({ id, kind, title: id, description })
+  const summary = {
+    scenarios: [
+      scenario('S1', 'speed'),
+      scenario('S4', 'speed'),
+      scenario('R4', 'reliability'),
+      scenario('J1', 'journey'),
+      {
+        ...scenario('M1', 'suite', 'S1, S4 and J1 run by one command, so startup is paid once.'),
+        members: ['S1', 'S4', 'J1'],
+      },
+    ],
+    tools: [tool('tapsmith', true), tool('tapsmith-trace', true), tool('appium'), tool('b')],
+    results: [
+      res('tapsmith', 'S1', 1000),
+      res('tapsmith', 'S4', 20_000),
+      res('tapsmith', 'R4', 3000, 25, 25),
+      res('tapsmith', 'J1', 10_000),
+      res('tapsmith', 'M1', 25_000, 5, 5),
+      // Tracing is a mode of Tapsmith: faster here, it still changes nothing.
+      res('tapsmith-trace', 'J1', 1),
+      res('appium', 'S1', 1040),
+      res('appium', 'S4', 12_000, 3, 10),
+      res('appium', 'R4', null, 0, 25),
+      res('appium', 'J1', 15_000),
+      res('b', 'S1', 2000),
+      res('b', 'J1', 10_400, 9, 10),
+      {
+        tool: 'b',
+        platform: 'android',
+        scenario: 'S4',
+        status: 'unsupported',
+        reason: 'r',
+        docsUrl: null,
+      },
+      res('tapsmith', 'J1', 30_000, 10, 10, 'ios'),
+      res('appium', 'J1', 20_000, 10, 10, 'ios'),
+      res('b', 'J1', 29_000, 10, 10, 'ios'),
+    ],
+  }
+
+  it('counts medians within 5% as a tie, either way round', () => {
+    assert.equal(isTie(1000, 1050), true)
+    assert.equal(isTie(1050, 1000), true)
+    assert.equal(isTie(1000, 1051), false)
+  })
+
+  it('orders timed results fastest first, without tracing or results with no time', () => {
+    assert.deepEqual(
+      timedResults(summary, 'android', 'J1').map((t) => t.tool.id),
+      ['tapsmith', 'b', 'appium'],
+    )
+    assert.deepEqual(
+      timedResults(summary, 'android', 'R4').map((t) => t.tool.id),
+      ['tapsmith'],
+    )
+  })
+
+  it('ranks a median as fastest, a tie or neither', () => {
+    assert.equal(speedRank(summary, 'android', 'S1', 'tapsmith'), 'fastest')
+    assert.equal(speedRank(summary, 'android', 'S1', 'appium'), 'tie')
+    assert.equal(speedRank(summary, 'android', 'S1', 'b'), null)
+    assert.equal(speedRank(summary, 'android', 'R4', 'tapsmith'), null)
+  })
+
+  it('finds where a competitor was faster or tied, timed scenarios only', () => {
+    assert.deepEqual(
+      edgesOver(summary, 'tapsmith', 'appium').map((e) => [e.platform, e.scenario.id, e.kind]),
+      [
+        ['ios', 'J1', 'faster'],
+        ['android', 'S1', 'tie'],
+        ['android', 'S4', 'faster'],
+      ],
+    )
+    assert.deepEqual(
+      edgesOver(summary, 'tapsmith', 'b').map((e) => [e.platform, e.scenario.id, e.kind]),
+      [
+        ['android', 'J1', 'tie'],
+        ['ios', 'J1', 'tie'],
+      ],
+    )
+  })
+
+  it('lists a tool’s results with failed runs in page order', () => {
+    assert.deepEqual(
+      failuresOf(summary, 'appium').map((r) => `${r.platform} ${r.scenario}`),
+      ['android S4', 'android R4'],
+    )
+    assert.deepEqual(failuresOf(summary, 'tapsmith'), [])
+  })
+
+  it('writes the finding sentence from the data, saying when it is a tie or a loss', () => {
+    assert.equal(
+      findingSentence(summary, 'android', 'J1', 'the journey'),
+      'On Android, tapsmith (10.0 s) and b (10.4 s, 9 of 10 runs passed) ran the journey within 5% of each other, which we count as a tie.',
+    )
+  })
+
+  it('writes the finding sentence when Tapsmith is not fastest', () => {
+    assert.equal(
+      findingSentence(summary, 'ios', 'J1', 'the journey'),
+      'On iOS, Appium ran the journey fastest, in 20.0 s; tapsmith took 30.0 s.',
+    )
+    assert.equal(findingSentence(summary, 'ios', 'S1', 'it'), null)
+  })
+
+  it('reads suite members and sums their medians', () => {
+    const m1 = summary.scenarios.find((s) => s.id === 'M1')
+    assert.deepEqual(
+      suiteMembers(summary, m1).map((s) => s.id),
+      ['S1', 'S4', 'J1'],
+    )
+    const rows = suiteRows(summary, 'android', m1)
+    assert.deepEqual(
+      rows.map((r) => [r.tool.id, r.separateMs]),
+      [['tapsmith', 31_000]],
+    )
+  })
+
+  it('joins lists and shortens names', () => {
+    assert.equal(listJoin([]), '')
+    assert.equal(listJoin(['a']), 'a')
+    assert.equal(listJoin(['a', 'b', 'c']), 'a, b and c')
+    assert.equal(shortName(summary.tools[2]), 'Appium')
+  })
+
+  it('reads runs per scenario kind and the measured dates', () => {
+    assert.equal(runsPerScenario(summary, 'speed'), 10)
+    assert.equal(runsPerScenario(summary, 'reliability'), 25)
+    assert.equal(runsPerScenario(summary, 'suite'), 5)
+    assert.deepEqual(measuredBetween({ runDate: '2026-12-18' }), {
+      from: '2026-12-18',
+      to: '2026-12-18',
+    })
+    assert.deepEqual(
+      measuredBetween({
+        runDate: '2026-12-18',
+        sessions: [{ startedAt: '2026-12-18T02:00:00Z' }, { startedAt: '2026-12-12T10:00:00Z' }],
+      }),
+      { from: '2026-12-12', to: '2026-12-18' },
+    )
+  })
+})
+
+describe('the sample fixture', () => {
+  it('has a suite scenario, notes and failed-run times to render', () => {
+    assert.ok(SAMPLE.scenarios.some((s) => s.kind === 'suite'))
+    assert.ok(SAMPLE.results.some((r) => r.note?.url))
+    assert.ok(SAMPLE.results.some((r) => r.scenario === 'M1' && r.failedMs?.length > 0))
   })
 })

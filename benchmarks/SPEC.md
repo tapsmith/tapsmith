@@ -63,22 +63,27 @@ tool's own actions and assertions (auto-waiting) are part of what is measured an
 | S7 | Accept a system permission dialog | Leaving the app's own hierarchy |
 
 Row 420 is beyond the default scroll limit of Tapsmith and Mobilewright (10 swipes), Maestro (20 s)
-and e2e (30 s), so their S4 suites raise it: to 50 swipes (100 for Mobilewright, whose iOS swipes
-travel unevenly), 90 s for e2e, and 180 s for Maestro, whose slower swipes need longer. Tools that scroll until the element shows or the list ends need nothing.
-The Mobilewright, Detox and WebdriverIO suites allow 300 s per test, since S4 on a loaded host outlasts their
-defaults. Tapsmith keeps its default (three times the 30 s action timeout, 90 s), which a config can only raise
-together with the action timeout. Maestro and e2e have no per-test timeout.
+and e2e (30 s), so every suite gives its tool the same allowance: 100 scrolls where the limit is a
+count (Tapsmith, Mobilewright, Appium), 360 s where it is a time (Maestro, e2e). Detox scrolls until
+the element shows or the list ends, so it needs nothing. Appium scrolls the way each driver
+documents: UiAutomator's `UiScrollable.scrollIntoView` on Android, `mobile: scroll` on iOS.
+The Mobilewright, Detox and WebdriverIO suites allow 400 s per test, more than any scroll limit.
+Tapsmith keeps its default (three times the 30 s action timeout, 90 s), which a config can only raise
+together with the action timeout. Maestro and e2e have no per-test timeout. The harness stops any run
+after 420 s.
 
 ### Reliability: stress scenarios
 
-Each runs 50 times per tool. The metric is the **pass rate**, with time as a secondary column.
+Each runs 25 times per tool. The metric is the **pass rate**, with time as a secondary column. These
+measure what each tool does **by default**, as a test written from its docs would be: a tool that
+fails one may pass with an explicit wait or a workaround, and the results say which.
 
 | ID | Scenario | Failure mode it probes |
 |---|---|---|
 | R1 | Tap a button next to an auto-paging carousel | Taps cancelled by concurrent scroll |
 | R2 | Assert a toast that shows for 1.5 s | Waiting precision |
 | R3 | Type into a field, dismiss the keyboard the tool's own way, tap the submit button it covered | Keyboard handling and occlusion |
-| R4 | Tap a button while an overlay slides in late (300 ms) | Tapping through or behind overlays |
+| R4 | Tap a button that a "Please wait" overlay covers from the first frame for 4 s | Tapping through or behind overlays |
 | R5 | Type a PIN on a keypad that appears with an animation | Input during transitions |
 
 ### Journey
@@ -89,19 +94,34 @@ Each runs 50 times per tool. The metric is the **pass rate**, with time as a sec
 
 J1 gives the headline number and the side-by-side videos.
 
+### Suite run
+
+| ID | Scenario |
+|---|---|
+| M1 | S1, S2, S3, S5, S6 and J1 run by one command, as a suite would be: startup is paid once |
+
+Every other scenario times one file per command, startup included. M1 shows what that costs over a
+suite. 5 timed runs per tool; the harness allows it three times the per-run limit.
+
 ## Measurement
 
 - **What's timed:** the wall clock of the tool's own CLI command for one test file, from spawn to
   exit. This includes the tool's startup cost, because users pay it. S1 (launch to first assertion)
   shows that fixed cost on its own, so the other scenarios can be read against it.
-- **Runs:** 1 untimed warm-up, then N=10 timed runs per scenario per tool (50 for R*). Report
-  the median, p90 and min–max. Runs are interleaved across tools (round-robin), so thermal drift or
-  background noise doesn't land on one tool.
+- **Runs:** 1 untimed warm-up, then N=10 timed runs per scenario per tool (25 for R*, 5 for M1).
+  Report the median and min–max (p90 stays in the data; at n=10 it is little more than the
+  slowest run). Runs are interleaved across tools, in a seeded shuffled order that changes every
+  round and scenario, so thermal drift or background noise doesn't land on one tool and no tool
+  always follows the same other one.
+- **Ties:** a median within 5% of the fastest counts as a tie, and the page says so.
+- **Exclusions:** a run is excluded only when the harness or host failed, not the tool: the device
+  went offline, the emulator wedged, or the machine was used for something else. Each exclusion is
+  listed with its reason; a tool's own failure is never excluded.
 - **A failed run** counts against the pass rate and is excluded from the timing stats. A tool under
   80% pass rate on a speed scenario has its time shown greyed out with a footnote.
 - **Quiet host:** no builds, adb or simctl calls outside the harness during a timed queue. The
   harness waits before each run until the device is idle and the rest of the machine is near its
-  desktop baseline, measured as CPU over one second (the load average lags: it stays high for a
+  desktop baseline, however long that takes, measured as CPU over one second (the load average lags: it stays high for a
   minute or two after a heavy run on an already idle emulator). Each run records both figures.
 - **Native binaries:** every tool runs natively on the host's architecture (on Apple silicon,
   Maestro on an arm64 JDK, not an x86_64 one under Rosetta).

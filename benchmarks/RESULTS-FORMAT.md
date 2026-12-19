@@ -38,6 +38,8 @@ type Run = {
   log: string // path of the run's full output, relative to benchmarks/
   loadAverage: number // the host's 1-minute load average as the run started
   hostCpu: { device: number; other: number } // CPU cores in use as the run started: the device's own processes, and the rest
+  position?: number | null // where the tool ran in its round's shuffled order (from December 2026)
+  waitedMs?: number // how long the run waited for a quiet host before starting
 }
 ```
 
@@ -46,8 +48,29 @@ type Run = {
 ```ts
 type Summary = {
   schemaVersion: 1
-  runDate: string // YYYY-MM-DD
-  environment: Environment
+  runDate: string // YYYY-MM-DD: the day the newest data was measured
+  environment: Environment // merged across sessions; sessions say which applies to which tool
+  // Each runs file the summary took results from (narrowed to the tools taken from it). Added in
+  // December 2026; older summaries have none.
+  sessions?: {
+    platform: "android" | "ios"
+    tools: string[] // Tool.ids
+    startedAt: string
+    finishedAt: string | null
+    resumedAt: string[]
+    environment: Partial<Environment>
+  }[]
+  // A tool rerun in a later session only to check drift between sessions (`--control`): its
+  // medians there ÷ its published medians, over the scenarios both have a time for. Never results.
+  controls?: {
+    platform: "android" | "ios"
+    tool: string
+    startedAt: string // the control session
+    scenarios: number
+    medianRatio: number // below 1: the host ran faster in the control session
+    minRatio: number
+    maxRatio: number
+  }[]
   tools: Tool[]
   scenarios: Scenario[]
   results: Result[]
@@ -74,7 +97,8 @@ type Tool = {
 
 type Scenario = {
   id: string // "S1".."S7", "R1".."R5", "J1"
-  kind: "speed" | "reliability" | "journey"
+  kind: "speed" | "reliability" | "journey" | "suite" // suite: several files run by one command
+  members?: string[] // a suite run's scenario ids, e.g. ["S1", "S2", "J1"]
   title: string // e.g. "20 sequential taps"
   description: string // one sentence on what it isolates
 }
@@ -94,6 +118,9 @@ type Result =
       minMs: number | null
       maxMs: number | null
       lowPassRate: boolean // passRate < 0.8: show the time greyed out with a footnote
+      timesMs?: number[] // every passing run's time, sorted (from December 2026)
+      failedMs?: number[] // how long each failed run took before it failed
+      note?: { text: string; url?: string } | null // hand-written (summarize.mjs --notes): why it failed
     }
   | {
       tool: string

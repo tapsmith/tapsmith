@@ -30,18 +30,21 @@ export async function type(el: ChainablePromiseElement, value: string) {
   await el.setValue(value)
 }
 
-// Swipes up until the element is displayed: rows of a virtualised list exist only once
-// they're near the screen. Up to 50 swipes, the limit the other suites use for S4.
-export async function scrollTo(el: ChainablePromiseElement) {
-  const { width, height } = await browser.getWindowSize()
-  for (let i = 0; i < 50 && !(await el.isDisplayed()); i++) {
-    await browser
-      .action("pointer", { parameters: { pointerType: "touch" } })
-      .move({ x: Math.round(width / 2), y: Math.round(height * 0.75) })
-      .down()
-      .move({ x: Math.round(width / 2), y: Math.round(height * 0.35), duration: 300 })
-      .up()
-      .perform()
+// Scrolls a virtualised list until the element is displayed, the way each driver documents it: on
+// Android, UiAutomator's UiScrollable (rows exist only once they're near the screen, so it scrolls
+// and searches as it goes); on iOS, the XCUITest driver's `mobile: scroll`, one screen at a time,
+// because XCTest can only scroll to an element that already exists. Up to 100 scrolls, the limit
+// every suite uses for S4.
+export async function scrollTo(testId: string) {
+  if (browser.isAndroid) {
+    await $(
+      `android=new UiScrollable(new UiSelector().scrollable(true)).setMaxSearchSwipes(100).scrollIntoView(new UiSelector().resourceId("${testId}"))`,
+    ).waitForDisplayed()
+    return
+  }
+  const el = $(`~${testId}`)
+  for (let i = 0; i < 100 && !(await el.isDisplayed()); i++) {
+    await browser.execute("mobile: scroll", { direction: "down" })
   }
   await el.waitForDisplayed()
 }

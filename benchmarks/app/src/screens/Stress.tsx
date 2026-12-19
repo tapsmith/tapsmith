@@ -88,31 +88,24 @@ export function Keyboard() {
   )
 }
 
-// R4: a "Please wait" overlay slides over the screen 300 ms after it opens and swallows touches
-// until 1.5 s. A tap that lands on the overlay is lost.
-export const OVERLAY_IN_MS = 300
-export const OVERLAY_OUT_MS = 1500
+// R4: a "Please wait" overlay covers the screen from its first frame, swallows touches, and slides
+// away after 4 s. A tap that lands on it is lost. (Until December 2026 it slid in 300 ms after the
+// screen opened and left at 1.5 s: a race that a tool could also pass by tapping early or late.)
+export const OVERLAY_OUT_MS = 4000
 export function LateOverlay() {
   const [continued, setContinued] = useState(false)
-  const [overlay, setOverlay] = useState(false)
-  const slide = useRef(new Animated.Value(1)).current
+  const [overlay, setOverlay] = useState(true)
+  const slide = useRef(new Animated.Value(0)).current
   useEffect(() => {
-    const inTimer = setTimeout(() => {
-      setOverlay(true)
-      Animated.timing(slide, { toValue: 0, duration: 200, useNativeDriver: true }).start()
-    }, OVERLAY_IN_MS)
     const outTimer = setTimeout(() => {
       Animated.timing(slide, { toValue: 1, duration: 200, useNativeDriver: true }).start(() => setOverlay(false))
     }, OVERLAY_OUT_MS)
-    return () => {
-      clearTimeout(inTimer)
-      clearTimeout(outTimer)
-    }
+    return () => clearTimeout(outTimer)
   }, [slide])
   const height = Dimensions.get("window").height
   return (
     <View style={{ flex: 1 }}>
-      <Screen title="Late overlay">
+      <Screen title="Loading overlay">
         <Button testID="continue" label="Continue" onPress={() => setContinued(true)} />
         <Body testID="continued">{continued ? "Continued" : "Waiting"}</Body>
       </Screen>

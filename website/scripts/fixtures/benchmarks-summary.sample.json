@@ -147,6 +147,13 @@
       "kind": "journey",
       "title": "Sign in to checkout",
       "description": "Sign in, browse, open detail, add to basket, check out, verify (~40 steps)."
+    },
+    {
+      "id": "M1",
+      "kind": "suite",
+      "title": "Six tests in one run",
+      "description": "S1, S2, S3, S5, S6 and J1 run by one command, so startup is paid once.",
+      "members": ["S1", "S2", "S3", "S5", "S6", "J1"]
     }
   ],
   "results": [
@@ -806,7 +813,11 @@
       "p90Ms": 6256,
       "minMs": 5195,
       "maxMs": 6982,
-      "lowPassRate": true
+      "lowPassRate": true,
+      "failedMs": [
+        5000, 5020, 5040, 5060, 5080, 5100, 5120, 5140, 5160, 5180, 5200, 5220, 5240, 5260, 5280,
+        5300, 5320, 5340, 5360
+      ]
     },
     {
       "tool": "appium",
@@ -1234,7 +1245,12 @@
       "p90Ms": 55811,
       "minMs": 46343,
       "maxMs": 62289,
-      "lowPassRate": true
+      "lowPassRate": true,
+      "failedMs": [12001, 13502, 14003],
+      "note": {
+        "text": "Sample note: the search field lost focus before typing finished",
+        "url": "https://example.com/sample-note"
+      }
     },
     {
       "tool": "mobilewright",
@@ -1318,7 +1334,11 @@
       "p90Ms": null,
       "minMs": null,
       "maxMs": null,
-      "lowPassRate": true
+      "lowPassRate": true,
+      "failedMs": [30000, 30010, 30020, 30030, 30040, 30050, 30060, 30070, 30080, 30090],
+      "note": {
+        "text": "Sample note: an explicit wait for the content makes this pass"
+      }
     },
     {
       "tool": "mobilewright",
@@ -2679,6 +2699,249 @@
       "minMs": 44506,
       "maxMs": 59820,
       "lowPassRate": false
+    },
+    {
+      "tool": "tapsmith",
+      "platform": "android",
+      "scenario": "M1",
+      "status": "measured",
+      "runs": 5,
+      "passed": 5,
+      "passRate": 1,
+      "medianMs": 27220,
+      "p90Ms": 28309,
+      "minMs": 26403,
+      "maxMs": 28581,
+      "lowPassRate": false,
+      "timesMs": [26403, 26948, 27220, 27764, 28581],
+      "failedMs": [],
+      "note": null
+    },
+    {
+      "tool": "tapsmith-trace",
+      "platform": "android",
+      "scenario": "M1",
+      "status": "measured",
+      "runs": 5,
+      "passed": 5,
+      "passRate": 1,
+      "medianMs": 28594,
+      "p90Ms": 29738,
+      "minMs": 27736,
+      "maxMs": 30024,
+      "lowPassRate": false,
+      "timesMs": [27736, 28308, 28594, 29166, 30024],
+      "failedMs": [],
+      "note": null
+    },
+    {
+      "tool": "maestro",
+      "platform": "android",
+      "scenario": "M1",
+      "status": "measured",
+      "runs": 5,
+      "passed": 5,
+      "passRate": 1,
+      "medianMs": 65955,
+      "p90Ms": 68593,
+      "minMs": 63976,
+      "maxMs": 69253,
+      "lowPassRate": false,
+      "timesMs": [63976, 65295, 65955, 67274, 69253],
+      "failedMs": [],
+      "note": null
+    },
+    {
+      "tool": "appium",
+      "platform": "android",
+      "scenario": "M1",
+      "status": "measured",
+      "runs": 5,
+      "passed": 5,
+      "passRate": 1,
+      "medianMs": 84582,
+      "p90Ms": 87965,
+      "minMs": 82045,
+      "maxMs": 88811,
+      "lowPassRate": false,
+      "timesMs": [82045, 83736, 84582, 86274, 88811],
+      "failedMs": [],
+      "note": null
+    },
+    {
+      "tool": "detox",
+      "platform": "android",
+      "scenario": "M1",
+      "status": "measured",
+      "runs": 5,
+      "passed": 0,
+      "passRate": 0,
+      "medianMs": null,
+      "p90Ms": null,
+      "minMs": null,
+      "maxMs": null,
+      "lowPassRate": true,
+      "timesMs": [],
+      "failedMs": [30100, 30200, 30150, 30300, 30120],
+      "note": {
+        "text": "Sample note: a test in the suite left the app on a screen the next one did not expect"
+      }
+    },
+    {
+      "tool": "e2e",
+      "platform": "android",
+      "scenario": "M1",
+      "status": "measured",
+      "runs": 5,
+      "passed": 5,
+      "passRate": 1,
+      "medianMs": 58888,
+      "p90Ms": 61244,
+      "minMs": 57121,
+      "maxMs": 61832,
+      "lowPassRate": false,
+      "timesMs": [57121, 58299, 58888, 60066, 61832],
+      "failedMs": [],
+      "note": null
+    },
+    {
+      "tool": "mobilewright",
+      "platform": "android",
+      "scenario": "M1",
+      "status": "measured",
+      "runs": 5,
+      "passed": 5,
+      "passRate": 1,
+      "medianMs": 53209,
+      "p90Ms": 55337,
+      "minMs": 51613,
+      "maxMs": 55869,
+      "lowPassRate": false,
+      "timesMs": [51613, 52677, 53209, 54273, 55869],
+      "failedMs": [],
+      "note": null
+    },
+    {
+      "tool": "tapsmith",
+      "platform": "ios",
+      "scenario": "M1",
+      "status": "measured",
+      "runs": 5,
+      "passed": 5,
+      "passRate": 1,
+      "medianMs": 30245,
+      "p90Ms": 31455,
+      "minMs": 29338,
+      "maxMs": 31757,
+      "lowPassRate": false,
+      "timesMs": [29338, 29943, 30245, 30850, 31757],
+      "failedMs": [],
+      "note": null
+    },
+    {
+      "tool": "tapsmith-trace",
+      "platform": "ios",
+      "scenario": "M1",
+      "status": "measured",
+      "runs": 5,
+      "passed": 5,
+      "passRate": 1,
+      "medianMs": 33245,
+      "p90Ms": 34575,
+      "minMs": 32248,
+      "maxMs": 34907,
+      "lowPassRate": false,
+      "timesMs": [32248, 32913, 33245, 33910, 34907],
+      "failedMs": [],
+      "note": null
+    },
+    {
+      "tool": "maestro",
+      "platform": "ios",
+      "scenario": "M1",
+      "status": "measured",
+      "runs": 5,
+      "passed": 5,
+      "passRate": 1,
+      "medianMs": 82065,
+      "p90Ms": 85348,
+      "minMs": 79603,
+      "maxMs": 86168,
+      "lowPassRate": false,
+      "timesMs": [79603, 81244, 82065, 83706, 86168],
+      "failedMs": [],
+      "note": null
+    },
+    {
+      "tool": "appium",
+      "platform": "ios",
+      "scenario": "M1",
+      "status": "measured",
+      "runs": 5,
+      "passed": 4,
+      "passRate": 0.8,
+      "medianMs": 97927,
+      "p90Ms": 101844,
+      "minMs": 94989,
+      "maxMs": 102823,
+      "lowPassRate": false,
+      "timesMs": [94989, 96948, 97927, 99886, 102823],
+      "failedMs": [61234],
+      "note": {
+        "text": "Sample note: the session timed out starting the XCUITest driver",
+        "url": "https://example.com/sample-note"
+      }
+    },
+    {
+      "tool": "detox",
+      "platform": "ios",
+      "scenario": "M1",
+      "status": "measured",
+      "runs": 5,
+      "passed": 5,
+      "passRate": 1,
+      "medianMs": 54550,
+      "p90Ms": 56732,
+      "minMs": 52914,
+      "maxMs": 57278,
+      "lowPassRate": false,
+      "timesMs": [52914, 54005, 54550, 55641, 57278],
+      "failedMs": [],
+      "note": null
+    },
+    {
+      "tool": "e2e",
+      "platform": "ios",
+      "scenario": "M1",
+      "status": "measured",
+      "runs": 5,
+      "passed": 5,
+      "passRate": 1,
+      "medianMs": 65047,
+      "p90Ms": 67649,
+      "minMs": 63096,
+      "maxMs": 68299,
+      "lowPassRate": false,
+      "timesMs": [63096, 64397, 65047, 66348, 68299],
+      "failedMs": [],
+      "note": null
+    },
+    {
+      "tool": "mobilewright",
+      "platform": "ios",
+      "scenario": "M1",
+      "status": "measured",
+      "runs": 5,
+      "passed": 5,
+      "passRate": 1,
+      "medianMs": 59383,
+      "p90Ms": 61758,
+      "minMs": 57602,
+      "maxMs": 62352,
+      "lowPassRate": false,
+      "timesMs": [57602, 58789, 59383, 60571, 62352],
+      "failedMs": [],
+      "note": null
     }
   ],
   "videos": [

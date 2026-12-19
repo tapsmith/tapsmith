@@ -28,10 +28,22 @@ export const SCENARIOS = [
   { id: "R1", file: "r1-carousel", kind: "reliability", title: "Taps beside an auto-paging carousel", description: "Taps a scroll can cancel." },
   { id: "R2", file: "r2-toast", kind: "reliability", title: "A toast shown for 1.5 s", description: "Seeing short-lived UI in time." },
   { id: "R3", file: "r3-keyboard", kind: "reliability", title: "A button the keyboard covers", description: "Dismissing the keyboard, then tapping what it covered." },
-  { id: "R4", file: "r4-overlay", kind: "reliability", title: "An overlay that slides in late", description: "Taps an overlay swallows." },
+  { id: "R4", file: "r4-overlay", kind: "reliability", title: "A loading overlay", description: 'A "Please wait" overlay covers the button for 4 s and swallows taps.' },
   { id: "R5", file: "r5-pin", kind: "reliability", title: "A PIN pad that animates in", description: "Input during a transition." },
   { id: "J1", file: "j1-journey", kind: "journey", title: "Shop journey", description: "Sign in, search, pick options, check out: about 40 steps." },
+  // Several of the tests above run by one command, as a suite would be: startup is paid once rather
+  // than per file. J1 goes last, so its sign-in can't change the screens the others start from.
+  {
+    id: "M1",
+    files: ["s1-launch", "s2-taps", "s3-typing", "s5-navigation", "s6-async", "j1-journey"],
+    kind: "suite",
+    title: "Six tests in one run",
+    description: "S1, S2, S3, S5, S6 and J1 run by one command, so startup is paid once.",
+  },
 ]
+
+// The base names of the files a scenario runs: one for most, several for a suite run.
+export const scenarioFiles = (scenario) => scenario.files ?? [scenario.file]
 
 const telemetryOff = { DO_NOT_TRACK: "1", TAPSMITH_TELEMETRY: "0", MAESTRO_CLI_NO_ANALYTICS: "1", E2E_TELEMETRY_DISABLED: "1", MOBILEWRIGHT_DISABLE_TELEMETRY: "1" }
 
@@ -43,7 +55,7 @@ const tapsmith = (trace) => ({
   highlight: true,
   dir: suite("tapsmith"),
   build: "plain",
-  command: ({ scenario }) => ["npx", ["tapsmith", "test", `tests/${scenario.file}.test.ts`, ...(trace ? ["--trace", "on"] : [])]],
+  command: ({ scenario }) => ["npx", ["tapsmith", "test", ...scenarioFiles(scenario).map((f) => `tests/${f}.test.ts`), ...(trace ? ["--trace", "on"] : [])]],
   // An unreleased build (TAPSMITH_BENCH_LOCAL_STACK, see tapsmith.config.ts) is named by its commit:
   // its package.json still carries the last release's number.
   version: (run) => {
@@ -68,13 +80,14 @@ export const TOOLS = [
     highlight: false,
     dir: suite("maestro"),
     build: "plain",
-    command: ({ scenario, device }) => ["maestro", ["--device", device, "test", `${scenario.file}.yaml`]],
+    command: ({ scenario, device }) => ["maestro", ["--device", device, "test", ...scenarioFiles(scenario).map((f) => `${f}.yaml`)]],
     // Its driver's start can outlast the 15 s default on a busy machine; a longer limit costs nothing
     // when it starts in time.
     // Maestro is a JVM program: it runs on the first Java it finds, and on this Mac every system-wide
     // JDK is x86_64, which Rosetta translates (its own startup takes 4.7 s instead of 1.9 s). Point
     // it at a native arm64 JDK, as an Apple Silicon user's would be.
-    env: { MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000", JAVA_HOME: MAESTRO_JAVA_HOME },
+    // Its update check (a network call on every command) is off, as every tool's telemetry is.
+    env: { MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000", JAVA_HOME: MAESTRO_JAVA_HOME, MAESTRO_DISABLE_UPDATE_CHECK: "true" },
     version: (run) => {
       // -XshowSettings prints to stderr.
       const java = run("/bin/sh", ["-c", `"${path.join(MAESTRO_JAVA_HOME, "bin", "java")}" -XshowSettings:properties -version 2>&1`])
@@ -89,7 +102,7 @@ export const TOOLS = [
     highlight: false,
     dir: suite("appium"),
     build: "plain",
-    command: ({ scenario }) => ["npx", ["wdio", "run", "wdio.conf.ts", "--spec", `tests/${scenario.file}.e2e.ts`]],
+    command: ({ scenario }) => ["npx", ["wdio", "run", "wdio.conf.ts", ...scenarioFiles(scenario).flatMap((f) => ["--spec", `tests/${f}.e2e.ts`])]],
     version: () => {
       const dir = suite("appium")
       const drivers = path.join(dir, ".appium", "node_modules")
@@ -106,7 +119,7 @@ export const TOOLS = [
     dir: suite("detox"),
     build: "detox",
     // --reuse: the harness has already installed the build, as it does for every tool.
-    command: ({ scenario, platform }) => ["npx", ["detox", "test", "-c", platform, "--reuse", `e2e/${scenario.file}.test.js`]],
+    command: ({ scenario, platform }) => ["npx", ["detox", "test", "-c", platform, "--reuse", ...scenarioFiles(scenario).map((f) => `e2e/${f}.test.js`)]],
     version: () => pkgVersion(suite("detox"), "detox"),
   },
   {
@@ -117,7 +130,7 @@ export const TOOLS = [
     highlight: false,
     dir: suite("e2e"),
     build: "plain",
-    command: ({ scenario }) => ["npx", ["e2e", "run", `tests/${scenario.file}.e2e.ts`]],
+    command: ({ scenario }) => ["npx", ["e2e", "run", ...scenarioFiles(scenario).map((f) => `tests/${f}.e2e.ts`)]],
     version: () => `e2e ${pkgVersion(suite("e2e"), "e2e")}, @e2e-dev/mobile ${pkgVersion(suite("e2e"), "@e2e-dev/mobile")}`,
   },
   {
@@ -128,7 +141,7 @@ export const TOOLS = [
     highlight: false,
     dir: suite("mobilewright"),
     build: "plain",
-    command: ({ scenario }) => ["npx", ["mobilewright", "test", `tests/${scenario.file}.test.ts`]],
+    command: ({ scenario }) => ["npx", ["mobilewright", "test", ...scenarioFiles(scenario).map((f) => `tests/${f}.test.ts`)]],
     version: () => pkgVersion(suite("mobilewright"), "mobilewright"),
   },
 ]

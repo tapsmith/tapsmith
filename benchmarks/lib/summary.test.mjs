@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { percentile, summarize } from "./summary.mjs"
+import { compareControl, percentile, selectTools, summarize } from "./summary.mjs"
 
 const scenarios = [{ id: "S2", file: "s2", kind: "speed", title: "t", description: "d" }]
 const tool = { id: "x", name: "X", version: "1", url: "u", license: "MIT", highlight: false }
@@ -42,4 +42,82 @@ test("summarize refuses mixed tool versions and duplicate results", () => {
   const other = { ...file([run(1)]), tools: [{ ...tool, version: "2" }] }
   assert.throws(() => summarize([file([run(1)]), other], scenarios), /two versions/)
   assert.throws(() => summarize([file([run(1)]), file([run(1)])], scenarios), /more than one runs file/)
+})
+
+const toolY = { ...tool, id: "y", name: "Y", version: "2" }
+const runOf = (t, wallMs, extra = {}) => ({ tool: t, platform: "android", scenario: "S2", iteration: 1, warmup: false, wallMs, passed: true, ...extra })
+
+test("selectTools keeps only the named tools' entries, runs and unsupported scenarios", () => {
+  const f = file([runOf("x", 100), runOf("y", 200)], {
+    tools: [tool, toolY],
+    unsupported: [{ tool: "y", platform: "ios", scenario: "S7", reason: "r", docsUrl: null }],
+    excluded: [{ ...runOf("y", 1), reason: "stall" }],
+  })
+  const only = selectTools(f, ["x"])
+  assert.deepEqual(
+    only.tools.map((t) => t.id),
+    ["x"],
+  )
+  assert.deepEqual(
+    only.runs.map((r) => r.tool),
+    ["x"],
+  )
+  assert.deepEqual(only.unsupported, [])
+  assert.deepEqual(only.excluded, [])
+  assert.throws(() => selectTools(f, ["z"]), /no z runs/)
+})
+
+test("one tool may come from one session and another from a second, but not the same tool twice", () => {
+  const a = file([runOf("x", 100), runOf("y", 999)], { tools: [tool, toolY] })
+  const b = file([runOf("y", 200)], { tools: [toolY], startedAt: "2026-12-18T02:00:00Z" })
+  const s = summarize([selectTools(a, ["x"]), b], scenarios)
+  assert.deepEqual(
+    s.results.map((r) => [r.tool, r.medianMs]),
+    [
+      ["x", 100],
+      ["y", 200],
+    ],
+  )
+  assert.equal(s.runDate, "2026-12-18", "the date of the newest data")
+  assert.deepEqual(
+    s.sessions.map((x) => [x.startedAt, x.tools]),
+    [
+      ["2026-12-11T10:00:00Z", ["x"]],
+      ["2026-12-18T02:00:00Z", ["y"]],
+    ],
+  )
+  assert.throws(() => summarize([a, b], scenarios), /more than one runs file/)
+})
+
+test("maxRuns keeps the first timed runs of each tool and scenario, after the warm-up", () => {
+  const runs = [runOf("x", 999, { warmup: true }), runOf("x", 100), runOf("x", 200), runOf("x", 300, { passed: false })]
+  const [r] = summarize([file(runs)], scenarios, [], { maxRuns: 2 }).results
+  assert.equal(r.runs, 2)
+  assert.equal(r.passRate, 1)
+  assert.equal(r.medianMs, 150)
+})
+
+test("compareControl gives control ÷ published per scenario, over scenarios both timed", () => {
+  const published = [
+    { tool: "y", platform: "android", scenario: "S1", status: "measured", medianMs: 1000 },
+    { tool: "y", platform: "android", scenario: "S2", status: "measured", medianMs: 2000 },
+    { tool: "y", platform: "android", scenario: "S3", status: "measured", medianMs: null },
+  ]
+  const control = file(
+    [runOf("y", 900, { scenario: "S1" }), runOf("y", 2100, { scenario: "S2" }), runOf("y", 500, { scenario: "S3" }), runOf("x", 1, { scenario: "S1" })],
+    { tools: [tool, toolY] },
+  )
+  const c = compareControl(published, control, "y", null)
+  assert.deepEqual(c, { platform: "android", tool: "y", startedAt: "2026-12-11T10:00:00Z", scenarios: 2, medianRatio: 0.975, minRatio: 0.9, maxRatio: 1.05 })
+  assert.throws(() => compareControl([], control, "y", null), /no y times/)
+})
+
+test("results carry every passing time, failed-run durations and a hand-written note", () => {
+  const runs = [runOf("x", 300), runOf("x", 100), runOf("x", 900, { passed: false })]
+  const notes = [{ tool: "x", platform: "android", scenario: "S2", text: "why", url: "u" }]
+  const [r] = summarize([file(runs)], scenarios, [], { notes }).results
+  assert.deepEqual(r.timesMs, [100, 300])
+  assert.deepEqual(r.failedMs, [900])
+  assert.deepEqual(r.note, { text: "why", url: "u" })
+  assert.equal(summarize([file(runs)], scenarios).results[0].note, null)
 })

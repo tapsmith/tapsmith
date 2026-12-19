@@ -4,7 +4,7 @@
 
 export type Platform = 'android' | 'ios'
 
-type Environment = {
+export type Environment = {
   machine: string
   os: string
   xcode: string
@@ -24,9 +24,11 @@ export type Tool = {
 
 export type Scenario = {
   id: string
-  kind: 'speed' | 'reliability' | 'journey'
+  kind: 'speed' | 'reliability' | 'journey' | 'suite'
   title: string
   description: string
+  /** A suite run's scenarios, the files it runs by one command. */
+  members?: string[]
 }
 
 export type MeasuredResult = {
@@ -42,6 +44,12 @@ export type MeasuredResult = {
   minMs: number | null
   maxMs: number | null
   lowPassRate: boolean
+  /** Every passing run's time, sorted. From December 2026. */
+  timesMs?: number[]
+  /** How long each failed run took before it failed. From December 2026. */
+  failedMs?: number[]
+  /** Hand-written: why it failed, and what would make it pass. */
+  note?: { text: string; url?: string } | null
 }
 
 export type UnsupportedResult = {
@@ -63,10 +71,38 @@ type Video = {
   tools: string[]
 }
 
+/** One runs file the summary took results from: which tools it measured, where and when. */
+type Session = {
+  platform: Platform
+  tools: string[]
+  startedAt: string
+  finishedAt: string | null
+  resumedAt: string[]
+  environment: Partial<Environment>
+}
+
+/**
+ * A tool rerun in a later session only to check drift: its medians there ÷ its published medians,
+ * over `scenarios` scenarios. Below 1 means the host ran faster in the later session.
+ */
+type Control = {
+  platform: Platform
+  tool: string
+  startedAt: string
+  scenarios: number
+  medianRatio: number
+  minRatio: number
+  maxRatio: number
+}
+
 export type Summary = {
   schemaVersion: 1
+  /** The date the newest data was measured. */
   runDate: string
   environment: Environment
+  /** Optional: summaries before December 2026 have neither. */
+  sessions?: Session[]
+  controls?: Control[]
   tools: Tool[]
   scenarios: Scenario[]
   results: Result[]
@@ -208,7 +244,218 @@ export function tracingCost(summary: Summary, platform: Platform): TracingCost |
   }
 }
 
+/** The most timed runs any result of a kind has (10 per speed scenario, say), or null. */
+export function runsPerScenario(summary: Summary, kind: Scenario['kind']): number | null {
+  const ids = new Set(scenariosOfKind(summary, kind).map((s) => s.id))
+  const counts = summary.results.flatMap((r) =>
+    r.status === 'measured' && ids.has(r.scenario) ? [r.runs] : [],
+  )
+  return counts.length > 0 ? Math.max(...counts) : null
+}
+
+/** First and last day (YYYY-MM-DD) any session started, or the run date when there are none. */
+export function measuredBetween(summary: Summary): { from: string; to: string } {
+  const days = (summary.sessions ?? []).map((s) => s.startedAt.slice(0, 10)).sort()
+  return days.length > 0
+    ? { from: days[0], to: days.at(-1)! }
+    : { from: summary.runDate, to: summary.runDate }
+}
+
 /** Release asset names are plain file names; anything else is never fetched or linked. */
 export function isSafeAssetName(name: unknown): name is string {
   return typeof name === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(name)
+}
+
+/** A median within this factor of another counts as a tie (benchmarks/SPEC.md: within 5%). */
+const TIE_RATIO = 1.05
+
+/** Whether two medians are close enough to count as a tie. */
+export function isTie(aMs: number, bMs: number): boolean {
+  const [lo, hi] = aMs <= bMs ? [aMs, bMs] : [bMs, aMs]
+  return hi <= lo * TIE_RATIO
+}
+
+/** Tools that are modes of Tapsmith rather than competitors, left out of every comparison. */
+export const NOT_COMPARED: readonly string[] = ['tapsmith-trace']
+
+/** The tool the page compares the others with: the first highlighted one. */
+export function ownTool(summary: Summary): Tool | undefined {
+  return summary.tools.find((t) => t.highlight && !NOT_COMPARED.includes(t.id))
+}
+
+export type Timed = { tool: Tool; result: MeasuredResult; medianMs: number }
+
+/**
+ * Results with a median (at least one passing run) for a scenario on a platform, fastest first,
+ * tools in NOT_COMPARED left out. Ties keep the summary's tool order.
+ */
+export function timedResults(summary: Summary, platform: Platform, scenario: string): Timed[] {
+  const rows: Timed[] = []
+  for (const tool of summary.tools) {
+    if (NOT_COMPARED.includes(tool.id)) continue
+    const result = findResult(summary, tool.id, platform, scenario)
+    if (result?.status === 'measured' && result.medianMs != null) {
+      rows.push({ tool, result, medianMs: result.medianMs })
+    }
+  }
+  return rows.sort((a, b) => a.medianMs - b.medianMs)
+}
+
+/** How a scenario's median compares with the fastest: 'fastest', 'tie' (within 5%) or null. */
+export function speedRank(
+  summary: Summary,
+  platform: Platform,
+  scenario: string,
+  toolId: string,
+): 'fastest' | 'tie' | null {
+  const timed = timedResults(summary, platform, scenario)
+  const own = timed.find((t) => t.tool.id === toolId)
+  if (!own || timed.length < 2) return null
+  if (own === timed[0]) return 'fastest'
+  return isTie(own.medianMs, timed[0].medianMs) ? 'tie' : null
+}
+
+/** Scenario kinds whose times are compared between tools (stress scenarios are read by passes). */
+const TIMED_KINDS: readonly Scenario['kind'][] = ['journey', 'suite', 'speed']
+
+export type Edge = {
+  platform: Platform
+  scenario: Scenario
+  /** 'faster': the other tool's median is lower by more than 5%; 'tie': within 5% either way. */
+  kind: 'faster' | 'tie'
+  own: MeasuredResult & { medianMs: number }
+  other: MeasuredResult & { medianMs: number }
+}
+
+/**
+ * Timed scenarios where `otherId` was faster than `ownId` or tied with it, on every platform,
+ * in page order (journey, suite, then speed scenarios; Android before iOS).
+ */
+export function edgesOver(summary: Summary, ownId: string, otherId: string): Edge[] {
+  const edges: Edge[] = []
+  const scenarios = TIMED_KINDS.flatMap((k) => scenariosOfKind(summary, k))
+  for (const scenario of scenarios) {
+    for (const platform of platformsIn(summary)) {
+      const own = findResult(summary, ownId, platform, scenario.id)
+      const other = findResult(summary, otherId, platform, scenario.id)
+      if (own?.status !== 'measured' || other?.status !== 'measured') continue
+      if (own.medianMs == null || other.medianMs == null) continue
+      const pair = {
+        own: own as MeasuredResult & { medianMs: number },
+        other: other as MeasuredResult & { medianMs: number },
+      }
+      if (isTie(own.medianMs, other.medianMs))
+        edges.push({ platform, scenario, kind: 'tie', ...pair })
+      else if (other.medianMs < own.medianMs)
+        edges.push({ platform, scenario, kind: 'faster', ...pair })
+    }
+  }
+  return edges
+}
+
+/**
+ * A tool's results with at least one failed run: journey, suite, speed, then stress scenarios, each
+ * Android before iOS.
+ */
+export function failuresOf(summary: Summary, toolId: string): MeasuredResult[] {
+  const out: MeasuredResult[] = []
+  const kinds: Scenario['kind'][] = [...TIMED_KINDS, 'reliability']
+  for (const scenario of kinds.flatMap((k) => scenariosOfKind(summary, k))) {
+    for (const platform of platformsIn(summary)) {
+      const r = findResult(summary, toolId, platform, scenario.id)
+      if (r?.status === 'measured' && r.passed < r.runs) out.push(r)
+    }
+  }
+  return out
+}
+
+/** "a", "a and b", "a, b and c". */
+export function listJoin(items: readonly string[]): string {
+  if (items.length <= 1) return items[0] ?? ''
+  return `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`
+}
+
+/** "Appium" from "Appium (WebdriverIO)": a tool's name without its parenthetical. */
+export function shortName(tool: Tool): string {
+  return tool.name.replace(/\s*\([^)]*\)\s*$/, '')
+}
+
+/** "3 of 10 runs passed" when any run failed, else null. */
+function passNote(r: MeasuredResult): string | null {
+  return r.passed < r.runs ? `${r.passed} of ${r.runs} runs passed` : null
+}
+
+/**
+ * One sentence on a scenario's result on a platform, from Tapsmith's side: its median and the
+ * nearest competitor's, saying when they tie. Null when Tapsmith has no time there.
+ */
+export function findingSentence(
+  summary: Summary,
+  platform: Platform,
+  scenario: string,
+  what: string,
+): string | null {
+  const own = ownTool(summary)
+  if (!own) return null
+  const timed = timedResults(summary, platform, scenario)
+  const mine = timed.find((t) => t.tool.id === own.id)
+  if (!mine) return null
+  const on = `On ${PLATFORM_NAMES[platform]}`
+  // "12.3 s (9 of 10 runs passed)", or inside brackets already, "12.3 s, 9 of 10 runs passed".
+  const time = (t: Timed) => {
+    const note = passNote(t.result)
+    return note ? `${formatSeconds(t.medianMs)} (${note})` : formatSeconds(t.medianMs)
+  }
+  const inner = (t: Timed) => {
+    const note = passNote(t.result)
+    return note ? `${formatSeconds(t.medianMs)}, ${note}` : formatSeconds(t.medianMs)
+  }
+  if (timed[0] === mine) {
+    const next = timed[1]
+    if (!next) return `${on}, ${own.name} ran ${what} in ${time(mine)}.`
+    if (isTie(mine.medianMs, next.medianMs)) {
+      return `${on}, ${own.name} (${inner(mine)}) and ${shortName(next.tool)} (${inner(next)}) ran ${what} within 5% of each other, which we count as a tie.`
+    }
+    return `${on}, ${own.name} ran ${what} in ${time(mine)}; the next fastest, ${shortName(next.tool)}, took ${time(next)}.`
+  }
+  const best = timed[0]
+  const tie = isTie(mine.medianMs, best.medianMs) ? ', within 5%, which we count as a tie' : ''
+  return `${on}, ${shortName(best.tool)} ran ${what} fastest, in ${time(best)}; ${own.name} took ${time(mine)}${tie}.`
+}
+
+/** The scenarios a suite run runs by one command. */
+export function suiteMembers(summary: Summary, suite: Scenario): Scenario[] {
+  const ids = new Set(suite.members ?? [])
+  return summary.scenarios.filter((s) => s.kind !== 'suite' && ids.has(s.id))
+}
+
+export type SuiteRow = {
+  tool: Tool
+  result: Result
+  /**
+   * The same tests run one file per command: the sum of their medians. Null unless every one of
+   * them has a median.
+   */
+  separateMs: number | null
+}
+
+/** One row per tool with a result for the suite scenario on the platform, in the summary's order. */
+export function suiteRows(summary: Summary, platform: Platform, suite: Scenario): SuiteRow[] {
+  const members = suiteMembers(summary, suite)
+  const rows: SuiteRow[] = []
+  for (const tool of summary.tools) {
+    const result = findResult(summary, tool.id, platform, suite.id)
+    if (!result) continue
+    let separateMs: number | null = members.length > 1 ? 0 : null
+    for (const m of members) {
+      const r = findResult(summary, tool.id, platform, m.id)
+      if (separateMs == null || r?.status !== 'measured' || r.medianMs == null) {
+        separateMs = null
+        break
+      }
+      separateMs += r.medianMs
+    }
+    rows.push({ tool, result, separateMs })
+  }
+  return rows
 }

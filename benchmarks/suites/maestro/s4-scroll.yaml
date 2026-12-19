@@ -7,8 +7,9 @@ appId: dev.tapsmith.bench
     element:
       id: row-420
     direction: DOWN
-    # The default 20 s runs out before row 420; every suite raises its tool's scroll limit.
-    timeout: 180000
+    # The default 20 s runs out before row 420. Every suite allows its tool 100 scrolls, or 360 s
+    # where the limit is a time.
+    timeout: 360000
 - tapOn:
     id: row-420
 - assertVisible: "Selected: Row 420"
