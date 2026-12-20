@@ -117,8 +117,11 @@ export function createDevice(platform, id) {
         const remote = `/sdcard/bench-${Date.now()}.mp4`
         const child = spawn("adb", ["-s", id, "shell", "screenrecord", "--bit-rate", "8000000", remote], { stdio: "ignore" })
         return async () => {
+          // A recorder that already exited (adb dropped it, or screenrecord failed to start) would
+          // never fire "exit" again, and a half-recorded run is no use for a video either.
+          if (exited(child)) throw new Error(`screen recording for ${file} stopped before the run ended (exit ${child.exitCode ?? child.signalCode})`)
           quiet("adb", ["-s", id, "shell", "pkill", "-INT", "screenrecord"])
-          await new Promise((r) => child.on("exit", r))
+          await waitForExit(child)
           await new Promise((r) => setTimeout(r, 1000))
           adb("pull", remote, file)
           quiet("adb", ["-s", id, "shell", "rm", remote])
@@ -126,8 +129,9 @@ export function createDevice(platform, id) {
       }
       const child = spawn("xcrun", ["simctl", "io", id, "recordVideo", "--codec", "h264", "--force", file], { stdio: "ignore" })
       return async () => {
+        if (exited(child)) throw new Error(`screen recording for ${file} stopped before the run ended (exit ${child.exitCode ?? child.signalCode})`)
         child.kill("SIGINT")
-        await new Promise((r) => child.on("exit", r))
+        await waitForExit(child)
       }
     },
 
@@ -193,3 +197,6 @@ export function cpuNow(platform, id) {
 }
 
 export const readJson = (file) => JSON.parse(readFileSync(file, "utf8"))
+
+const exited = (child) => child.exitCode !== null || child.signalCode !== null
+const waitForExit = (child) => (exited(child) ? Promise.resolve() : new Promise((r) => child.once("exit", r)))
