@@ -110,6 +110,10 @@ function renderRelease(r) {
   return `${heading}${meta}${notes}`
 }
 
+// Rolling releases that only host website assets, not versions: the promo video (sync-promo.mjs)
+// and the benchmark videos (sync-benchmarks.mjs).
+const ASSET_RELEASES = ['promo-video', 'benchmark-videos']
+
 async function main() {
   const headers = { Accept: 'application/vnd.github+json' }
   const token = process.env.GITHUB_TOKEN
@@ -131,9 +135,8 @@ async function main() {
     return
   }
 
-  // `promo-video` is a rolling asset-hosting release (see sync-promo.mjs), not a version.
   const published = (Array.isArray(releases) ? releases : []).filter(
-    (r) => !r.draft && r.tag_name !== 'promo-video',
+    (r) => !r.draft && !ASSET_RELEASES.includes(r.tag_name),
   )
   if (published.length === 0) {
     write('Release notes will appear here once the first version is published.\n')

@@ -32,7 +32,9 @@ export const SCENARIOS = [
   { id: "R5", file: "r5-pin", kind: "reliability", title: "A PIN pad that animates in", description: "Input during a transition." },
   { id: "J1", file: "j1-journey", kind: "journey", title: "Shop journey", description: "Sign in, search, pick options, check out: about 40 steps." },
   // Several of the tests above run by one command, as a suite would be: startup is paid once rather
-  // than per file. J1 goes last, so its sign-in can't change the screens the others start from.
+  // than per file. J1 is listed last so its sign-in can't change the screens the others start
+  // from, but only Tapsmith, Maestro and Appium keep that order: Detox, e2e and Mobilewright pick
+  // their own, and can run J1 first.
   {
     id: "M1",
     files: ["s1-launch", "s2-taps", "s3-typing", "s5-navigation", "s6-async", "j1-journey"],
@@ -65,6 +67,9 @@ const tapsmith = (trace) => ({
     const base = run("git", ["-C", local, "merge-base", "HEAD", "origin/main"]).trim()
     const sha = run("git", ["-C", local, "rev-parse", "--short=8", base]).trim()
     const released = JSON.parse(readFileSync(path.join(local, "packages", "tapsmith", "package.json"), "utf8")).version
+    // The release commit itself is that release, even before it reaches npm.
+    const tags = run("git", ["-C", local, "tag", "--points-at", base]).split("\n").map((t) => t.trim())
+    if (tags.includes(`v${released}`)) return released
     return `main @ ${sha} (unreleased, after ${released})`
   },
 })

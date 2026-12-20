@@ -366,15 +366,17 @@ describe('comparisons', () => {
     assert.equal(speedRank(summary, 'android', 'S1', 'appium'), 'tie')
     assert.equal(speedRank(summary, 'android', 'S1', 'b'), null)
     assert.equal(speedRank(summary, 'android', 'R4', 'tapsmith'), null)
+    // A faster time from too few passing runs (appium, 3 of 10) is not ranked.
+    assert.equal(speedRank(summary, 'android', 'S4', 'appium'), null)
   })
 
   it('finds where a competitor was faster or tied, timed scenarios only', () => {
+    // Appium's faster android S4 time passed 3 runs in 10, too few to count as a win.
     assert.deepEqual(
       edgesOver(summary, 'tapsmith', 'appium').map((e) => [e.platform, e.scenario.id, e.kind]),
       [
         ['ios', 'J1', 'faster'],
         ['android', 'S1', 'tie'],
-        ['android', 'S4', 'faster'],
       ],
     )
     assert.deepEqual(

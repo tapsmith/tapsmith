@@ -164,20 +164,7 @@ export function scenariosOfKind(summary: Summary, kind: Scenario['kind']): Scena
   return summary.scenarios.filter((s) => s.kind === kind)
 }
 
-/** Tools (in the summary's order) with a result for any of the scenarios on a platform. */
-export function toolsWithResults(
-  summary: Summary,
-  platform: Platform,
-  scenarioIds: readonly string[],
-): Tool[] {
-  return summary.tools.filter((t) =>
-    summary.results.some(
-      (r) => r.tool === t.id && r.platform === platform && scenarioIds.includes(r.scenario),
-    ),
-  )
-}
-
-export type Bar = {
+type Bar = {
   tool: Tool
   result: Result
   /** Bar length as a percentage of the slowest measured median on the platform. */
@@ -289,18 +276,19 @@ export function ownTool(summary: Summary): Tool | undefined {
   return summary.tools.find((t) => t.highlight && !NOT_COMPARED.includes(t.id))
 }
 
-export type Timed = { tool: Tool; result: MeasuredResult; medianMs: number }
+type Timed = { tool: Tool; result: MeasuredResult; medianMs: number }
 
 /**
- * Results with a median (at least one passing run) for a scenario on a platform, fastest first,
- * tools in NOT_COMPARED left out. Ties keep the summary's tool order.
+ * The results a scenario's ranking is made from on a platform, fastest first: those with a median
+ * from enough passing runs (a lowPassRate time rests on too few runs to rank), tools in
+ * NOT_COMPARED left out. Ties keep the summary's tool order.
  */
 export function timedResults(summary: Summary, platform: Platform, scenario: string): Timed[] {
   const rows: Timed[] = []
   for (const tool of summary.tools) {
     if (NOT_COMPARED.includes(tool.id)) continue
     const result = findResult(summary, tool.id, platform, scenario)
-    if (result?.status === 'measured' && result.medianMs != null) {
+    if (result?.status === 'measured' && result.medianMs != null && !result.lowPassRate) {
       rows.push({ tool, result, medianMs: result.medianMs })
     }
   }
@@ -335,7 +323,8 @@ export type Edge = {
 
 /**
  * Timed scenarios where `otherId` was faster than `ownId` or tied with it, on every platform,
- * in page order (journey, suite, then speed scenarios; Android before iOS).
+ * in page order (journey, suite, then speed scenarios; Android before iOS). A lowPassRate time on
+ * either side isn't compared.
  */
 export function edgesOver(summary: Summary, ownId: string, otherId: string): Edge[] {
   const edges: Edge[] = []
@@ -346,6 +335,7 @@ export function edgesOver(summary: Summary, ownId: string, otherId: string): Edg
       const other = findResult(summary, otherId, platform, scenario.id)
       if (own?.status !== 'measured' || other?.status !== 'measured') continue
       if (own.medianMs == null || other.medianMs == null) continue
+      if (own.lowPassRate || other.lowPassRate) continue
       const pair = {
         own: own as MeasuredResult & { medianMs: number },
         other: other as MeasuredResult & { medianMs: number },
