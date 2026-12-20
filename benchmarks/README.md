@@ -27,7 +27,7 @@ same scenarios, on the same app, on the same emulator or simulator. The method i
 | R1 | Taps beside an auto-paging carousel | reliability |
 | R2 | A toast shown for 1.5 s | reliability |
 | R3 | A button the keyboard covers | reliability |
-| R4 | An overlay that slides in late and swallows taps | reliability |
+| R4 | A "Please wait" overlay that covers the button for its first 4 s and swallows taps | reliability |
 | R5 | A PIN pad that animates in | reliability |
 | J1 | Shop journey: sign in, search, options, basket, checkout (about 40 steps) | journey |
 
@@ -79,41 +79,23 @@ Each run's full output is in `logs/<timestamp>/`.
 
 ## Published results (December 2026)
 
-`results/2026-12-18-summary.json` takes each tool from the session that measured it, all on one
-machine, capped at 25 runs per reliability scenario:
+`results/2026-12-19-summary.json` comes from one session per platform, with every tool interleaved
+in a shuffled order on the same machine, OS and Xcode (macOS 27.2.1, Xcode 27.3):
 
 ```bash
 node summarize.mjs \
-  'results/2026-12-18T02-20-22-android-runs.json#tapsmith,tapsmith-trace' \
-  'results/2026-12-18T07-49-12-ios-runs.json#tapsmith,tapsmith-trace' \
-  results/2026-12-12T21-28-56-android-runs.json \
-  'results/2026-12-12T23-47-19-ios-runs.json#maestro,appium,detox' \
-  'results/2026-12-12T10-19-46-android-runs.json#appium,detox' \
-  results/2026-12-13T23-43-02-android-runs.json results/2026-12-13T19-45-43-ios-runs.json \
-  --max-runs 25 \
-  --control 'results/2026-12-18T02-20-22-android-runs.json#mobilewright' \
-  --control 'results/2026-12-18T07-49-12-ios-runs.json#mobilewright'
+  results/2026-12-19T02-24-03-android-runs.json \
+  results/2026-12-19T14-08-33-ios-runs.json \
+  --notes results/notes.json --videos videos/videos.json
 ```
 
-- `2026-12-12T10-19-46-android-runs.json`: Appium and Detox on Android, interleaved (with a
-  Tapsmith build that is no longer published). The emulator stalled after about 10.5 hours; it was
-  rebooted and the run resumed twice. The runs the stall failed, and the first cold runs after the
-  reboot, are in `excluded` with the reason.
-- `2026-12-12T21-28-56-android-runs.json`: Maestro on Android, rerun on a native arm64 JDK (the
-  first run used an x86_64 JDK under Rosetta).
-- `2026-12-12T23-47-19-ios-runs.json`: Maestro, Appium and Detox on iOS, interleaved.
-- `2026-12-13T19-45-43-ios-runs.json` and `2026-12-13T23-43-02-android-runs.json`: e2e and
-  Mobilewright, rerun once the harness stopped the host daemons they leave behind, so that every
-  tool starts cold. Mobilewright's numbers matched its first run to within about 2%; e2e's were
-  0.4 s (Android) to 1 s (iOS) slower.
-- `2026-12-18T02-20-22-android-runs.json` and `2026-12-18T07-49-12-ios-runs.json`: Tapsmith from
-  main (9da31b55), with Mobilewright again as a control on drift. Xcode had moved from 27.2 to
-  27.3. Android ran 50 runs per reliability scenario by mistake; the summary keeps the first 25 of
-  each, as for every other tool. The iOS run was paused once (to free the machine) and resumed.
-  Mobilewright ran a median 2.8% (Android) and 4.6% (iOS) faster than in its published session, so
-  these sessions favour Tapsmith by about that much; the page says so.
+- `2026-12-19T02-24-03-android-runs.json`: Android, 02:24 to 13:34 on Dec 19, no resumes.
+- `2026-12-19T14-08-33-ios-runs.json`: iOS, Dec 19 14:08 to Dec 20 04:42, no resumes.
+- `notes.json` explains every failed result. For R4, each competitor's note says which wait for the
+  overlay makes it pass; each was checked once per platform in `results/verify/`.
 
-Mobilewright's control runs are only compared, never published.
+Earlier sessions (Dec 12–18) mixed tools measured on different days and Xcode versions; they are
+kept in `results/` but not published.
 
 ## Videos
 
