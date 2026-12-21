@@ -1,4 +1,5 @@
-// <lastmod> for the sitemap: when each page's content last changed, taken from git.
+// <lastmod> for the sitemap: when each page's content last changed, taken from git (the
+// changelog, which is built from GitHub Releases, from the release dates it lists).
 //
 // A date is only ever reported when git can vouch for it. In a shallow clone (the default
 // `actions/checkout`) every file's "last commit" is the one commit that was fetched, so
@@ -75,7 +76,7 @@ export function changelogDate(repoRoot = REPO_ROOT) {
   } catch {
     return undefined
   }
-  const times = [...page.matchAll(/^_Released ([A-Z][a-z]+ \d{1,2}, \d{4})_$/gm)]
+  const times = [...page.matchAll(/^_Released ([A-Z][a-z]+ \d{1,2}, \d{4})(?: · pre-release)?_$/gm)]
     // Dates are rendered in UTC; Date.parse reads this form in local time, so pin it.
     .map((m) => Date.parse(`${m[1]} UTC`))
     .filter((time) => !Number.isNaN(time))

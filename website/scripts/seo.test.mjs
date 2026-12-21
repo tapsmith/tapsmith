@@ -115,6 +115,11 @@ describe('changelogDate', () => {
     assert.equal(changelogDate(root), '2026-12-21T00:00:00.000Z')
   })
 
+  it('counts a pre-release, which sync-releases heads with a suffix', () => {
+    const root = page('_Released December 21, 2026 · pre-release_\n\n_Released December 8, 2026_\n')
+    assert.equal(changelogDate(root), '2026-12-21T00:00:00.000Z')
+  })
+
   it('does not depend on the order of the releases', () => {
     const root = page('_Released March 3, 2026_\n\n_Released November 30, 2026_\n')
     assert.equal(changelogDate(root), '2026-11-30T00:00:00.000Z')
