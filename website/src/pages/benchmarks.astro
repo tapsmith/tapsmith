@@ -349,7 +349,7 @@ type CompareBar = {
   widthPct: number
   /** 'fastest', 'tie' (within 5% of the fastest), or how many times the fastest median, "2.4×". */
   rel: string | null
-  /** For an aside bar: its median against Tapsmith's own, "+54%". */
+  /** For an aside bar: its median against Tapsmith's own, "+54%", for the tracing panel. */
   delta: string | null
   note: { id: string; n: number } | null
 }
@@ -386,7 +386,8 @@ function compareBars(platform: Platform, scenario: Scenario): CompareBar[] {
       const pct = Math.round((median / ownMedian - 1) * 100)
       delta = `${pct < 0 ? '−' : '+'}${Math.abs(pct)}%`
     }
-    const isRanked = !aside && result.status === 'measured' && !result.lowPassRate
+    // An aside bar is compared with the fastest like any other, but never sets the fastest.
+    const isRanked = result.status === 'measured' && !result.lowPassRate
     if (median != null && isRanked && ranked.length > 1) {
       if (median === min) rel = 'fastest'
       else if (isTie(min, median)) rel = 'tie'
@@ -1293,7 +1294,7 @@ const githubMark =
                             {PLATFORM_NAMES[platform]}<span class="bm-sr">, median {scenario.id} time per tool, shorter is better</span>
                           </figcaption>
                           <ol class="bm-bars bm-bars-sm">
-                            {bars.map(({ tool, aside, result, widthPct, rel, delta, note }) => (
+                            {bars.map(({ tool, aside, result, widthPct, rel, note }) => (
                               <li
                                 class:list={[
                                   'bm-bar-row',
@@ -1356,12 +1357,6 @@ const githubMark =
                                   )}
                                 </span>
                                 <span class="bm-rel">
-                                  {delta && (
-                                    <>
-                                      {delta}
-                                      <span class="bm-sr"> against {ownName} without tracing</span>
-                                    </>
-                                  )}
                                   {rel === 'fastest' && <span class="bm-rel-best">fastest</span>}
                                   {rel === 'tie' && <span class="bm-rel-tie">within 5%</span>}
                                   {rel && rel !== 'fastest' && rel !== 'tie' && (
@@ -1399,7 +1394,7 @@ const githubMark =
                 tie. Hover a bar for the range of runs. A time with a † came from fewer than 80% of
                 the runs, so it isn't ranked.
                 {tracingTool &&
-                  ` The striped bar, “${chartName(tracingTool)}”, is the same ${ownName} build with tracing on; it isn't ranked, and its percentage is against ${ownName} without tracing.`}
+                  ` The striped bar, “${chartName(tracingTool)}”, is the same ${ownName} build with tracing on; it's compared with the fastest like the others but isn't ranked.`}
               </p>
             </div>
           </section>
