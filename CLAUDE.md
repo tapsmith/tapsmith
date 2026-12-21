@@ -59,7 +59,19 @@ either app. Details in `web-tests/CLAUDE.md`.
 ## CI
 
 GitHub Actions runs 9 parallel jobs: `proto-lint`, `typescript`, `rust`, `rust-macos`, `android`,
-`website`, `test-app`, `react-native`, `ui-web`. All must pass. See `.github/workflows/ci.yml`.
+`website`, `test-app`, `react-native`, `ui-web`, plus `changes` and `path-filters` (below). See
+`.github/workflows/ci.yml`.
+
+**A PR runs only the workflows and jobs its changed paths can affect.** `ci.yml`'s `changes` job
+(dorny/paths-filter) gates each job on a filter listing what that job builds, tests or reads; pushes
+to `main` and `release/**` run every job. The device E2E workflows take `paths` lists that exclude
+docs, the website, tooling and the other platform's files. `e2e/utils/ci-paths.mjs` holds what those
+lists must be, and its test (the ungated `path-filters` job, on every PR) fails when they drift or
+when a tracked file starts no `ci.yml` job without being listed as such on purpose, so a new
+top-level directory has to be classified. When a
+job's inputs change (a test starts reading another directory), update its filter. **Every job and
+workflow that runs must pass**; one that did not start, or reads *skipped*, because the PR's paths
+exclude it is satisfied, and a PR need not wait for it to merge.
 
 The external [DCO GitHub App](https://github.com/apps/dco) supplies the **DCO** check required
 by the `main` ruleset, configured by `.github/dco.yml` on the default branch.
@@ -76,8 +88,8 @@ Dashboard" issue lists everything pending. Dependabot is used only for alerts, w
 into immediate fix PRs; Dependabot security-update PRs are deliberately left off so the two don't
 open duplicates.
 
-Device E2E runs separately on every PR: `e2e-android.yml` (ubuntu + KVM emulator, 5 shards) and
-`e2e-ios.yml` (macOS simulators, 3 shards). macOS runners are capped at 5 concurrent jobs org-wide,
+Device E2E runs separately on every PR whose paths can reach a device run: `e2e-android.yml` (ubuntu
++ KVM emulator, 5 shards; every push to `main`) and `e2e-ios.yml` (macOS simulators, 3 shards). macOS runners are capped at 5 concurrent jobs org-wide,
 so `e2e-ios.yml` skips draft PRs (it starts when the PR is marked ready), skips changes that cannot
 reach an iOS run (its `paths` lists), and skips each macOS build job whose output an ubuntu `gate`
 job finds already cached. `e2e-android-hookless.yml` covers the hook-less reset

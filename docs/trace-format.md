@@ -240,4 +240,4 @@ The schema checks each member's shape but not the links between them. Check thes
 - each `*BodyPath` and each claimed capture names a member that exists
 - each stack frame's `file` is a `sources.json` key, when the sources channel is on and the file was under the 2 MiB cap
 
-Tapsmith's device CI validates a real archive on every PR against both the schema and these links (`e2e/utils/trace-archive-checks.mjs`).
+Tapsmith's device CI validates a real archive on every PR that reaches a device run against both the schema and these links (`e2e/utils/trace-archive-checks.mjs`).

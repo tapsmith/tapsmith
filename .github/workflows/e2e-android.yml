@@ -1,10 +1,42 @@
 name: E2E Android
 
 on:
+  # Every push to main, so main's runs (and the flake dashboard) cover every merge.
   push:
     branches: [ main ]
-  # Every PR, whatever its base (stacked PRs; see ci.yml).
+  # Every PR, whatever its base (stacked PRs; see ci.yml), unless it touches
+  # nothing an Android run can see. The list includes everything, then
+  # excludes docs, the website, other tooling, the iOS agent and iOS-only e2e
+  # files, and other workflows; a later positive pattern re-includes a path.
+  # e2e/utils/ci-paths.mjs holds what this list and e2e-ios.yml's must be,
+  # and its test (run by ci.yml's typescript job) fails when they drift.
   pull_request:
+    paths:
+      - '**'
+      - '!**.md'
+      - '!docs/**'
+      - '!website/**'
+      - '!tools/**'
+      - '!web-tests/**'
+      - '!npm-packages/**'
+      - '!benchmarks/**'
+      - '!plugins/**'
+      - '!.claude/**'
+      - '!.agents/**'
+      - '!.claude-plugin/**'
+      - '!.cursor-plugin/**'
+      - '!.githooks/**'
+      - '!.vscode/**'
+      - '!LICENSE'
+      - '!DCO'
+      - '!ios-agent/**'
+      - '!native-ios-test-app/**'
+      - '!e2e/native-ios/**'
+      - '!e2e/**/*.ios.test.ts'
+      - '!e2e/tapsmith.config.ios*.mjs'
+      - '!e2e/tapsmith.config.native-ios.mjs'
+      - '!.github/**'
+      - '.github/workflows/e2e-android.yml'
 
 concurrency:
   group: e2e-android-${{ github.head_ref || github.run_id }}

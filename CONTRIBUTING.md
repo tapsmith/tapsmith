@@ -235,7 +235,7 @@ the pull request and describe how you verified it by hand instead. An honest "no
 here's why" is worth more than a test that asserts nothing.
 
 You don't need to run `e2e/` locally to open a pull request -- CI runs the Android and iOS
-suites on every PR. If you do want to run it, it drives the React Native app in `test-app/`;
+suites on every PR whose changes can reach them. If you do want to run it, it drives the React Native app in `test-app/`;
 see [docs/writing-tests.md](docs/writing-tests.md).
 
 ## Coding conventions
@@ -276,8 +276,11 @@ need updating if you've changed a user-facing workflow.
 - Keep a pull request to one logical change. Unrelated fixes are easier to review separately.
 - Fill in the pull request template, including the sign-off checkbox.
 - CI must be green. It runs proto lint, TypeScript, Rust (Linux and macOS), Android, website,
-  test-app, React Native and web checks in parallel, plus Android and iOS device E2E, and the
-  DCO check.
+  test-app, React Native and web checks in parallel, plus Android and iOS device E2E -- each
+  only when the pull request changes files it reads, so a docs-only change skips most of them.
+  A check that is skipped or never starts for that reason doesn't block it. The DCO check is
+  not path-filtered: it runs on every pull request, docs-only ones included, and the `main`
+  ruleset requires it.
 
 Maintainers may ask for changes to keep the API consistent with Playwright's shape -- that's
 about the project's constraints, not the quality of your work.

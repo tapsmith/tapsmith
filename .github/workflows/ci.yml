@@ -13,9 +13,145 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
 
+# A pull request runs only the jobs its changed files can affect. Jobs can't
+# use `paths`, so the `changes` job below lists the paths each job reads, and
+# every other job runs when its own filter matches. Pushes (main, release/**)
+# skip the filter and run every job, so main's CI is a full check of each merge.
+#
+# The filters are inclusion lists of what each job builds, tests or reads
+# (the typescript job's tests read docs and sources across the repo). Each
+# names this file, so a change here runs everything. e2e/utils/ci-paths.mjs
+# and its test (the ungated path-filters job) check that every tracked file is
+# in some filter or listed as starting no job on purpose, and what typical
+# changes start.
+#
+# A job skipped by its `if:` reports as skipped, which GitHub counts as
+# passing, so any of these can become a required status check: require
+# `Changed paths` alongside them. If the `changes` job itself fails, the gated
+# jobs are skipped but `changes` stays red, so a broken filter never looks
+# green.
 jobs:
+  changes:
+    name: Changed paths
+    runs-on: ubuntu-latest
+    permissions:
+      # dorny/paths-filter lists a pull request's files through the API.
+      pull-requests: read
+    outputs:
+      proto-lint: ${{ steps.filter.outputs.proto-lint }}
+      typescript: ${{ steps.filter.outputs.typescript }}
+      rust: ${{ steps.filter.outputs.rust }}
+      rust-macos: ${{ steps.filter.outputs.rust-macos }}
+      android: ${{ steps.filter.outputs.android }}
+      website: ${{ steps.filter.outputs.website }}
+      test-app: ${{ steps.filter.outputs.test-app }}
+      react-native: ${{ steps.filter.outputs.react-native }}
+      ui-web: ${{ steps.filter.outputs.ui-web }}
+    steps:
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        if: github.event_name == 'pull_request'
+        id: filter
+        with:
+          filters: |
+            proto-lint:
+              - &ci .github/workflows/ci.yml
+              - proto/**
+            typescript:
+              - *ci
+              - packages/**
+              - proto/**
+              - e2e/**
+              # Read by the SDK's docs, conformance and plugin tests, or
+              # bundled into the SDK's build.
+              - docs/**
+              - agent/**
+              - ios-agent/**
+              - plugins/**
+              - npm-packages/**
+              - scripts/**
+              - '*'
+              - .claude/**
+              - .agents/**
+              - .claude-plugin/**
+              - .cursor-plugin/**
+              - .github/**/*.md
+              - .github/actionlint.yaml
+              # The E2E helper tests check these workflows' paths lists and
+              # step timeouts.
+              - .github/workflows/e2e-android.yml
+              - .github/workflows/e2e-ios.yml
+              - tools/**/*.md
+              - web-tests/**/*.md
+              # cli-docs.test.ts and no-ticket-refs.test.ts read the site's
+              # pages, sources and top-level markdown.
+              - website/*.md
+              - website/src/**
+              - website/astro.config.mjs
+            # The SDK's test fixtures are shared: the daemon's tests
+            # include_str! the devicectl fixture, and the Android and iOS
+            # agents' unit tests replay the conformance fixtures.
+            rust:
+              - *ci
+              - packages/tapsmith-core/**
+              - proto/**
+              - &fixtures packages/tapsmith/src/__tests__/fixtures/**
+            rust-macos:
+              - *ci
+              - packages/tapsmith-core/**
+              - proto/**
+              - *fixtures
+              # It also runs the iOS agent's host-side unit tests.
+              - ios-agent/**
+            android:
+              - *ci
+              - agent/**
+              - proto/**
+              - *fixtures
+            website:
+              - *ci
+              - website/**
+              # Pages are synced from docs/ (website/scripts/sync-docs.mjs);
+              # the benchmarks page from benchmarks/results/.
+              - docs/**
+              - benchmarks/results/**
+            test-app:
+              - *ci
+              - test-app/**
+              - packages/tapsmith-react-native/**
+            react-native:
+              - *ci
+              - packages/tapsmith-react-native/**
+            ui-web:
+              - *ci
+              - web-tests/**
+              - packages/tapsmith/**
+              - proto/**
+
+  # Runs on every pull request, ungated, so the filters' own check runs on a
+  # change that matches no filter: a new top-level directory, or a device
+  # workflow whose paths list drifted from e2e/utils/ci-paths.mjs.
+  path-filters:
+    name: CI path filters
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Check the path filters
+        working-directory: e2e
+        run: |
+          npm ci
+          node --test utils/__tests__/ci-paths.test.mjs
+
   proto-lint:
     name: Proto Lint
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.proto-lint == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -48,6 +184,8 @@ jobs:
 
   typescript:
     name: TypeScript
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.typescript == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -131,6 +269,8 @@ jobs:
 
   rust:
     name: Rust
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -175,6 +315,8 @@ jobs:
     # cfg(target_os = "macos") regressions on its own. Also the one macOS job
     # without a simulator, so it runs the iOS agent's host-side unit tests.
     name: Rust (macOS)
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.rust-macos == 'true'
     runs-on: macos-latest
     defaults:
       run:
@@ -218,6 +360,8 @@ jobs:
 
   android:
     name: Android
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.android == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -252,6 +396,8 @@ jobs:
 
   website:
     name: Website
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.website == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -299,6 +445,8 @@ jobs:
 
   test-app:
     name: Test App
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.test-app == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -337,6 +485,8 @@ jobs:
 
   react-native:
     name: React Native hooks
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.react-native == 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -367,6 +517,8 @@ jobs:
 
   ui-web:
     name: Web Tests
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.ui-web == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
