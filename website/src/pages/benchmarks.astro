@@ -125,15 +125,21 @@ const edges: (Edge & { tool: Tool })[] = own
   ? competitors.flatMap((tool) => edgesOver(summary!, own.id, tool.id).map((e) => ({ ...e, tool })))
   : []
 function edgeText(e: Edge & { tool: Tool }, withTool = true): string {
-  const who = withTool ? `${shortName(e.tool)}, ` : ''
   const runs =
     e.other.passed < e.other.runs
       ? ` over the ${e.other.passed} of ${e.other.runs} runs that passed`
       : ''
-  return `${placeLabel(e.platform, e.scenario.id)} (${who}${formatSeconds(e.other.medianMs)}${runs}, against ${formatSeconds(e.own.medianMs)})`
+  if (withTool) {
+    return `${placeLabel(e.platform, e.scenario.id)}: ${shortName(e.tool)} ${formatSeconds(e.other.medianMs)}${runs}, ${ownName} ${formatSeconds(e.own.medianMs)}`
+  }
+  return `${placeLabel(e.platform, e.scenario.id)} (${formatSeconds(e.other.medianMs)}${runs}; ${ownName} ${formatSeconds(e.own.medianMs)})`
 }
-const losses = edges.filter((e) => e.kind === 'faster')
-const ties = edges.filter((e) => e.kind === 'tie')
+// Android before iOS, then in page order of scenarios.
+const edgeOrder = (a: Edge, b: Edge) =>
+  platforms.indexOf(a.platform) - platforms.indexOf(b.platform) ||
+  summary!.scenarios.indexOf(a.scenario) - summary!.scenarios.indexOf(b.scenario)
+const losses = edges.filter((e) => e.kind === 'faster').sort(edgeOrder)
+const ties = edges.filter((e) => e.kind === 'tie').sort(edgeOrder)
 const ownFailures = own ? failuresOf(summary!, own.id) : []
 const ownTimedRuns = own
   ? (summary?.results ?? []).reduce(
@@ -249,8 +255,6 @@ const videos = (summary?.videos ?? [])
 type ScenarioDetail = {
   /** What the test does, step by step, in plain words. */
   what: string
-  /** The one thing it puts under pressure. */
-  tests: string
   /** Tapsmith's version of the test, under benchmarks/suites/tapsmith/tests/. */
   file?: string
   /** The journey's stages, shown as a flow. */
@@ -259,7 +263,6 @@ type ScenarioDetail = {
 const SCENARIO_DETAILS: Record<string, ScenarioDetail> = {
   J1: {
     what: 'A realistic end-to-end test of a small shop, about 40 steps, checking the screen after every stage.',
-    tests: 'Everything at once, as a real test would',
     file: 'j1-journey.test.ts',
     steps: [
       'Sign in with email and password',
@@ -272,68 +275,55 @@ const SCENARIO_DETAILS: Record<string, ScenarioDetail> = {
   },
   S1: {
     what: 'Launches the app from cold and checks that its home screen shows. The test is one line, so this is almost all the tool’s own startup: connecting to the device, starting its driver and opening the app.',
-    tests: 'Startup cost, which is in every other number too',
     file: 's1-launch.test.ts',
   },
   S2: {
     what: 'Opens a counter screen, taps the + button 20 times, one tap after another, then checks it reads “Count: 20”.',
-    tests: 'The cost of one tap',
     file: 's2-taps.test.ts',
   },
   S3: {
     what: 'Types a 50-character sentence into a text field, then checks that the screen echoes it back.',
-    tests: 'Text entry',
     file: 's3-typing.test.ts',
   },
   S4: {
     what: 'Scrolls a 500-row list until row 420 is on screen, taps it and checks it was selected. The list is virtualised: rows far down don’t exist until scrolled to, so the tool has to keep scrolling and looking. Every tool gets the same allowance, 100 scrolls or 360 s.',
-    tests: 'Finding an element off screen',
     file: 's4-scroll.test.ts',
   },
   S5: {
     what: 'Switches tabs 10 times, then pushes 5 screens and pops back through them, checking each screen once it arrives.',
-    tests: 'Waiting out screen transitions',
     file: 's5-navigation.test.ts',
   },
   S6: {
     what: 'Taps “Load”; a spinner shows for 2 s, then the content arrives and the test checks for it. The 2 s wait is the same for every tool; what differs is how soon each one notices.',
-    tests: 'Waiting for slow content',
     file: 's6-async.test.ts',
   },
   S7: {
     what: 'Taps a button that asks for location access, accepts the system dialog that appears (“While using the app”) and checks the app was granted it. The dialog belongs to the OS, not the app.',
-    tests: 'System dialogs outside the app',
     file: 's7-permission.test.ts',
   },
   R1: {
     what: 'An “Add to basket” button sits under a carousel that pages itself every 2.5 s. The test taps the button 5 times, checking the count after each. React Native cancels a press when a scroll starts while the finger is down, so a tool that holds its touches too long loses taps.',
-    tests: 'Taps a nearby scroll can cancel',
     file: 'r1-carousel.test.ts',
   },
   R2: {
     what: 'Taps “Save”. A “Saved” toast appears 400 ms later and is gone 1.5 s after that; the test has to see it while it’s on screen.',
-    tests: 'Catching short-lived UI',
     file: 'r2-toast.test.ts',
   },
   R3: {
     what: 'Types into a field; the keyboard now covers the Submit button at the bottom of the screen. The test dismisses the keyboard the way the tool’s docs say to, taps Submit and checks the result. The field has no Done button, like many real apps.',
-    tests: 'Getting the keyboard out of the way',
     file: 'r3-keyboard.test.ts',
   },
   R4: {
     what: 'A “Please wait” overlay covers the screen from its first frame and slides away after 4 s, swallowing any tap that lands on it. The test taps the Continue button behind it and checks the tap worked. A tool that taps as soon as the button exists hits the overlay instead.',
-    tests: 'Not tapping through an overlay',
     file: 'r4-overlay.test.ts',
   },
   R5: {
     what: 'A PIN keypad slides up as the screen opens. The test enters 1234, then 1234 again to confirm, and checks the PIN was set. A tap aimed at a key that is still moving can miss.',
-    tests: 'Input during an animation',
     file: 'r5-pin.test.ts',
   },
 }
 const TAPSMITH_TESTS_URL = `${REPO_URL}/blob/main/benchmarks/suites/tapsmith/tests`
-const detailOf = (s: Scenario): ScenarioDetail =>
-  SCENARIO_DETAILS[s.id] ?? { what: s.description, tests: '' }
+const detailOf = (s: Scenario): ScenarioDetail => SCENARIO_DETAILS[s.id] ?? { what: s.description }
 
 // Tools the page compares: every tool but Tapsmith's own modes (tracing on).
 const comparedTools = (summary?.tools ?? []).filter((t) => !NOT_COMPARED.includes(t.id))
@@ -834,7 +824,6 @@ const githubMark =
     <main>
       <section class="bm-hero">
         <div class="tp-container">
-          <p class="bm-eyebrow">Benchmarks</p>
           <h1 class="bm-h1">{heading}</h1>
           {
             summary ? (
@@ -844,16 +833,12 @@ const githubMark =
                   We ran the same {summary.scenarios.length} tests, written once for each of {comparedTools.length} mobile test frameworks, against one React Native app on {listJoin(platforms.map((p) => (p === 'android' ? 'an Android emulator' : 'an iOS simulator')))}. Every number is the wall-clock time of the tool’s own command, startup included, so shorter is better.
                 </p>
                 {/* prettier-ignore */}
-                <p class="bm-disclose">
-                  <strong>We make {ownName}.</strong> We also wrote the benchmark app and <a href={SUITES_URL} target="_blank" rel="noopener">every suite</a>, and no other project’s maintainers have reviewed theirs yet. Read the <a href="#method">method</a> and check our work.
+                <p class="bm-lead bm-lead-2">
+                  We make {ownName}, and we also wrote the benchmark app and <a href={SUITES_URL} target="_blank" rel="noopener">every suite</a>. Nobody from the other projects has reviewed theirs yet, so read the <a href="#method">method</a> and check our work.
                 </p>
+                {/* prettier-ignore */}
                 <p class="bm-meta">
-                  <span>Measured {measuredLabel}</span>
-                  <span>{summary.environment.machine}</span>
-                  <a href="#environment">Environment and versions</a>
-                  <a href={RESULTS_URL} target="_blank" rel="noopener">
-                    Raw data
-                  </a>
+                  Measured {measuredLabel} on a {summary.environment.machine}. <a href="#environment">Versions</a>, <a href={RESULTS_URL} target="_blank" rel="noopener">raw data</a>.
                 </p>
               </>
             ) : (
@@ -1026,25 +1011,29 @@ const githubMark =
               </p>
 
               {own && (losses.length > 0 || ties.length > 0 || ownTimedRuns > 0) && (
-                <div class="bm-callout bm-honest">
-                  <h3 class="bm-callout-title">Where {ownName} didn’t win</h3>
+                <div class="bm-honest">
+                  <h3 class="bm-honest-title">Where {ownName} didn’t win</h3>
                   {losses.length === 0 && ties.length === 0 ? (
                     <p>No competitor’s median beat or tied {ownName}’s in any timed scenario.</p>
                   ) : (
-                    <ul class="bm-edges">
-                      {losses.map((e) => (
-                        <li>
-                          <span class="bm-edge-tag bm-edge-lost">Slower</span>
-                          {edgeText(e)}
-                        </li>
-                      ))}
-                      {ties.map((e) => (
-                        <li>
-                          <span class="bm-edge-tag">Tie</span>
-                          {edgeText(e)}
-                        </li>
-                      ))}
-                    </ul>
+                    <dl class="bm-edges">
+                      {losses.length > 0 && (
+                        <div>
+                          <dt>Slower</dt>
+                          {losses.map((e) => (
+                            <dd>{edgeText(e)}</dd>
+                          ))}
+                        </div>
+                      )}
+                      {ties.length > 0 && (
+                        <div>
+                          <dt>Within 5%</dt>
+                          {ties.map((e) => (
+                            <dd>{edgeText(e)}</dd>
+                          ))}
+                        </div>
+                      )}
+                    </dl>
                   )}
                   <p>
                     {ownFailures.length === 0
@@ -1063,11 +1052,8 @@ const githubMark =
         charts.length > 0 && journey && (
           <section class="bm-section" id="shop-journey" aria-labelledby="journey-title">
             <div class="tp-container">
-              <p class="bm-kicker">
-                <span class="bm-chip">{journey.id}</span> The headline test
-              </p>
               <h2 class="tp-h2-medium" id="journey-title">
-                {journey.title}
+                {journey.title} <span class="bm-id">{journey.id}</span>
               </h2>
               <p class="bm-section-desc">
                 {detailOf(journey).what}
@@ -1075,11 +1061,8 @@ const githubMark =
               </p>
               {detailOf(journey).steps && (
                 <ol class="bm-flow">
-                  {detailOf(journey).steps!.map((step, i) => (
-                    <li>
-                      <span class="bm-flow-n">{i + 1}</span>
-                      {step}
-                    </li>
+                  {detailOf(journey).steps!.map((step) => (
+                    <li>{step}</li>
                   ))}
                 </ol>
               )}
@@ -1250,7 +1233,7 @@ const githubMark =
           <section class="bm-section" id="speed" aria-labelledby="speed-title">
             <div class="tp-container">
               <h2 class="tp-h2-medium" id="speed-title">
-                Speed: one kind of work at a time
+                Speed
               </h2>
               {/* prettier-ignore */}
               <p class="bm-section-desc">
@@ -1263,29 +1246,24 @@ const githubMark =
                     id={`scenario-${scenario.id.toLowerCase()}`}
                     aria-labelledby={`scenario-${scenario.id.toLowerCase()}-title`}
                   >
-                    <header class="bm-card-head">
-                      <span class="bm-chip">{scenario.id}</span>
-                      <div class="bm-card-heading">
-                        <h3
-                          class="bm-card-title"
-                          id={`scenario-${scenario.id.toLowerCase()}-title`}
-                        >
-                          {scenario.title}
-                        </h3>
-                        {detail.tests && <p class="bm-card-tests">Tests: {detail.tests}</p>}
-                      </div>
+                    <h3 class="bm-card-title" id={`scenario-${scenario.id.toLowerCase()}-title`}>
+                      <span class="bm-id">{scenario.id}</span> {scenario.title}
+                    </h3>
+                    <p class="bm-card-what">
+                      {detail.what}
                       {detail.file && (
-                        <a
-                          class="bm-card-src"
-                          href={`${TAPSMITH_TESTS_URL}/${detail.file}`}
-                          target="_blank"
-                          rel="noopener"
-                        >
-                          The test
-                        </a>
+                        <>
+                          {' '}
+                          <a
+                            href={`${TAPSMITH_TESTS_URL}/${detail.file}`}
+                            target="_blank"
+                            rel="noopener"
+                          >
+                            Read the test
+                          </a>
+                        </>
                       )}
-                    </header>
-                    <p class="bm-card-what">{detail.what}</p>
+                    </p>
                     <div class="bm-mini-charts">
                       {scenarioCharts.map(({ platform, bars }) => (
                         <figure class="bm-mini">
@@ -1406,7 +1384,7 @@ const githubMark =
           <section class="bm-section" id="stress" aria-labelledby="stress-title">
             <div class="tp-container">
               <h2 class="tp-h2-medium" id="stress-title">
-                Stress: awkward screens real apps have
+                Stress
               </h2>
               {/* prettier-ignore */}
               <p class="bm-section-desc">
@@ -1430,31 +1408,27 @@ const githubMark =
                     id={`scenario-${card.scenario.id.toLowerCase()}`}
                     aria-labelledby={`scenario-${card.scenario.id.toLowerCase()}-title`}
                   >
-                    <header class="bm-card-head">
-                      <span class="bm-chip">{card.scenario.id}</span>
-                      <div class="bm-card-heading">
-                        <h3
-                          class="bm-card-title"
-                          id={`scenario-${card.scenario.id.toLowerCase()}-title`}
-                        >
-                          {card.scenario.title}
-                        </h3>
-                        {card.detail.tests && (
-                          <p class="bm-card-tests">Tests: {card.detail.tests}</p>
-                        )}
-                      </div>
+                    <h3
+                      class="bm-card-title"
+                      id={`scenario-${card.scenario.id.toLowerCase()}-title`}
+                    >
+                      <span class="bm-id">{card.scenario.id}</span> {card.scenario.title}
+                    </h3>
+                    <p class="bm-card-what">
+                      {card.detail.what}
                       {card.detail.file && (
-                        <a
-                          class="bm-card-src"
-                          href={`${TAPSMITH_TESTS_URL}/${card.detail.file}`}
-                          target="_blank"
-                          rel="noopener"
-                        >
-                          The test
-                        </a>
+                        <>
+                          {' '}
+                          <a
+                            href={`${TAPSMITH_TESTS_URL}/${card.detail.file}`}
+                            target="_blank"
+                            rel="noopener"
+                          >
+                            Read the test
+                          </a>
+                        </>
                       )}
-                    </header>
-                    <p class="bm-card-what">{card.detail.what}</p>
+                    </p>
                     <div
                       class="bm-pills-wrap"
                       role="region"
@@ -1563,7 +1537,7 @@ const githubMark =
                 {suiteMemberIds.length > 0 ? listJoin(suiteMemberIds) : 'several tests'} with one
                 command, the way a suite usually runs, so startup is paid once{suiteRuns != null && ` (${suiteRuns} timed runs per tool)`}.
                 The harness resets
-                the app once, before the command, and lists {journey?.id ?? 'the journey'} last.
+                the app once, before the command, and lists {journey?.id ?? 'the journey'} last.{' '}
                 {ownName}, Maestro and Appium keep that order; Detox, e2e and Mobilewright choose
                 their own, so there the journey can run, and sign in, before the other tests.
               </p>
@@ -1600,24 +1574,29 @@ const githubMark =
                                 <span class:list={['bm-primary', { 'bm-low': result.lowPassRate }]}>
                                   {formatSeconds(result.medianMs)}
                                 </span>
-                                <span class="bm-secondary">{rangeText(result)}</span>
+                                {result.passed > 1 && (
+                                  <span class="bm-secondary">{rangeText(result)}</span>
+                                )}
                               </>
                             )}
                             {result.status === 'measured' && result.passed < result.runs && (
-                              <span class="bm-secondary bm-warn">{passCount(result)} passed</span>
-                            )}
-                            {note && (
-                              <sup>
-                                <a href={`#${note.id}`} aria-label={`Note ${note.n}`}>
-                                  {note.n}
-                                </a>
-                              </sup>
+                              <span class="bm-secondary bm-warn">
+                                {passCount(result)} passed
+                                {note && (
+                                  <sup>
+                                    <a href={`#${note.id}`} aria-label={`Note ${note.n}`}>
+                                      {note.n}
+                                    </a>
+                                  </sup>
+                                )}
+                              </span>
                             )}
                           </td>
                           <td>{formatSeconds(separateMs)}</td>
                           <td>
                             {result.status === 'measured' &&
                             result.medianMs != null &&
+                            !result.lowPassRate &&
                             separateMs != null ? (
                               formatDelta(result.medianMs - separateMs)
                             ) : (
@@ -2672,15 +2651,6 @@ const githubMark =
       .bm-hero {
         padding: 56px 0 32px;
       }
-      .bm-eyebrow {
-        font-family: var(--tp-font-mono);
-        font-size: 12.5px;
-        font-weight: 500;
-        letter-spacing: 0.04em;
-        text-transform: uppercase;
-        color: var(--tp-accent);
-        margin-bottom: 16px;
-      }
       .bm-h1 {
         font-size: 44px;
         line-height: 1.1;
@@ -2929,11 +2899,6 @@ const githubMark =
 
       .bm-callout {
         max-width: 760px;
-        padding: 24px 28px;
-        border: 1px solid var(--tp-border);
-        border-left: 3px solid var(--tp-accent);
-        border-radius: var(--tp-radius-md);
-        background: var(--tp-surface);
       }
       .bm-callout-title {
         font-size: 20px;
@@ -3284,57 +3249,6 @@ const githubMark =
         --bm-partial: #e9c46a;
         --bm-partial-bg: #3a3120;
       }
-      .bm-disclose {
-        max-width: 720px;
-        margin-top: 18px;
-        padding: 14px 18px;
-        border-radius: var(--tp-radius-md);
-        background: var(--tp-bg-2);
-        border: 1px solid var(--tp-border);
-        font-size: 15px;
-        line-height: 1.6;
-        color: var(--tp-ink-2);
-      }
-      .bm-disclose strong {
-        color: var(--tp-ink);
-        font-weight: 600;
-      }
-      .bm-meta {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 4px 0;
-      }
-      .bm-meta > * + *::before {
-        content: '·';
-        margin: 0 10px;
-        color: var(--tp-ink-4);
-        display: inline-block;
-      }
-      .bm-chip {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        min-width: 2.4em;
-        padding: 2px 7px;
-        border-radius: var(--tp-radius-sm);
-        background: var(--tp-ink);
-        color: var(--tp-bg);
-        font-family: var(--tp-font-mono);
-        font-size: 12px;
-        font-weight: 600;
-        letter-spacing: 0.02em;
-      }
-      .bm-kicker {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        margin-bottom: 10px;
-        font-size: 13px;
-        font-weight: 500;
-        color: var(--tp-ink-3);
-        text-transform: uppercase;
-        letter-spacing: 0.06em;
-      }
 
       /* Scorecard */
       .bm-score th,
@@ -3408,75 +3322,66 @@ const githubMark =
         font-weight: 500;
       }
       .bm-honest {
-        margin-top: 28px;
+        max-width: 760px;
+        margin-top: 40px;
+      }
+      .bm-honest-title {
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        margin-bottom: 12px;
+      }
+      .bm-honest p {
+        color: var(--tp-ink-2);
+        line-height: 1.65;
+      }
+      .bm-lead-2 {
+        margin-top: 12px;
+      }
+      .bm-id {
+        margin-right: 0.35em;
+        font-weight: 500;
+        color: var(--tp-ink-4);
+        font-variant-numeric: tabular-nums;
+      }
+      h2 .bm-id {
+        margin: 0 0 0 0.3em;
+        font-size: 0.6em;
+        letter-spacing: 0;
       }
       .bm-edges {
-        list-style: none;
-        padding: 0 !important;
-        margin: 4px 0 12px !important;
+        margin: 0 0 12px;
         display: grid;
-        gap: 6px;
-        line-height: 1.55 !important;
+        gap: 12px;
+        font-variant-numeric: tabular-nums;
       }
-      .bm-edges li {
-        display: flex;
-        gap: 10px;
-        align-items: baseline;
-        color: var(--tp-ink-2);
-        font-size: 14.5px;
-      }
-      .bm-edge-tag {
-        flex: none;
-        min-width: 4.2em;
-        text-align: center;
-        padding: 1px 8px;
-        border-radius: var(--tp-radius-pill);
-        border: 1px solid var(--tp-border-3);
-        font-size: 11.5px;
+      .bm-edges dt {
         font-weight: 600;
-        color: var(--tp-ink-2);
+        font-size: 14.5px;
+        color: var(--tp-ink);
       }
-      .bm-edge-lost {
-        border-color: transparent;
-        background: var(--bm-fail-bg);
-        color: var(--bm-fail);
+      .bm-edges dd {
+        margin: 2px 0 0;
+        font-size: 14.5px;
+        line-height: 1.55;
+        color: var(--tp-ink-2);
       }
 
       /* Journey */
       .bm-flow {
-        list-style: none;
-        padding: 0;
+        max-width: 760px;
         margin: -8px 0 28px;
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr));
-        gap: 10px;
-        counter-reset: none;
-      }
-      .bm-flow li {
-        position: relative;
-        display: flex;
-        gap: 10px;
-        align-items: flex-start;
-        padding: 12px 14px;
-        border: 1px solid var(--tp-border);
-        border-radius: var(--tp-radius-md);
-        background: var(--tp-surface);
-        font-size: 13.5px;
-        line-height: 1.45;
+        padding-left: 1.4em;
+        list-style: decimal;
+        columns: 2 18rem;
+        column-gap: 40px;
+        font-size: 14.5px;
+        line-height: 1.65;
         color: var(--tp-ink-2);
       }
-      .bm-flow-n {
-        flex: none;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        width: 20px;
-        height: 20px;
-        border-radius: 50%;
-        background: var(--tp-accent-soft);
-        color: var(--tp-accent);
-        font-size: 11.5px;
-        font-weight: 700;
+      .bm-flow li::marker {
+        color: var(--tp-ink-4);
+        font-variant-numeric: tabular-nums;
       }
       .bm-trace {
         margin-top: 28px;
@@ -3533,37 +3438,11 @@ const githubMark =
         background: var(--tp-surface);
         min-width: 0;
       }
-      .bm-card-head {
-        display: flex;
-        gap: 14px;
-        align-items: flex-start;
-      }
-      .bm-card-head .bm-chip {
-        margin-top: 2px;
-      }
-      .bm-card-heading {
-        flex: 1;
-        min-width: 0;
-      }
       .bm-card-title {
         font-size: 18px;
         font-weight: 600;
         letter-spacing: -0.015em;
         line-height: 1.3;
-      }
-      .bm-card-tests {
-        margin-top: 2px;
-        font-size: 13px;
-        color: var(--tp-accent);
-        font-weight: 500;
-      }
-      .bm-card-src {
-        flex: none;
-        font-size: 13px;
-        white-space: nowrap;
-      }
-      .bm-card-src::after {
-        content: ' ↗';
       }
       .bm-card-what {
         margin: 12px 0 20px;
@@ -3581,11 +3460,9 @@ const githubMark =
         min-width: 0;
       }
       .bm-mini-title {
-        font-size: 12px;
+        font-size: 13.5px;
         font-weight: 600;
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
-        color: var(--tp-ink-3);
+        color: var(--tp-ink-2);
         margin-bottom: 10px;
         padding-bottom: 6px;
         border-bottom: 1px solid var(--tp-border-2);
@@ -3674,11 +3551,9 @@ const githubMark =
       }
       .bm-pills tbody th {
         width: 5.5em;
-        font-size: 12px;
+        font-size: 13.5px;
         font-weight: 600;
-        letter-spacing: 0.05em;
-        text-transform: uppercase;
-        color: var(--tp-ink-3);
+        color: var(--tp-ink-2);
       }
       .bm-pill {
         display: inline-flex;
@@ -3882,9 +3757,6 @@ const githubMark =
         }
         .bm-card {
           padding: 20px;
-        }
-        .bm-card-head {
-          flex-wrap: wrap;
         }
         .bm-trace {
           grid-template-columns: 1fr;
