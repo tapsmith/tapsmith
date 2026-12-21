@@ -955,8 +955,8 @@ const githubMark =
                           {row.tool.name}
                         </th>
                         {journey &&
-                          row.journeyCells.map(({ result, rank }) => (
-                            <td class="bm-num">
+                          row.journeyCells.map(({ platform, result, rank }) => (
+                            <td class="bm-num" data-label={`Journey, ${PLATFORM_NAMES[platform]}`}>
                               {result?.status === 'measured' && result.medianMs != null ? (
                                 <span
                                   class:list={[
@@ -977,15 +977,15 @@ const githubMark =
                               )}
                             </td>
                           ))}
-                        <td class="bm-num">
+                        <td class="bm-num" data-label="Fastest in speed">
                           <span class="bm-score-big">{row.fastest}</span>
                           <span class="bm-score-of"> of {timedPlaces.length}</span>
                         </td>
-                        <td class="bm-num">
+                        <td class="bm-num" data-label="Every stress run passed">
                           <span class="bm-score-big">{row.stressClean}</span>
                           <span class="bm-score-of"> of {row.stressTotal}</span>
                         </td>
-                        <td class="bm-num">
+                        <td class="bm-num bm-score-runs-cell" data-label="Runs passed">
                           <span class="bm-meter" aria-hidden="true">
                             <span
                               style={`width: ${row.runs > 0 ? ((row.passed / row.runs) * 100).toFixed(1) : 0}%`}
@@ -1435,7 +1435,7 @@ const githubMark =
                       aria-label={`${card.scenario.id} results`}
                       tabindex="0"
                     >
-                      <table class="bm-pills">
+                      <table class="bm-pills" style={`--bm-pill-rows: ${card.tools.length + 1}`}>
                         <caption class="bm-sr">
                           {card.scenario.id}: runs passed per tool and platform
                         </caption>
@@ -3650,6 +3650,87 @@ const githubMark =
         .bm-vs-facts > div {
           grid-template-columns: 1fr;
           gap: 2px;
+        }
+      }
+
+      /* Phones: the scorecard becomes one labelled block per tool, and each stress table turns on
+         its side (one row per tool), so no figure starts off screen. */
+      @media (max-width: 640px) {
+        .bm-score thead {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+        }
+        .bm-score,
+        .bm-score tbody {
+          display: block;
+        }
+        .bm-score tbody tr {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 10px 16px;
+          padding: 14px 16px;
+          border-bottom: 1px solid var(--tp-border-2);
+        }
+        .bm-score tbody tr:last-child {
+          border-bottom: none;
+        }
+        .bm-score tbody th,
+        .bm-score tbody td,
+        .bm-score tbody td.bm-num {
+          display: block;
+          min-width: 0;
+          padding: 0;
+          border: none;
+          text-align: left;
+        }
+        .bm-score tbody th {
+          grid-column: 1 / -1;
+          font-size: 15px;
+        }
+        .bm-score tbody td::before {
+          content: attr(data-label);
+          display: block;
+          margin-bottom: 2px;
+          font-size: 12px;
+          color: var(--tp-ink-3);
+        }
+        .bm-score .bm-score-runs-cell {
+          grid-column: 1 / -1;
+        }
+        .bm-table-wrap:has(.bm-score) {
+          overflow-x: visible;
+        }
+
+        .bm-pills {
+          display: grid;
+          grid-template-rows: repeat(var(--bm-pill-rows), auto);
+          grid-auto-flow: column;
+          grid-auto-columns: auto;
+          justify-content: start;
+          column-gap: 16px;
+        }
+        .bm-pills thead,
+        .bm-pills tbody,
+        .bm-pills tr {
+          display: contents;
+        }
+        .bm-pills th,
+        .bm-pills td {
+          display: flex;
+          align-items: center;
+          padding: 5px 0;
+        }
+        .bm-pills thead th {
+          font-size: 13.5px;
+        }
+        .bm-pills tbody th {
+          width: auto;
+        }
+        .bm-pills-wrap {
+          overflow-x: visible;
         }
       }
 
