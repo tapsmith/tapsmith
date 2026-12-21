@@ -41,6 +41,14 @@ done
 
 **On every release** that same check runs alongside the builds, and every publish job waits for it. npm itself does not report a failed token exchange: it falls back to a placeholder token and fails with a misleading `E404 Not Found - PUT`, after the packages before it have published. The check turns that into a failure before anything reaches npm.
 
-**Adding a package.** A new package directory under `npm-packages/` is picked up by the check (`packages/tapsmith/scripts/npm-trust-check.mjs`) automatically, and fails it until the package is set up. npm cannot add a trusted publisher to a package that does not exist yet, so publish its first version by hand (`npm publish --access public` from its directory), then run `npm trust github` for it as above.
+**Adding a package.** A new package directory under `npm-packages/` is picked up by the check (`packages/tapsmith/scripts/npm-trust-check.mjs`) automatically, and fails it until the package is set up. npm cannot add a trusted publisher to a package that does not exist yet, so publish an empty placeholder version of it by hand first, from an empty directory (not the package's own: it has no binaries, which are release build artifacts):
+
+```bash
+cd "$(mktemp -d)"
+npm init -y && npm pkg set name=@tapsmith/<new-package> version=0.0.0-placeholder
+npm publish --access public --tag placeholder
+```
+
+then run `npm trust github` for it as above. Never hand-publish the release's own version: the publish job would skip it as already published, and the release would ship that empty package.
 
 **Keep install and build steps out of jobs with `id-token: write`.** A dependency's install script running in such a job could request the OIDC token and publish our packages. That is why `tapsmith` and `@tapsmith/react-native` are built and packed in jobs with no id-token permission, and their publish jobs only publish the tarball.

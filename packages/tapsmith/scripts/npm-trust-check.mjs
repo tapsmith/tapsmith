@@ -173,7 +173,14 @@ export async function checkTrustedPublishing({
       failures.push({
         name,
         reason: 'the package is not on npm yet, so it cannot have a trusted publisher',
-        fix: `publish it once by hand (npm publish --access public from its directory, logged in with 2FA), then: ${fix}`,
+        // A throwaway version, never the release's own: the package directory
+        // holds no binaries (they are release build artifacts), and a hand
+        // published release version would be skipped by the publish job as
+        // "already exists", leaving that empty package in the release.
+        fix:
+          'publish an empty placeholder version first, never the release version: in an empty directory, ' +
+          `logged in with 2FA, run \`npm init -y && npm pkg set name=${name} version=0.0.0-placeholder && ` +
+          `npm publish --access public --tag placeholder\`, then: ${fix}`,
       });
       continue;
     }

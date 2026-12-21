@@ -120,7 +120,15 @@ describe('checkTrustedPublishing', () => {
     const result = await checkTrustedPublishing({ packages: ['@tapsmith/core-win32-x64'], env, fetch, sleep: noSleep });
     expect(result.failures).toHaveLength(1);
     expect(result.failures[0].reason).toMatch(/not on npm yet/);
-    expect(result.failures[0].fix).toMatch(/^publish it once by hand.*then: npm trust github @tapsmith\/core-win32-x64 /);
+    // The first publish has to be a throwaway version: the package directory
+    // holds no binaries (they are release build artifacts), and publishing the
+    // release's own version would make the release skip it as "already exists".
+    const { fix } = result.failures[0];
+    expect(fix).toContain(
+      'npm init -y && npm pkg set name=@tapsmith/core-win32-x64 version=0.0.0-placeholder && npm publish --access public --tag placeholder',
+    );
+    expect(fix).toMatch(/never the release version/);
+    expect(fix).toMatch(/then: npm trust github @tapsmith\/core-win32-x64 /);
   });
 
   it('fails a 2xx exchange that carries no token', async () => {
