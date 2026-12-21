@@ -2526,13 +2526,16 @@ const githubMark =
       .bm-bar-row.bm-hl.bm-bar-aside .bm-bar {
         background: repeating-linear-gradient(
           135deg,
-          var(--tp-ink-4) 0 3px,
-          color-mix(in srgb, var(--tp-ink-4) 40%, transparent) 3px 6px
+          var(--tp-accent) 0 3px,
+          color-mix(in srgb, var(--tp-accent) 45%, transparent) 3px 6px
         );
       }
       .bm-bar-row.bm-bar-aside .bm-bar-label {
         font-weight: 400;
         color: var(--tp-ink-2);
+      }
+      .bm-bar-row.bm-hl:not(.bm-bar-aside) .bm-bar:not(.bm-bar-low) {
+        background: var(--tp-accent);
       }
       .bm-bar.bm-bar-low {
         background: repeating-linear-gradient(135deg, var(--tp-ink-5) 0 4px, transparent 4px 8px);
@@ -2668,8 +2671,11 @@ const githubMark =
       .bm-table td {
         min-width: 6.5rem;
       }
+      .bm-table .bm-hl {
+        background: var(--tp-accent-soft);
+      }
       .bm-table thead th.bm-hl {
-        color: var(--tp-ink);
+        color: var(--tp-accent);
       }
       .bm-scn-id {
         display: inline-block;
@@ -2930,7 +2936,11 @@ const githubMark =
         font-weight: 400;
         color: var(--tp-ink-4);
       }
+      .bm-score tbody tr.bm-hl {
+        background: var(--tp-accent-soft);
+      }
       .bm-score tbody tr.bm-hl th {
+        color: var(--tp-accent);
         font-weight: 600;
       }
       .bm-score-time {
@@ -3112,6 +3122,9 @@ const githubMark =
         color: var(--tp-ink);
         font-weight: 600;
       }
+      .bm-bar-row.bm-hl:not(.bm-bar-aside) .bm-rel-best {
+        color: var(--tp-accent);
+      }
       .bm-bar-warn {
         grid-column: 2 / -1;
         margin-top: -2px;
@@ -3157,7 +3170,7 @@ const githubMark =
         color: var(--tp-ink-3);
       }
       .bm-pills thead th.bm-hl {
-        color: var(--tp-ink);
+        color: var(--tp-accent);
         font-weight: 600;
       }
       .bm-pills thead th.bm-hl.bm-aside {

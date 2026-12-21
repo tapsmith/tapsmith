@@ -66,7 +66,7 @@ function card(summary: Summary): Node {
       ...bars.map(({ tool, result, widthPct }) => {
         const measuredTime = result.status === 'measured' && result.medianMs != null
         const low = result.status === 'measured' && result.lowPassRate
-        const fill = low ? MUTED : BAR
+        const fill = low ? MUTED : tool.highlight ? ACCENT : BAR
         const imperfect = result.status === 'measured' && result.passed < result.runs
         const value = measuredTime ? formatSeconds(result.medianMs) : 'no passing run'
         const passes = imperfect ? `${result.passed}/${result.runs} passed` : ''
