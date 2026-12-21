@@ -2071,6 +2071,21 @@ const githubMark =
       }
 
       /* ─── Base ─── */
+      :root {
+        /* One width for every block of running text: about 65–70 characters a line at the
+           page's 15px body size. Tables, charts and cards still use the full container. */
+        --bm-measure: 40rem;
+      }
+      main p,
+      main li,
+      main dd {
+        text-wrap: pretty;
+      }
+      main h1,
+      main h2,
+      main h3 {
+        text-wrap: balance;
+      }
       body {
         font-family: var(--tp-font-sans);
         background: var(--tp-bg);
@@ -2305,14 +2320,14 @@ const githubMark =
         line-height: 1.1;
         letter-spacing: -0.035em;
         font-weight: 600;
-        max-width: 820px;
+        max-width: 1040px;
         margin-bottom: 20px;
       }
       .bm-lead {
         font-size: 18px;
         line-height: 1.6;
         color: var(--tp-ink-2);
-        max-width: 720px;
+        max-width: var(--bm-measure);
       }
       .bm-lead + .bm-lead {
         margin-top: 14px;
@@ -2355,7 +2370,7 @@ const githubMark =
         scroll-margin-top: 124px;
       }
       .bm-findings {
-        max-width: 760px;
+        max-width: var(--bm-measure);
         margin: -8px 0 28px;
         font-size: 16px;
         line-height: 1.6;
@@ -2396,14 +2411,14 @@ const githubMark =
       }
       .bm-section-desc {
         margin: 14px 0 28px;
-        max-width: 720px;
+        max-width: var(--bm-measure);
         font-size: 15.5px;
         line-height: 1.65;
         color: var(--tp-ink-2);
       }
 
       .bm-soon {
-        max-width: 680px;
+        max-width: var(--bm-measure);
         padding: 36px;
         border: 1px solid var(--tp-border);
         border-radius: var(--tp-radius-lg);
@@ -2518,7 +2533,7 @@ const githubMark =
       }
 
       .bm-videos-note {
-        max-width: 760px;
+        max-width: var(--bm-measure);
         margin-top: 32px;
         font-size: 14px;
         color: var(--tp-ink-2);
@@ -2547,7 +2562,7 @@ const githubMark =
       }
 
       .bm-callout {
-        max-width: 760px;
+        max-width: var(--bm-measure);
       }
       .bm-callout-title {
         font-size: 20px;
@@ -2713,7 +2728,7 @@ const githubMark =
       }
 
       .bm-card-notes {
-        max-width: 860px;
+        max-width: var(--bm-measure);
         margin: 16px 0 0;
         padding: 12px 0 0 2em;
         border-top: 1px solid var(--tp-border-2);
@@ -2748,7 +2763,7 @@ const githubMark =
       }
 
       .bm-qa {
-        max-width: 760px;
+        max-width: var(--bm-measure);
       }
       .bm-qa h3 {
         margin: 28px 0 6px;
@@ -2763,13 +2778,13 @@ const githubMark =
       }
       .bm-fineprint {
         margin-top: 12px;
-        max-width: 760px;
+        max-width: var(--bm-measure);
         font-size: 13px;
         line-height: 1.6;
         color: var(--tp-ink-3);
       }
       .bm-limits {
-        max-width: 760px;
+        max-width: var(--bm-measure);
         padding-left: 20px;
         display: grid;
         gap: 12px;
@@ -2954,7 +2969,7 @@ const githubMark =
 
       /* Journey */
       .bm-flow {
-        max-width: 760px;
+        max-width: var(--bm-measure);
         margin: -8px 0 28px;
         padding-left: 1.4em;
         list-style: decimal;
@@ -3031,7 +3046,7 @@ const githubMark =
       }
       .bm-card-what {
         margin: 12px 0 20px;
-        max-width: 760px;
+        max-width: var(--bm-measure);
         font-size: 14.5px;
         line-height: 1.65;
         color: var(--tp-ink-2);
