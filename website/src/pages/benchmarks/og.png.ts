@@ -16,6 +16,7 @@ import {
   platformsIn,
   scenarioBars,
   shortName,
+  slowestMedian,
   type Summary,
 } from '../../lib/benchmarks'
 
@@ -38,7 +39,8 @@ const font = (weight: 400 | 500 | 600) => ({
 const INK = '#2d2926'
 const INK_2 = '#5a5550'
 const INK_3 = '#6b6560'
-const MUTED = '#a8a29c'
+const MUTED = '#c9c4be'
+const WARN = '#8a6200'
 const ACCENT = '#b8562a'
 const BAR = '#7a746e'
 const TRACK = '#efece8'
@@ -54,7 +56,8 @@ function card(summary: Summary): Node {
   const platforms = platformsIn(summary)
   const measured = measuredBetween(summary)
   const columns = platforms.map((platform) => {
-    const bars = scenarioBars(summary, platform, 'J1').filter(
+    // One scale for both platforms, and unranked times after the ranked ones, as on the page.
+    const bars = scenarioBars(summary, platform, 'J1', slowestMedian(summary, 'J1')).filter(
       (b) => !NOT_COMPARED.includes(b.tool.id),
     )
     return h(
@@ -63,10 +66,10 @@ function card(summary: Summary): Node {
       ...bars.map(({ tool, result, widthPct }) => {
         const measuredTime = result.status === 'measured' && result.medianMs != null
         const low = result.status === 'measured' && result.lowPassRate
-        const fill = tool.highlight ? ACCENT : low ? MUTED : BAR
-        const value = measuredTime
-          ? `${formatSeconds(result.medianMs)}${low ? ` (${result.passed}/${result.runs} passed)` : ''}`
-          : 'no passing run'
+        const fill = low ? MUTED : BAR
+        const imperfect = result.status === 'measured' && result.passed < result.runs
+        const value = measuredTime ? formatSeconds(result.medianMs) : 'no passing run'
+        const passes = imperfect ? `${result.passed}/${result.runs} passed` : ''
         return h(
           { alignItems: 'center', gap: 14, fontSize: 19 },
           h(
@@ -84,12 +87,14 @@ function card(summary: Summary): Node {
           ),
           h(
             {
-              color: low || !measuredTime ? MUTED : INK,
+              gap: 8,
+              alignItems: 'baseline',
+              color: low || !measuredTime ? INK_3 : INK,
               fontWeight: tool.highlight ? 600 : 500,
-              fontSize: low ? 16 : 19,
               whiteSpace: 'nowrap',
             },
-            value,
+            h({}, value),
+            ...(passes ? [h({ fontSize: 15, fontWeight: 600, color: WARN }, passes)] : []),
           ),
         )
       }),
@@ -119,7 +124,7 @@ function card(summary: Summary): Node {
     h({ flexGrow: 1 }),
     h(
       { justifyContent: 'space-between', fontSize: 19, color: INK_3 },
-      h({}, 'tapsmith.dev/benchmarks'),
+      h({}, 'Run by the Tapsmith team · startup included · tapsmith.dev/benchmarks'),
       h({}, measured ? `Measured ${dayRangeLabel(measured.from, measured.to)}` : ''),
     ),
   )

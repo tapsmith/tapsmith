@@ -8,12 +8,10 @@ import {
   failuresOf,
   findResult,
   formatDelta,
-  formatPassRate,
   dayLabel,
   dayRangeLabel,
   formatSeconds,
   isSafeAssetName,
-  isTie,
   listJoin,
   measuredBetween,
   NOT_COMPARED,
@@ -22,6 +20,7 @@ import {
   platformsIn,
   runsPerScenario,
   scenarioBars,
+  slowestMedian,
   scenariosOfKind,
   shortName,
   speedRank,
@@ -175,12 +174,17 @@ function failedDurations(ms: number[]): string {
 
 const timingDetail = (r: MeasuredResult) =>
   r.medianMs == null
-    ? `No passing run (${formatPassRate(r)})`
-    : `Median ${formatSeconds(r.medianMs)}, range ${formatSeconds(r.minMs)} to ${formatSeconds(r.maxMs)}, ${formatPassRate(r)}`
+    ? `No run passed (${r.passed} of ${r.runs})`
+    : r.passed === 1
+      ? `1 of ${r.runs} runs passed, in ${formatSeconds(r.medianMs)}`
+      : `Median ${formatSeconds(r.medianMs)}, range ${formatSeconds(r.minMs)} to ${formatSeconds(r.maxMs)}, ${r.passed} of ${r.runs} runs passed`
 
 const charts = journey
   ? platforms
-      .map((platform) => ({ platform, bars: scenarioBars(summary!, platform, journey.id) }))
+      .map((platform) => ({
+        platform,
+        bars: scenarioBars(summary!, platform, journey.id, slowestMedian(summary!, journey.id)),
+      }))
       .filter((c) => c.bars.length > 0)
       .map((c) => ({
         ...c,
@@ -297,12 +301,22 @@ type CompareBar = {
   aside: boolean
   result: MeasuredResult | UnsupportedResult
   widthPct: number
-  /** 'fastest', 'tie' (within 5% of the fastest), or how many times the fastest median, "2.4×". */
+  /**
+   * 'fastest', 'joint' (one of several within 5% of the quickest), or how many times the quickest
+   * median, "2.4×". Tapsmith with tracing on always gets the ratio: it never places.
+   */
   rel: string | null
   /** For an aside bar: its median against Tapsmith's own, "+54%", for the tracing panel. */
   delta: string | null
   note: { id: string; n: number } | null
 }
+
+// Whether bar i starts the unranked group: the times from fewer than 80% of runs, listed after
+// the ranked ones (scenarioBars).
+const isUnranked = (r: MeasuredResult | UnsupportedResult) =>
+  r.status === 'measured' && r.medianMs != null && r.lowPassRate
+const firstUnranked = (bars: { result: MeasuredResult | UnsupportedResult }[], i: number) =>
+  isUnranked(bars[i].result) && (i === 0 || !isUnranked(bars[i - 1].result))
 
 // How a chart names a tool: the short name, except for Tapsmith with tracing on, which would
 // otherwise read as a second "Tapsmith".
@@ -310,38 +324,32 @@ const chartName = (tool: Tool) =>
   tool.id === 'tapsmith-trace' ? 'Tapsmith traced' : shortName(tool)
 
 /**
- * One scenario's bars on one platform, scaled to the slowest. Compared tools are ranked against the
- * fastest; Tapsmith with tracing on is drawn too, but only measured against Tapsmith itself.
+ * One scenario's bars on one platform, on one scale for every platform. Compared tools are ranked
+ * against the quickest; Tapsmith with tracing on is drawn too, compared but never placed.
  */
 function compareBars(platform: Platform, scenario: Scenario): CompareBar[] {
-  const bars = scenarioBars(summary!, platform, scenario.id)
+  const scaleMs = slowestMedian(summary!, scenario.id)
+  const bars = scenarioBars(summary!, platform, scenario.id, scaleMs)
   const ownMedian = (() => {
     const r = own ? findResult(summary!, own.id, platform, scenario.id) : undefined
     return r?.status === 'measured' ? r.medianMs : null
   })()
-  const medians = bars.flatMap((b) =>
-    b.result.status === 'measured' && b.result.medianMs != null ? [b.result.medianMs] : [],
-  )
-  // The fastest is taken from the ranked times only: a lowPassRate time gets no comparison.
+  // The quickest is taken from the ranked times only: a lowPassRate time gets no comparison.
   const ranked = timedResults(summary!, platform, scenario.id).map((t) => t.medianMs)
-  const max = Math.max(0, ...medians)
   const min = ranked.length > 0 ? Math.min(...ranked) : 0
-  return bars.map(({ tool, result }) => {
+  return bars.map(({ tool, result, widthPct }) => {
     const aside = NOT_COMPARED.includes(tool.id)
     const median = result.status === 'measured' ? result.medianMs : null
-    const widthPct = median != null && max > 0 ? Math.max(2, (median / max) * 100) : 0
     let rel: string | null = null
     let delta: string | null = null
     if (aside && median != null && ownMedian != null) {
       const pct = Math.round((median / ownMedian - 1) * 100)
       delta = `${pct < 0 ? '−' : '+'}${Math.abs(pct)}%`
     }
-    // An aside bar is compared with the fastest like any other, but never sets the fastest.
     const isRanked = result.status === 'measured' && !result.lowPassRate
     if (median != null && isRanked && ranked.length > 1) {
-      if (median === min) rel = 'fastest'
-      else if (isTie(min, median)) rel = 'tie'
-      else rel = ratioText(median / min)
+      const place = aside ? null : speedRank(summary!, platform, scenario.id, tool.id)
+      rel = place ?? ratioText(median / min)
     }
     const note = result.status === 'unsupported' ? unsupportedNote(result) : failureNote(result)
     return { tool, aside, result, widthPct, rel, delta, note }
@@ -361,9 +369,9 @@ const scorecard = summary
         const rank = journey ? speedRank(summary, p, journey.id, tool.id) : null
         return { platform: p, result: r, rank }
       })
-      const fastest = timedPlaces.filter(
-        ({ s, p }) => timedResults(summary, p, s.id)[0]?.tool.id === tool.id,
-      ).length
+      const places = timedPlaces.map(({ s, p }) => speedRank(summary, p, s.id, tool.id))
+      const fastest = places.filter((place) => place === 'fastest').length
+      const joint = places.filter((place) => place === 'joint').length
       const stressPlaces = stressScenarios.flatMap((s) =>
         platforms.flatMap((p) => {
           const r = findResult(summary, tool.id, p, s.id)
@@ -383,6 +391,7 @@ const scorecard = summary
         tool,
         journeyCells,
         fastest,
+        joint,
         stressClean,
         stressTotal: stressPlaces.length,
         runs,
@@ -915,7 +924,7 @@ const githubMark =
                                 <span
                                   class:list={[
                                     'bm-score-time',
-                                    { 'bm-low': result.lowPassRate, 'bm-best': rank === 'fastest' },
+                                    { 'bm-low': result.lowPassRate, 'bm-best': rank != null },
                                   ]}
                                   title={timingDetail(result)}
                                 >
@@ -934,6 +943,9 @@ const githubMark =
                         <td class="bm-num" data-label="Fastest in speed">
                           <span class="bm-score-big">{row.fastest}</span>
                           <span class="bm-score-of"> of {timedPlaces.length}</span>
+                          {row.joint > 0 && (
+                            <span class="bm-score-sub">and joint fastest in {row.joint}</span>
+                          )}
                         </td>
                         <td class="bm-num" data-label="Every stress run passed">
                           <span class="bm-score-big">{row.stressClean}</span>
@@ -958,10 +970,11 @@ const githubMark =
                 </table>
               </div>
               <p class="bm-fineprint">
-                Each count is over scenarios × platforms. “Fastest in” counts the lowest median
-                among the {comparedTools.length} tools, leaving out any time from fewer than 80% of
-                the runs; “Passed every run” counts stress scenarios where no run failed. The
-                journey times are medians; the quickest on each platform is in bold.
+                Each count is over scenarios × platforms. “Fastest in” counts the places where a
+                tool's median was more than 5% quicker than every other tool's; where several came
+                within 5% of the quickest, each is joint fastest. A time from fewer than 80% of the
+                runs isn't ranked. “Passed every run” counts stress scenarios where no run failed.
+                The journey times are medians; the quickest on each platform is in bold.
               </p>
               {own && ownTimedRuns > 0 && (
                 <p class="bm-fineprint">
@@ -1001,76 +1014,87 @@ const githubMark =
                       {PLATFORM_NAMES[platform]}<span class="bm-sr">, median {journey.id} time per tool, shorter is better</span>
                     </figcaption>
                     <ol class="bm-bars">
-                      {bars.map(({ tool, result, widthPct, note }) => (
-                        <li
-                          class:list={[
-                            'bm-bar-row',
-                            {
-                              'bm-hl': tool.highlight,
-                              'bm-bar-aside': NOT_COMPARED.includes(tool.id),
-                            },
-                          ]}
-                        >
-                          <span class="bm-bar-label">{tool.name}</span>
-                          {result.status === 'unsupported' ? (
-                            <span class="bm-bar-track bm-bar-empty">
-                              <span title={result.reason}>Not supported</span>
-                            </span>
-                          ) : result.medianMs == null ? (
-                            <span class="bm-bar-track bm-bar-empty">No passing run</span>
-                          ) : (
-                            <span class="bm-bar-track" title={timingDetail(result)}>
-                              <span
-                                class:list={['bm-bar', { 'bm-bar-low': result.lowPassRate }]}
-                                style={`width: ${widthPct.toFixed(1)}%`}
-                              />
-                            </span>
+                      {bars.map(({ tool, result, widthPct, note }, i) => (
+                        <>
+                          {firstUnranked(bars, i) && (
+                            <li class="bm-bar-group">Unranked: fewer than 80% of runs passed</li>
                           )}
-                          <span
+                          <li
                             class:list={[
-                              'bm-bar-value',
-                              { 'bm-low': result.status === 'measured' && result.lowPassRate },
-                            ]}
-                          >
-                            {result.status === 'measured' && result.medianMs != null && (
-                              <>
-                                <span class="bm-sr">median </span>
-                                {formatSeconds(result.medianMs)}
-                                {result.lowPassRate && (
-                                  <sup title="Fewer than 80% of the runs passed">
-                                    †<span class="bm-sr"> (fewer than 80% of the runs passed)</span>
-                                  </sup>
-                                )}
-                              </>
-                            )}
-                          </span>
-                          <span
-                            class:list={[
-                              'bm-badge',
+                              'bm-bar-row',
                               {
-                                'bm-badge-warn':
-                                  result.status === 'measured' && result.passRate < 1,
-                                'bm-badge-none': result.status !== 'measured',
+                                'bm-hl': tool.highlight,
+                                'bm-bar-aside': NOT_COMPARED.includes(tool.id),
                               },
                             ]}
                           >
-                            {result.status === 'measured' ? (
-                              <>
-                                {passCount(result)}
-                                <span class="bm-sr"> runs passed</span>
-                              </>
+                            <span class="bm-bar-label" title={tool.name}>
+                              {chartName(tool)}
+                            </span>
+                            {result.status === 'unsupported' ? (
+                              <span class="bm-bar-track bm-bar-empty">
+                                <span title={result.reason}>Not supported</span>
+                              </span>
+                            ) : result.medianMs == null ? (
+                              <span class="bm-bar-track bm-bar-empty">No passing run</span>
                             ) : (
-                              'n/a'
+                              <span class="bm-bar-track" title={timingDetail(result)}>
+                                <span
+                                  class:list={['bm-bar', { 'bm-bar-low': result.lowPassRate }]}
+                                  style={`width: ${widthPct.toFixed(1)}%`}
+                                />
+                              </span>
                             )}
-                            {note && (
-                              <sup>
-                                <a href={`#${note.id}`} aria-label={`Note ${note.n}`}>
-                                  {note.n}
-                                </a>
-                              </sup>
-                            )}
-                          </span>
-                        </li>
+                            <span
+                              class:list={[
+                                'bm-bar-value',
+                                { 'bm-low': result.status === 'measured' && result.lowPassRate },
+                              ]}
+                            >
+                              {result.status === 'measured' && result.medianMs != null && (
+                                <>
+                                  <span class="bm-sr">median </span>
+                                  {formatSeconds(result.medianMs)}
+                                  {result.lowPassRate && (
+                                    <sup title="Fewer than 80% of the runs passed">
+                                      †
+                                      <span class="bm-sr">
+                                        {' '}
+                                        (fewer than 80% of the runs passed)
+                                      </span>
+                                    </sup>
+                                  )}
+                                </>
+                              )}
+                            </span>
+                            <span
+                              class:list={[
+                                'bm-badge',
+                                {
+                                  'bm-badge-warn':
+                                    result.status === 'measured' && result.passRate < 1,
+                                  'bm-badge-none': result.status !== 'measured',
+                                },
+                              ]}
+                            >
+                              {result.status === 'measured' ? (
+                                <>
+                                  {passCount(result)}
+                                  <span class="bm-sr"> runs passed</span>
+                                </>
+                              ) : (
+                                'n/a'
+                              )}
+                              {note && (
+                                <sup>
+                                  <a href={`#${note.id}`} aria-label={`Note ${note.n}`}>
+                                    {note.n}
+                                  </a>
+                                </sup>
+                              )}
+                            </span>
+                          </li>
+                        </>
                       ))}
                     </ol>
                   </figure>
@@ -1201,85 +1225,25 @@ const githubMark =
                             {PLATFORM_NAMES[platform]}<span class="bm-sr">, median {scenario.id} time per tool, shorter is better</span>
                           </figcaption>
                           <ol class="bm-bars bm-bars-sm">
-                            {bars.map(({ tool, aside, result, widthPct, rel, note }) => (
-                              <li
-                                class:list={[
-                                  'bm-bar-row',
-                                  { 'bm-hl': tool.highlight, 'bm-bar-aside': aside },
-                                ]}
-                              >
-                                <span class="bm-bar-label" title={aside ? tool.name : undefined}>
-                                  {chartName(tool)}
-                                </span>
-                                {result.status === 'unsupported' ? (
-                                  <span class="bm-bar-track bm-bar-empty">
-                                    <span title={result.reason}>Not supported</span>
-                                    {note && (
-                                      <sup>
-                                        <a href={`#${note.id}`} aria-label={`Note ${note.n}`}>
-                                          {note.n}
-                                        </a>
-                                      </sup>
-                                    )}
-                                  </span>
-                                ) : result.medianMs == null ? (
-                                  <span class="bm-bar-track bm-bar-empty">
-                                    No passing run ({passCount(result)})
-                                    {note && (
-                                      <sup>
-                                        <a href={`#${note.id}`} aria-label={`Note ${note.n}`}>
-                                          {note.n}
-                                        </a>
-                                      </sup>
-                                    )}
-                                  </span>
-                                ) : (
-                                  <span class="bm-bar-track" title={timingDetail(result)}>
-                                    <span
-                                      class:list={['bm-bar', { 'bm-bar-low': result.lowPassRate }]}
-                                      style={`width: ${widthPct.toFixed(1)}%`}
-                                    />
-                                  </span>
+                            {bars.map(({ tool, aside, result, widthPct, rel, note }, i) => (
+                              <>
+                                {firstUnranked(bars, i) && (
+                                  <li class="bm-bar-group">
+                                    Unranked: fewer than 80% of runs passed
+                                  </li>
                                 )}
-                                <span
+                                <li
                                   class:list={[
-                                    'bm-bar-value',
-                                    {
-                                      'bm-low': result.status === 'measured' && result.lowPassRate,
-                                    },
+                                    'bm-bar-row',
+                                    { 'bm-hl': tool.highlight, 'bm-bar-aside': aside },
                                   ]}
                                 >
-                                  {result.status === 'measured' && result.medianMs != null && (
-                                    <>
-                                      <span class="bm-sr">median </span>
-                                      {formatSeconds(result.medianMs)}
-                                      {result.lowPassRate && (
-                                        <sup title="Fewer than 80% of the runs passed">
-                                          †
-                                          <span class="bm-sr">
-                                            {' '}
-                                            (fewer than 80% of the runs passed)
-                                          </span>
-                                        </sup>
-                                      )}
-                                    </>
-                                  )}
-                                </span>
-                                <span class="bm-rel">
-                                  {rel === 'fastest' && <span class="bm-rel-best">fastest</span>}
-                                  {rel === 'tie' && <span class="bm-rel-tie">within 5%</span>}
-                                  {rel && rel !== 'fastest' && rel !== 'tie' && (
-                                    <>
-                                      {rel}
-                                      <span class="bm-sr"> the fastest time</span>
-                                    </>
-                                  )}
-                                </span>
-                                {result.status === 'measured' &&
-                                  result.medianMs != null &&
-                                  result.passed < result.runs && (
-                                    <span class="bm-bar-warn">
-                                      {passCount(result)} runs passed
+                                  <span class="bm-bar-label" title={aside ? tool.name : undefined}>
+                                    {chartName(tool)}
+                                  </span>
+                                  {result.status === 'unsupported' ? (
+                                    <span class="bm-bar-track bm-bar-empty">
+                                      <span title={result.reason}>Not supported</span>
                                       {note && (
                                         <sup>
                                           <a href={`#${note.id}`} aria-label={`Note ${note.n}`}>
@@ -1288,8 +1252,81 @@ const githubMark =
                                         </sup>
                                       )}
                                     </span>
+                                  ) : result.medianMs == null ? (
+                                    <span class="bm-bar-track bm-bar-empty">
+                                      No passing run ({passCount(result)})
+                                      {note && (
+                                        <sup>
+                                          <a href={`#${note.id}`} aria-label={`Note ${note.n}`}>
+                                            {note.n}
+                                          </a>
+                                        </sup>
+                                      )}
+                                    </span>
+                                  ) : (
+                                    <span class="bm-bar-track" title={timingDetail(result)}>
+                                      <span
+                                        class:list={[
+                                          'bm-bar',
+                                          { 'bm-bar-low': result.lowPassRate },
+                                        ]}
+                                        style={`width: ${widthPct.toFixed(1)}%`}
+                                      />
+                                    </span>
                                   )}
-                              </li>
+                                  <span
+                                    class:list={[
+                                      'bm-bar-value',
+                                      {
+                                        'bm-low':
+                                          result.status === 'measured' && result.lowPassRate,
+                                      },
+                                    ]}
+                                  >
+                                    {result.status === 'measured' && result.medianMs != null && (
+                                      <>
+                                        <span class="bm-sr">median </span>
+                                        {formatSeconds(result.medianMs)}
+                                        {result.lowPassRate && (
+                                          <sup title="Fewer than 80% of the runs passed">
+                                            †
+                                            <span class="bm-sr">
+                                              {' '}
+                                              (fewer than 80% of the runs passed)
+                                            </span>
+                                          </sup>
+                                        )}
+                                      </>
+                                    )}
+                                  </span>
+                                  <span class="bm-rel">
+                                    {rel === 'fastest' && <span class="bm-rel-best">fastest</span>}
+                                    {rel === 'joint' && (
+                                      <span class="bm-rel-best">joint fastest</span>
+                                    )}
+                                    {rel && rel !== 'fastest' && rel !== 'joint' && (
+                                      <>
+                                        {rel}
+                                        <span class="bm-sr"> the fastest time</span>
+                                      </>
+                                    )}
+                                  </span>
+                                  {result.status === 'measured' &&
+                                    result.medianMs != null &&
+                                    result.passed < result.runs && (
+                                      <span class="bm-bar-warn">
+                                        {passCount(result)} runs passed
+                                        {note && (
+                                          <sup>
+                                            <a href={`#${note.id}`} aria-label={`Note ${note.n}`}>
+                                              {note.n}
+                                            </a>
+                                          </sup>
+                                        )}
+                                      </span>
+                                    )}
+                                </li>
+                              </>
                             ))}
                           </ol>
                         </figure>
@@ -1305,9 +1342,10 @@ const githubMark =
                 ))}
               </div>
               <p class="bm-fineprint">
-                “2.4×” means 2.4 times the fastest median on that platform; “within 5%” counts as a
-                tie. Hover a bar for the range of runs. A time with a † came from fewer than 80% of
-                the runs, so it isn't ranked.
+                “2.4×” means 2.4 times the quickest median on that platform, and medians within 5%
+                of the quickest are joint fastest. Android and iOS share one scale, so their bars
+                compare too. Hover a bar for the range of runs. A time with a † came from fewer than
+                80% of the runs, so it isn't ranked and comes after the ranked ones.
                 {tracingTool &&
                   ` The striped bar, “${chartName(tracingTool)}”, is the same ${ownName} build with tracing on; it's compared with the fastest like the others but isn't ranked.`}
               </p>
@@ -2458,6 +2496,13 @@ const githubMark =
       .bm-bar-label {
         color: var(--tp-ink-2);
       }
+      .bm-bar-group {
+        margin-top: 6px;
+        padding-top: 8px;
+        border-top: 1px solid var(--tp-border-2);
+        font-size: 12px;
+        color: var(--tp-ink-3);
+      }
       .bm-bar-row.bm-hl .bm-bar-label {
         color: var(--tp-ink);
         font-weight: 600;
@@ -2481,16 +2526,13 @@ const githubMark =
       .bm-bar-row.bm-hl.bm-bar-aside .bm-bar {
         background: repeating-linear-gradient(
           135deg,
-          var(--tp-accent) 0 3px,
-          color-mix(in srgb, var(--tp-accent) 45%, transparent) 3px 6px
+          var(--tp-ink-4) 0 3px,
+          color-mix(in srgb, var(--tp-ink-4) 40%, transparent) 3px 6px
         );
       }
       .bm-bar-row.bm-bar-aside .bm-bar-label {
         font-weight: 400;
         color: var(--tp-ink-2);
-      }
-      .bm-bar-row.bm-hl .bm-bar {
-        background: var(--tp-accent);
       }
       .bm-bar.bm-bar-low {
         background: repeating-linear-gradient(135deg, var(--tp-ink-5) 0 4px, transparent 4px 8px);
@@ -2510,17 +2552,14 @@ const githubMark =
       }
       .bm-badge {
         justify-self: end;
-        font-size: 12px;
+        font-size: 12.5px;
         white-space: nowrap;
-        padding: 2px 8px;
-        border: 1px solid var(--tp-border-3);
-        border-radius: var(--tp-radius-pill);
-        color: var(--tp-ink-2);
+        color: var(--tp-ink-3);
         font-variant-numeric: tabular-nums;
       }
       .bm-badge-warn {
-        border-style: dashed;
-        border-color: var(--tp-warning);
+        color: var(--bm-partial);
+        font-weight: 600;
       }
       .bm-badge-none {
         color: var(--tp-ink-4);
@@ -2629,11 +2668,8 @@ const githubMark =
       .bm-table td {
         min-width: 6.5rem;
       }
-      .bm-table .bm-hl {
-        background: var(--tp-accent-soft);
-      }
       .bm-table thead th.bm-hl {
-        color: var(--tp-accent);
+        color: var(--tp-ink);
       }
       .bm-scn-id {
         display: inline-block;
@@ -2860,19 +2896,13 @@ const githubMark =
       /* ─── Redesigned results ─── */
       :root {
         --bm-pass: #1f7a3d;
-        --bm-pass-bg: #e8f5ec;
         --bm-fail: #a32b2b;
-        --bm-fail-bg: #fbeaea;
         --bm-partial: #8a6200;
-        --bm-partial-bg: #fdf3d8;
       }
       [data-theme='dark'] {
         --bm-pass: #7fd69a;
-        --bm-pass-bg: #1d3325;
         --bm-fail: #f19a9a;
-        --bm-fail-bg: #3a2222;
         --bm-partial: #e9c46a;
-        --bm-partial-bg: #3a3120;
       }
 
       /* Scorecard */
@@ -2900,11 +2930,7 @@ const githubMark =
         font-weight: 400;
         color: var(--tp-ink-4);
       }
-      .bm-score tbody tr.bm-hl {
-        background: var(--tp-accent-soft);
-      }
       .bm-score tbody tr.bm-hl th {
-        color: var(--tp-accent);
         font-weight: 600;
       }
       .bm-score-time {
@@ -3083,14 +3109,8 @@ const githubMark =
         font-variant-numeric: tabular-nums;
       }
       .bm-rel-best {
-        color: var(--tp-accent);
-        font-weight: 600;
-      }
-      .bm-bar-row:not(.bm-hl) .bm-rel-best {
         color: var(--tp-ink);
-      }
-      .bm-rel-tie {
-        color: var(--tp-ink-2);
+        font-weight: 600;
       }
       .bm-bar-warn {
         grid-column: 2 / -1;
@@ -3137,7 +3157,7 @@ const githubMark =
         color: var(--tp-ink-3);
       }
       .bm-pills thead th.bm-hl {
-        color: var(--tp-accent);
+        color: var(--tp-ink);
         font-weight: 600;
       }
       .bm-pills thead th.bm-hl.bm-aside {
@@ -3149,38 +3169,35 @@ const githubMark =
         font-weight: 600;
         color: var(--tp-ink-2);
       }
+      /* A stress result is plain text: a pass in the body colour, failures in amber (some runs) or
+         red (every run), each with a mark so colour is never the only signal. */
       .bm-pill {
         display: inline-flex;
-        align-items: center;
+        align-items: baseline;
         gap: 5px;
-        padding: 3px 10px;
-        border-radius: var(--tp-radius-pill);
-        font-size: 12.5px;
-        font-weight: 600;
+        font-size: 13.5px;
         white-space: nowrap;
+        font-variant-numeric: tabular-nums;
       }
       .bm-pill-pass {
-        background: var(--bm-pass-bg);
-        color: var(--bm-pass);
+        color: var(--tp-ink-2);
+      }
+      .bm-pill-pass > span:first-child {
+        color: var(--tp-ink-4);
       }
       .bm-pill-fail {
-        background: var(--bm-fail-bg);
         color: var(--bm-fail);
+        font-weight: 600;
       }
       .bm-pill-partial {
-        background: var(--bm-partial-bg);
         color: var(--bm-partial);
+        font-weight: 600;
       }
       .bm-pill-na {
-        border: 1px dashed var(--tp-border-3);
         color: var(--tp-ink-3);
-        font-weight: 500;
       }
       .bm-pill[title] {
         cursor: help;
-      }
-      .bm-legend .bm-pill {
-        padding: 1px 7px;
       }
 
       /* Lists in Limits and Method */
@@ -3200,7 +3217,7 @@ const githubMark =
         width: 6px;
         height: 6px;
         border-radius: 50%;
-        background: var(--tp-accent);
+        background: var(--tp-ink-4);
       }
 
       /* Phones: the scorecard becomes one labelled block per tool, and each stress table turns on

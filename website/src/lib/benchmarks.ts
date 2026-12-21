@@ -172,19 +172,28 @@ type Bar = {
 }
 
 /**
- * One bar per tool with a result for the scenario on the platform: measured
- * medians fastest first, then results without a time (nothing passed), then
- * unsupported ones. Ties keep the summary's tool order.
+ * One bar per tool with a result for the scenario on the platform: ranked
+ * medians fastest first, then times from fewer than 80% of runs (unranked),
+ * then results without a time (nothing passed), then unsupported ones. Equal
+ * times keep the summary's tool order.
  */
-export function scenarioBars(summary: Summary, platform: Platform, scenario: string): Bar[] {
+export function scenarioBars(
+  summary: Summary,
+  platform: Platform,
+  scenario: string,
+  /** The time a full bar stands for; by default the slowest median here. */
+  scaleMs?: number,
+): Bar[] {
   const rows: { tool: Tool; result: Result }[] = []
   for (const tool of summary.tools) {
     const result = findResult(summary, tool.id, platform, scenario)
     if (result) rows.push({ tool, result })
   }
   const medianOf = (r: Result) => (r.status === 'measured' ? r.medianMs : null)
-  const max = Math.max(0, ...rows.map((r) => medianOf(r.result) ?? 0))
-  const rank = (r: Result) => (r.status === 'unsupported' ? 2 : r.medianMs == null ? 1 : 0)
+  const max = scaleMs ?? Math.max(0, ...rows.map((r) => medianOf(r.result) ?? 0))
+  // Ranked times, then times from too few passing runs (unranked), then no time, then unsupported.
+  const rank = (r: Result) =>
+    r.status === 'unsupported' ? 3 : r.medianMs == null ? 2 : r.lowPassRate ? 1 : 0
   return rows
     .map((row, index) => ({ ...row, index }))
     .sort((a, b) => {
@@ -283,6 +292,16 @@ type Timed = { tool: Tool; result: MeasuredResult; medianMs: number }
  * from enough passing runs (a lowPassRate time rests on too few runs to rank), tools in
  * NOT_COMPARED left out. Ties keep the summary's tool order.
  */
+/** The slowest median of a scenario on any platform: one scale for its charts side by side. */
+export function slowestMedian(summary: Summary, scenario: string): number {
+  return Math.max(
+    0,
+    ...summary.results.map((r) =>
+      r.scenario === scenario && r.status === 'measured' && r.medianMs != null ? r.medianMs : 0,
+    ),
+  )
+}
+
 export function timedResults(summary: Summary, platform: Platform, scenario: string): Timed[] {
   const rows: Timed[] = []
   for (const tool of summary.tools) {
@@ -295,18 +314,22 @@ export function timedResults(summary: Summary, platform: Platform, scenario: str
   return rows.sort((a, b) => a.medianMs - b.medianMs)
 }
 
-/** How a scenario's median compares with the fastest: 'fastest', 'tie' (within 5%) or null. */
+/**
+ * Where a median places among the ranked ones: 'fastest' when no other is within 5% of the
+ * quickest, 'joint' for every median within 5% of the quickest when there are several, else null.
+ */
 export function speedRank(
   summary: Summary,
   platform: Platform,
   scenario: string,
   toolId: string,
-): 'fastest' | 'tie' | null {
+): 'fastest' | 'joint' | null {
   const timed = timedResults(summary, platform, scenario)
   const own = timed.find((t) => t.tool.id === toolId)
   if (!own || timed.length < 2) return null
-  if (own === timed[0]) return 'fastest'
-  return isTie(own.medianMs, timed[0].medianMs) ? 'tie' : null
+  const front = timed.filter((t) => isTie(t.medianMs, timed[0].medianMs))
+  if (!front.includes(own)) return null
+  return front.length > 1 ? 'joint' : 'fastest'
 }
 
 /** Scenario kinds whose times are compared between tools (stress scenarios are read by passes). */

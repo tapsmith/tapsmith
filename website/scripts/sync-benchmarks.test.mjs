@@ -18,6 +18,7 @@ import {
   measuredBetween,
   runsPerScenario,
   scenarioBars,
+  slowestMedian,
   shortName,
   speedRank,
   suiteMembers,
@@ -361,10 +362,27 @@ describe('comparisons', () => {
     )
   })
 
-  it('ranks a median as fastest, a tie or neither', () => {
-    assert.equal(speedRank(summary, 'android', 'S1', 'tapsmith'), 'fastest')
-    assert.equal(speedRank(summary, 'android', 'S1', 'appium'), 'tie')
+  it('puts a time from too few passing runs after the ranked ones, on a shared scale', () => {
+    // Appium's 12 s S4 passed 3 of 10: quicker than Tapsmith's 20 s, but listed after it.
+    const bars = scenarioBars(summary, 'android', 'S4', slowestMedian(summary, 'S4'))
+    assert.deepEqual(
+      bars.map((b) => b.tool.id),
+      ['tapsmith', 'appium', 'b'],
+    )
+    // J1's slowest median is iOS Tapsmith's 30 s: Android's bars are drawn against it.
+    assert.equal(slowestMedian(summary, 'J1'), 30_000)
+    const android = scenarioBars(summary, 'android', 'J1', slowestMedian(summary, 'J1'))
+    assert.equal(Math.round(android.find((b) => b.tool.id === 'appium').widthPct), 50)
+  })
+
+  it('ranks a median as fastest, joint fastest or neither', () => {
+    // Appium's 1040 is within 5% of Tapsmith's 1000: both are joint fastest.
+    assert.equal(speedRank(summary, 'android', 'S1', 'tapsmith'), 'joint')
+    assert.equal(speedRank(summary, 'android', 'S1', 'appium'), 'joint')
     assert.equal(speedRank(summary, 'android', 'S1', 'b'), null)
+    // On iOS J1 nobody is within 5% of Appium's 20 s, so it is fastest on its own.
+    assert.equal(speedRank(summary, 'ios', 'J1', 'appium'), 'fastest')
+    assert.equal(speedRank(summary, 'ios', 'J1', 'b'), null)
     assert.equal(speedRank(summary, 'android', 'R4', 'tapsmith'), null)
     // A faster time from too few passing runs (appium, 3 of 10) is not ranked.
     assert.equal(speedRank(summary, 'android', 'S4', 'appium'), null)
