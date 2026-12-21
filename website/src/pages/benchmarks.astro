@@ -125,22 +125,17 @@ const journeyFindings = journey
 const edges: (Edge & { tool: Tool })[] = own
   ? competitors.flatMap((tool) => edgesOver(summary!, own.id, tool.id).map((e) => ({ ...e, tool })))
   : []
-function edgeText(e: Edge & { tool: Tool }, withTool = true): string {
+function edgeText(e: Edge): string {
   const runs =
     e.other.passed < e.other.runs
       ? ` over the ${e.other.passed} of ${e.other.runs} runs that passed`
       : ''
-  if (withTool) {
-    return `${placeLabel(e.platform, e.scenario.id)}: ${shortName(e.tool)} ${formatSeconds(e.other.medianMs)}${runs}, ${ownName} ${formatSeconds(e.own.medianMs)}`
-  }
   return `${placeLabel(e.platform, e.scenario.id)} (${formatSeconds(e.other.medianMs)}${runs}; ${ownName} ${formatSeconds(e.own.medianMs)})`
 }
 // Android before iOS, then in page order of scenarios.
 const edgeOrder = (a: Edge, b: Edge) =>
   platforms.indexOf(a.platform) - platforms.indexOf(b.platform) ||
   summary!.scenarios.indexOf(a.scenario) - summary!.scenarios.indexOf(b.scenario)
-const losses = edges.filter((e) => e.kind === 'faster').sort(edgeOrder)
-const ties = edges.filter((e) => e.kind === 'tie').sort(edgeOrder)
 const ownFailures = own ? failuresOf(summary!, own.id) : []
 const ownTimedRuns = own
   ? (summary?.results ?? []).reduce(
@@ -209,12 +204,12 @@ function failedDurations(ms: number[]): string {
     : `The failed runs ended after ${lo.replace(/\s+s$/, '')}–${hi}.`
 }
 
-// "3.14–3.44 s": the unit once.
+// "3.14–3.44 s": the unit once. Nothing when every run took the same time, to the digits shown.
 function rangeText(r: MeasuredResult): string {
   if (r.minMs == null || r.maxMs == null) return ''
   const lo = formatSeconds(r.minMs)
   const hi = formatSeconds(r.maxMs)
-  return lo === hi ? lo : `${lo.replace(/\s+s$/, '')}–${hi}`
+  return lo === hi ? '' : `${lo.replace(/\s+s$/, '')}–${hi}`
 }
 
 const timingDetail = (r: MeasuredResult) =>
@@ -477,6 +472,13 @@ const stressRowsFor = (card: (typeof stressCards)[number]) =>
 const stressRows = new Map(stressCards.map((c) => [c.scenario.id, stressRowsFor(c)]))
 
 // Six tests in one run (M1): the one-command time against the same tests run one per command.
+// Fastest first, like the charts; a time from too few passing runs after them, then no time.
+const suiteSortKey = ({ result }: { result: MeasuredResult | UnsupportedResult }) =>
+  result.status !== 'measured' || result.medianMs == null
+    ? Infinity
+    : result.lowPassRate
+      ? 1e12 + result.medianMs
+      : result.medianMs
 const suiteMemberIds =
   summary && suiteScenario ? suiteMembers(summary, suiteScenario).map((s) => s.id) : []
 const suiteTables =
@@ -484,13 +486,15 @@ const suiteTables =
     ? platforms
         .map((platform) => ({
           platform,
-          rows: suiteRows(summary, platform, suiteScenario).map((row) => ({
-            ...row,
-            note:
-              row.result.status === 'unsupported'
-                ? unsupportedNote(row.result)
-                : failureNote(row.result),
-          })),
+          rows: suiteRows(summary, platform, suiteScenario)
+            .sort((a, b) => suiteSortKey(a) - suiteSortKey(b))
+            .map((row) => ({
+              ...row,
+              note:
+                row.result.status === 'unsupported'
+                  ? unsupportedNote(row.result)
+                  : failureNote(row.result),
+            })),
         }))
         .filter((t) => t.rows.length > 0)
     : []
@@ -555,7 +559,7 @@ const versus = own
               : []
           })
         : []
-      const toolEdges = edges.filter((e) => e.tool.id === tool.id)
+      const toolEdges = edges.filter((e) => e.tool.id === tool.id).sort(edgeOrder)
       const failures = failuresOf(summary!, tool.id)
       const unsupported = (summary?.results ?? []).filter(
         (r): r is UnsupportedResult => r.tool === tool.id && r.status === 'unsupported',
@@ -897,7 +901,6 @@ const githubMark =
               {stressCards.length > 0 && <a href="#stress">Stress</a>}
               {suiteTables.length > 0 && <a href="#suite">Six tests in one run</a>}
               {versus.length > 0 && <a href="#versus">Tool by tool</a>}
-              <a href="#limits">Limits</a>
               <a href="#method">Method</a>
               <a href="#environment">Environment</a>
               <a href="#rerun">Rerun it</a>
@@ -1044,39 +1047,12 @@ const githubMark =
                 the runs; “Passed every run” counts stress scenarios where no run failed. The
                 journey times are medians; the quickest on each platform is in bold.
               </p>
-
-              {own && (losses.length > 0 || ties.length > 0 || ownTimedRuns > 0) && (
-                <div class="bm-honest">
-                  <h3 class="bm-honest-title">Where {ownName} didn’t win</h3>
-                  {losses.length === 0 && ties.length === 0 ? (
-                    <p>No competitor’s median beat or tied {ownName}’s in any timed scenario.</p>
-                  ) : (
-                    <dl class="bm-edges">
-                      {losses.length > 0 && (
-                        <div>
-                          <dt>Slower</dt>
-                          {losses.map((e) => (
-                            <dd>{edgeText(e)}</dd>
-                          ))}
-                        </div>
-                      )}
-                      {ties.length > 0 && (
-                        <div>
-                          <dt>Within 5%</dt>
-                          {ties.map((e) => (
-                            <dd>{edgeText(e)}</dd>
-                          ))}
-                        </div>
-                      )}
-                    </dl>
-                  )}
-                  <p>
-                    {ownFailures.length === 0
-                      ? `${ownName} passed all ${ownTimedRuns} of its timed runs.`
-                      : `${ownName} failed runs in ${listJoin(ownFailures.map((r) => `${placeLabel(r.platform, r.scenario)} (${passCount(r)} passed)`))}.`}{' '}
-                    Medians within 5% of each other count as a tie.
-                  </p>
-                </div>
+              {own && ownTimedRuns > 0 && (
+                <p class="bm-fineprint">
+                  {ownFailures.length === 0
+                    ? `${ownName} passed all ${ownTimedRuns} of its timed runs.`
+                    : `${ownName} failed runs in ${listJoin(ownFailures.map((r) => `${placeLabel(r.platform, r.scenario)} (${passCount(r)} passed)`))}.`}
+                </p>
               )}
             </div>
           </section>
@@ -1626,7 +1602,7 @@ const githubMark =
                                 <span class:list={['bm-primary', { 'bm-low': result.lowPassRate }]}>
                                   {formatSeconds(result.medianMs)}
                                 </span>
-                                {result.passed > 1 && (
+                                {rangeText(result) && (
                                   <span class="bm-secondary">{rangeText(result)}</span>
                                 )}
                               </>
@@ -1716,7 +1692,7 @@ const githubMark =
                             ? listJoin(
                                 toolEdges
                                   .filter((e) => e.kind === 'faster')
-                                  .map((e) => edgeText(e, false)),
+                                  .map((e) => edgeText(e)),
                               )
                             : 'In no timed scenario'}
                         </dd>
@@ -1726,9 +1702,7 @@ const githubMark =
                           <dt>Tied, within 5%</dt>
                           <dd>
                             {listJoin(
-                              toolEdges
-                                .filter((e) => e.kind === 'tie')
-                                .map((e) => edgeText(e, false)),
+                              toolEdges.filter((e) => e.kind === 'tie').map((e) => edgeText(e)),
                             )}
                           </dd>
                         </div>
@@ -1785,69 +1759,6 @@ const githubMark =
           </section>
         )
       }
-
-      <section class="bm-section" id="limits" aria-labelledby="limits-title">
-        <div class="tp-container">
-          <h2 class="tp-h2-medium" id="limits-title">What these numbers don't tell you</h2>
-          <ul class="bm-limits">
-            <li>
-              We make {ownName}, and we wrote the app and every suite. We follow each tool's docs,
-              but we know {ownName} best. No other project's maintainers have reviewed their suite yet.
-              We will send each project the failures we saw in its tool, with the logs, and rerun that
-              tool if they ship a fix or show us a better way to write its suite.
-            </li>
-            <li>
-              Everything ran on one Mac, against an Android emulator and an iOS simulator. Physical
-              devices and CI runners have different bottlenecks, so the gaps between tools may be
-              bigger or smaller there.
-            </li>
-            <li>
-              Most scenarios run one test file per command, so each tool's startup is in every
-              number and dominates the short ones.
-              {
-                suiteTables.length > 0 ? (
-                  <>
-                    {' '}
-                    <a href="#suite">Six tests in one run</a> shows how much of that a suite pays
-                    only once.
-                  </>
-                ) : (
-                  ' In a real suite most tools start once and run many tests.'
-                )
-              }
-            </li>
-            <li>
-              The benchmark app is a React Native app. Native and Flutter apps expose different
-              accessibility trees, and every tool's speed depends on them.
-            </li>
-            {
-              toolsById.has('detox') && (
-                <li>
-                  Detox runs a different build of the app, with its native test hooks compiled in;
-                  every other tool runs the same release build.
-                  {(summary?.results ?? []).some(
-                    (r) => r.tool === 'detox' && r.status === 'unsupported',
-                  ) &&
-                    " It can't interact with system permission dialogs, so S7 is shown as not supported."}
-                </li>
-              )
-            }
-            {
-              multiSession && (
-                <li>
-                  Not every tool was measured in the same session. The sessions, and how far a
-                  control tool drifted between them, are listed under{' '}
-                  <a href="#environment">Environment</a>.
-                </li>
-              )
-            }
-            <li>
-              Each suite uses a tool's defaults. A team that tunes a tool (explicit waits, a warm
-              daemon, prebuilt drivers) may get it faster or more reliable than here.
-            </li>
-          </ul>
-        </div>
-      </section>
 
       <section class="bm-section" id="method" aria-labelledby="method-title">
         <div class="tp-container">
@@ -1916,6 +1827,36 @@ const githubMark =
               <a href={RESULTS_URL} target="_blank" rel="noopener">raw runs files</a>.
             </li>
             <li>Medians within 5% of each other count as a tie.</li>
+            <li>
+              Everything ran on one Mac, against an emulator and a simulator, with a React Native
+              app and each tool's defaults. Real devices, CI runners, native or Flutter apps and a
+              tuned setup will all move the numbers, and maybe the gaps between tools.
+            </li>
+            <li>
+              Most scenarios run one test file per command, so startup is in every number and
+              dominates the short ones.
+              {
+                suiteTables.length > 0 && (
+                  <>
+                    {' '}
+                    <a href="#suite">Six tests in one run</a> shows what a suite pays only once.
+                  </>
+                )
+              }
+            </li>
+            {
+              multiSession && (
+                <li>
+                  Not every tool was measured in the same session; the sessions, and how far a
+                  control tool drifted between them, are under{' '}
+                  <a href="#environment">Environment</a>.
+                </li>
+              )
+            }
+            <li>
+              We'll send each project the failures we saw in its tool, with the logs, and rerun it
+              if they ship a fix or show us a better way to write its suite.
+            </li>
             {
               toolsById.has('e2e') && (
                 <li>
@@ -2119,8 +2060,8 @@ const githubMark =
           </h3>
           <p>
             {
-              losses.length > 0 || ties.length > 0
-                ? `It isn't fastest everywhere: see “Where ${ownName} didn’t win” under At a glance. `
+              edges.length > 0
+                ? `It isn't fastest everywhere: each tool's card under ${ownName} compared with each tool lists where that tool was faster or tied. `
                 : ''
             }
             We can't fully separate {ownName}'s design from our familiarity with it: we know it best
@@ -3319,20 +3260,6 @@ const githubMark =
       .bm-score-runs {
         font-weight: 500;
       }
-      .bm-honest {
-        max-width: 760px;
-        margin-top: 40px;
-      }
-      .bm-honest-title {
-        font-size: 20px;
-        font-weight: 600;
-        letter-spacing: -0.02em;
-        margin-bottom: 12px;
-      }
-      .bm-honest p {
-        color: var(--tp-ink-2);
-        line-height: 1.65;
-      }
       .bm-lead-2 {
         margin-top: 12px;
       }
@@ -3346,23 +3273,6 @@ const githubMark =
         margin: 0 0 0 0.3em;
         font-size: 0.6em;
         letter-spacing: 0;
-      }
-      .bm-edges {
-        margin: 0 0 12px;
-        display: grid;
-        gap: 12px;
-        font-variant-numeric: tabular-nums;
-      }
-      .bm-edges dt {
-        font-weight: 600;
-        font-size: 14.5px;
-        color: var(--tp-ink);
-      }
-      .bm-edges dd {
-        margin: 2px 0 0;
-        font-size: 14.5px;
-        line-height: 1.55;
-        color: var(--tp-ink-2);
       }
 
       /* Journey */
