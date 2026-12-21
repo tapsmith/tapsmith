@@ -6,7 +6,6 @@ import { resolve } from 'node:path'
 import {
   edgesOver,
   failuresOf,
-  findingSentence,
   findResult,
   formatDelta,
   formatPassRate,
@@ -76,7 +75,6 @@ const ownName = own?.name ?? 'Tapsmith'
 const competitors = (summary?.tools ?? []).filter(
   (t) => !t.highlight && !NOT_COMPARED.includes(t.id),
 )
-const scenarioById = new Map<string, Scenario>((summary?.scenarios ?? []).map((s) => [s.id, s]))
 const journey = summary?.scenarios.find((s) => s.id === 'J1')
 const speedScenarios: Scenario[] = summary ? scenariosOfKind(summary, 'speed') : []
 const stressScenarios: Scenario[] = summary ? scenariosOfKind(summary, 'reliability') : []
@@ -122,25 +120,10 @@ const placeLabel = (platform: Platform, scenario: string) =>
 const passCount = (r: MeasuredResult) => `${r.passed}/${r.runs}`
 
 // The finding sentences under the H1 and the journey chart, one per platform.
-const journeyFindings = journey
-  ? platforms.flatMap((p) => findingSentence(summary!, p, journey.id, 'the journey') ?? [])
-  : []
-
 // Where a competitor beat Tapsmith's median or tied with it, over every timed scenario.
 const edges: (Edge & { tool: Tool })[] = own
   ? competitors.flatMap((tool) => edgesOver(summary!, own.id, tool.id).map((e) => ({ ...e, tool })))
   : []
-function edgeText(e: Edge): string {
-  const runs =
-    e.other.passed < e.other.runs
-      ? ` over the ${e.other.passed} of ${e.other.runs} runs that passed`
-      : ''
-  return `${placeLabel(e.platform, e.scenario.id)} (${formatSeconds(e.other.medianMs)}${runs}; ${ownName} ${formatSeconds(e.own.medianMs)})`
-}
-// Android before iOS, then in page order of scenarios.
-const edgeOrder = (a: Edge, b: Edge) =>
-  platforms.indexOf(a.platform) - platforms.indexOf(b.platform) ||
-  summary!.scenarios.indexOf(a.scenario) - summary!.scenarios.indexOf(b.scenario)
 const ownFailures = own ? failuresOf(summary!, own.id) : []
 const ownTimedRuns = own
   ? (summary?.results ?? []).reduce(
@@ -207,14 +190,6 @@ function failedDurations(ms: number[]): string {
   return lo === hi
     ? `The failed runs each ended after ${lo}.`
     : `The failed runs ended after ${lo.replace(/\s+s$/, '')}–${hi}.`
-}
-
-// "3.14–3.44 s": the unit once. Nothing when every run took the same time, to the digits shown.
-function rangeText(r: MeasuredResult): string {
-  if (r.minMs == null || r.maxMs == null) return ''
-  const lo = formatSeconds(r.minMs)
-  const hi = formatSeconds(r.maxMs)
-  return lo === hi ? '' : `${lo.replace(/\s+s$/, '')}–${hi}`
 }
 
 const timingDetail = (r: MeasuredResult) =>
@@ -519,30 +494,6 @@ const stressRuns = summary ? runsPerScenario(summary, 'reliability') : null
 const methodRuns = summary
   ? { speed: speedRuns, journey: journeyRuns, stress: stressRuns }
   : { speed: 10, journey: 10, stress: 25 }
-
-// Tapsmith vs each competitor: where it was faster or tied, where its runs failed, its licence.
-const versus = own
-  ? competitors.map((tool) => {
-      const journeyTimes = journey
-        ? platforms.flatMap((p) => {
-            const mine = findResult(summary!, own.id, p, journey.id)
-            const theirs = findResult(summary!, tool.id, p, journey.id)
-            return mine?.status === 'measured' &&
-              mine.medianMs != null &&
-              theirs?.status === 'measured' &&
-              theirs.medianMs != null
-              ? [{ platform: p, mine: mine.medianMs, theirs: theirs.medianMs }]
-              : []
-          })
-        : []
-      const toolEdges = edges.filter((e) => e.tool.id === tool.id).sort(edgeOrder)
-      const failures = failuresOf(summary!, tool.id)
-      const unsupported = (summary?.results ?? []).filter(
-        (r): r is UnsupportedResult => r.tool === tool.id && r.status === 'unsupported',
-      )
-      return { tool, journeyTimes, toolEdges, failures, unsupported }
-    })
-  : []
 
 // Whether any stress result carries a hand-written note on why it failed.
 const stressNotes = (summary?.results ?? []).some(
@@ -875,7 +826,6 @@ const githubMark =
               {journey && charts.length > 0 && <a href="#shop-journey">Shop journey</a>}
               {speedCards.length > 0 && <a href="#speed">Speed</a>}
               {stressCards.length > 0 && <a href="#stress">Stress</a>}
-              {versus.length > 0 && <a href="#versus">Tool by tool</a>}
               <a href="#method">Method</a>
               <a href="#environment">Environment</a>
               <a href="#rerun">Rerun it</a>
@@ -1526,116 +1476,6 @@ const githubMark =
         )
       }
 
-      {
-        versus.length > 0 && (
-          <section class="bm-section" id="versus" aria-labelledby="versus-title">
-            <div class="tp-container">
-              <h2 class="tp-h2-medium" id="versus-title">
-                {ownName} compared with each tool
-              </h2>
-              <p class="bm-section-desc">
-                Timed scenarios compare medians; a difference of 5% or less counts as a tie.
-              </p>
-              <div class="bm-versus">
-                {versus.map(({ tool, journeyTimes, toolEdges, failures, unsupported }) => (
-                  <section
-                    class="bm-vs"
-                    id={`tapsmith-vs-${tool.id}`}
-                    aria-labelledby={`vs-${tool.id}`}
-                  >
-                    <h3 class="bm-vs-title" id={`vs-${tool.id}`}>
-                      {ownName} vs {shortName(tool)}
-                    </h3>
-                    <dl class="bm-vs-facts">
-                      {journeyTimes.length > 0 && journey && (
-                        <div>
-                          <dt>{journey.title}</dt>
-                          <dd>
-                            {journeyTimes.map((t) => (
-                              <span class="bm-vs-time">
-                                <span class="bm-vs-platform">{PLATFORM_NAMES[t.platform]}</span>{' '}
-                                {formatSeconds(t.theirs)}
-                                <span class="bm-muted"> vs {formatSeconds(t.mine)}</span>
-                              </span>
-                            ))}
-                          </dd>
-                        </div>
-                      )}
-                      <div>
-                        <dt>Faster than {ownName}</dt>
-                        <dd>
-                          {toolEdges.some((e) => e.kind === 'faster')
-                            ? listJoin(
-                                toolEdges
-                                  .filter((e) => e.kind === 'faster')
-                                  .map((e) => edgeText(e)),
-                              )
-                            : 'In no timed scenario'}
-                        </dd>
-                      </div>
-                      {toolEdges.some((e) => e.kind === 'tie') && (
-                        <div>
-                          <dt>Tied, within 5%</dt>
-                          <dd>
-                            {listJoin(
-                              toolEdges.filter((e) => e.kind === 'tie').map((e) => edgeText(e)),
-                            )}
-                          </dd>
-                        </div>
-                      )}
-                      <div>
-                        <dt>Failed runs</dt>
-                        <dd>
-                          {failures.length === 0
-                            ? 'None'
-                            : listJoin(
-                                failures.map(
-                                  (r) =>
-                                    `${placeLabel(r.platform, r.scenario)} (${passCount(r)} passed)`,
-                                ),
-                              )}
-                        </dd>
-                      </div>
-                      {unsupported.length > 0 && (
-                        <div>
-                          <dt>Can’t do</dt>
-                          <dd>
-                            {listJoin([
-                              ...new Set(
-                                unsupported.map(
-                                  (u) =>
-                                    `${u.scenario} (${scenarioById.get(u.scenario)?.title.toLowerCase() ?? u.scenario})`,
-                                ),
-                              ),
-                            ])}
-                          </dd>
-                        </div>
-                      )}
-                      {tool.id === 'detox' && (
-                        <div>
-                          <dt>Note</dt>
-                          <dd>Runs its own instrumented build of the app.</dd>
-                        </div>
-                      )}
-                    </dl>
-                    <p class="bm-vs-meta">
-                      <code>{tool.version}</code> · {tool.license} ·{' '}
-                      <a href={tool.url} target="_blank" rel="noopener">
-                        Website
-                      </a>{' '}
-                      ·{' '}
-                      <a href={`${SUITES_URL}/${tool.id}`} target="_blank" rel="noopener">
-                        Our suite
-                      </a>
-                    </p>
-                  </section>
-                ))}
-              </div>
-            </div>
-          </section>
-        )
-      }
-
       <section class="bm-section" id="method" aria-labelledby="method-title">
         <div class="tp-container">
           <h2 class="tp-h2-medium" id="method-title">Method</h2>
@@ -1927,7 +1767,7 @@ const githubMark =
           <p>
             {
               edges.length > 0
-                ? `It isn't fastest everywhere: each tool's card under ${ownName} compared with each tool lists where that tool was faster or tied. `
+                ? `It isn't fastest everywhere: the speed charts show where another tool was faster or tied. `
                 : ''
             }
             We can't fully separate {ownName}'s design from our familiarity with it: we know it best
@@ -2907,35 +2747,6 @@ const githubMark =
         color: var(--tp-ink-2);
       }
 
-      .bm-versus {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
-        gap: 20px;
-      }
-      .bm-vs {
-        padding: 22px 24px;
-        border: 1px solid var(--tp-border);
-        border-radius: var(--tp-radius-lg);
-        background: var(--tp-surface);
-        font-size: 14.5px;
-        line-height: 1.65;
-        color: var(--tp-ink-2);
-        font-variant-numeric: tabular-nums;
-      }
-      .bm-vs-title {
-        font-size: 17px;
-        font-weight: 600;
-        letter-spacing: -0.01em;
-        color: var(--tp-ink);
-        margin-bottom: 8px;
-      }
-      .bm-vs p + p {
-        margin-top: 8px;
-      }
-      .bm-vs-meta {
-        font-size: 13px;
-        color: var(--tp-ink-3);
-      }
       .bm-qa {
         max-width: 760px;
       }
@@ -3381,46 +3192,6 @@ const githubMark =
         height: 6px;
         border-radius: 50%;
         background: var(--tp-accent);
-      }
-
-      .bm-vs-facts {
-        display: grid;
-        gap: 10px;
-        margin: 4px 0 16px;
-      }
-      .bm-vs-facts > div {
-        display: grid;
-        grid-template-columns: 8.5rem 1fr;
-        gap: 12px;
-        padding-top: 10px;
-        border-top: 1px solid var(--tp-border-2);
-      }
-      .bm-vs-facts dt {
-        font-size: 12.5px;
-        font-weight: 600;
-        color: var(--tp-ink-3);
-        line-height: 1.7;
-      }
-      .bm-vs-facts dd {
-        margin: 0;
-        font-size: 14px;
-        line-height: 1.6;
-        color: var(--tp-ink);
-      }
-      .bm-vs-time {
-        display: block;
-      }
-      .bm-vs-platform {
-        display: inline-block;
-        min-width: 4.2em;
-        color: var(--tp-ink-3);
-        font-size: 13px;
-      }
-      @media (max-width: 640px) {
-        .bm-vs-facts > div {
-          grid-template-columns: 1fr;
-          gap: 2px;
-        }
       }
 
       /* Phones: the scorecard becomes one labelled block per tool, and each stress table turns on
