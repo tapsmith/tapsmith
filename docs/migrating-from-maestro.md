@@ -4,6 +4,8 @@ This guide is for teams with a Maestro suite who want to move it to Tapsmith. It
 
 > Written against **Maestro CLI 2.11.0** and its documentation as of October 2026. Maestro changes quickly; check [its docs](https://docs.maestro.dev) for the version you run.
 
+Still deciding whether to switch? [Tapsmith vs Maestro](https://tapsmith.dev/compare/tapsmith-vs-maestro/) compares the two feature by feature, with sources, and says where Maestro is the better fit.
+
 ## The big differences
 
 - **YAML flows become TypeScript tests.** A Maestro flow is a list of commands in YAML, with JavaScript for the parts YAML can't express. A Tapsmith test is a TypeScript function, so loops, conditions, helpers, shared screen objects and type checking come from the language rather than from extra commands.

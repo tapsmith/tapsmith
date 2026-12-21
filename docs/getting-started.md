@@ -482,4 +482,6 @@ Then run `yarn install`.
 - Run tests faster with the [Parallel Execution and Sharding](parallel-and-sharding.md) guide.
 - Set up automated testing in the [CI Setup](ci-setup.md) guide.
 - When things go wrong, check the [Debugging](debugging.md) guide.
+- Coming from Playwright? [Playwright for mobile apps](playwright-for-mobile.md) maps its concepts to Tapsmith's.
+- Testing a React Native or Expo app? [Testing React Native and Expo apps](react-native-e2e-testing.md) walks through a whole suite, from the first test to CI.
 - Moving tests over from another tool? See the migration guides for [Maestro](migrating-from-maestro.md), [Detox](migrating-from-detox.md) and [Appium](migrating-from-appium.md).
