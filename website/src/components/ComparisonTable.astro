@@ -92,6 +92,9 @@ const SPOKEN: Record<Mark, string> = { Y: 'Yes.', P: 'Partly.', N: 'No.' }
 
 <style>
   .tp-cmp-wrap {
+    /* Holds the cells' absolutely positioned .sr-only text inside the scroll area; without
+       it that text sits outside the table and widens a phone's page. */
+    position: relative;
     overflow-x: auto;
   }
   .tp-cmp {
@@ -100,10 +103,10 @@ const SPOKEN: Record<Mark, string> = { Y: 'Yes.', P: 'Partly.', N: 'No.' }
   }
   .tp-cmp th[scope='row'] {
     font-weight: 600;
-    min-width: 9rem;
+    min-width: 7rem;
   }
   .tp-cmp td {
-    min-width: 14rem;
+    min-width: 11rem;
   }
   .tp-cmp-mark {
     font-weight: 700;
