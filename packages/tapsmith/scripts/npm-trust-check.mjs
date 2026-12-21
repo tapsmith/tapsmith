@@ -131,21 +131,30 @@ export async function checkTrustedPublishing({
 
   const idTokenUrl = new URL(requestUrl);
   idTokenUrl.searchParams.append('audience', `npm:${new URL(registry).hostname}`);
-  const idTokenReply = await fetchWithRetry(fetch, sleep, idTokenUrl.href, {
-    headers: { Accept: 'application/json', Authorization: `Bearer ${requestToken}` },
-  });
-  if (!idTokenReply.response) throw new Error(`Could not get a GitHub ID token for npm: GitHub ${idTokenReply.error}`);
-  const idTokenBody = await bodyOf(idTokenReply.response);
-  if (!idTokenReply.response.ok || typeof idTokenBody?.value !== 'string') {
-    throw new Error(`Could not get a GitHub ID token for npm (HTTP ${idTokenReply.response.status})`);
-  }
-  const idToken = idTokenBody.value;
-  const redact = (/** @type {string} */ text) => text.split(idToken).join('***');
+  // A fresh ID token for every package, as `npm publish` gets one per publish:
+  // a registry may refuse an ID token it has already seen, and one token can
+  // expire while a slow registry is being retried.
+  const seenIdTokens = [];
+  const getIdToken = async () => {
+    const reply = await fetchWithRetry(fetch, sleep, idTokenUrl.href, {
+      headers: { Accept: 'application/json', Authorization: `Bearer ${requestToken}` },
+    });
+    if (!reply.response) throw new Error(`Could not get a GitHub ID token for npm: GitHub ${reply.error}`);
+    const body = await bodyOf(reply.response);
+    if (!reply.response.ok || typeof body?.value !== 'string') {
+      throw new Error(`Could not get a GitHub ID token for npm (HTTP ${reply.response.status})`);
+    }
+    seenIdTokens.push(body.value);
+    return body.value;
+  };
+  const redact = (/** @type {string} */ text) =>
+    seenIdTokens.reduce((redacted, token) => redacted.split(token).join('***'), text);
 
   const passed = [];
   const failures = [];
   for (const name of packages) {
     const fix = trustCommand(name, env);
+    const idToken = await getIdToken();
     const exchange = await fetchWithRetry(
       fetch,
       sleep,

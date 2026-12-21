@@ -67,7 +67,10 @@ const noSleep = async () => {};
 describe('checkTrustedPublishing', () => {
   it('passes every package npm will issue a publish token for', async () => {
     const { fetch, calls } = fakeFetch({
-      ...idTokenRoute,
+      [`GET ${env.ACTIONS_ID_TOKEN_REQUEST_URL}&audience=npm%3Aregistry.npmjs.org`]: [
+        { status: 200, body: { value: 'id-token-1' } },
+        { status: 200, body: { value: 'id-token-2' } },
+      ],
       [exchange('tapsmith')]: { status: 201, body: { token: NPM_TOKEN } },
       [exchange('@tapsmith%2fcore-linux-x64')]: { status: 201, body: { token: NPM_TOKEN } },
     });
@@ -79,10 +82,15 @@ describe('checkTrustedPublishing', () => {
     });
     expect(result.failures).toEqual([]);
     expect(result.passed).toEqual(['tapsmith', '@tapsmith/core-linux-x64']);
-    // The GitHub request is authorised with the runner's request token, and
-    // each exchange with the GitHub ID token, as npm's own exchange does.
-    expect(calls[0].authorization).toBe('Bearer request-token');
-    expect(calls.slice(1).map((c) => c.authorization)).toEqual([`Bearer ${ID_TOKEN}`, `Bearer ${ID_TOKEN}`]);
+    // Like `npm publish`, which fetches a fresh GitHub ID token for each
+    // package, every exchange gets its own token: a registry may refuse an ID
+    // token it has already seen, and one token can expire during a slow run.
+    expect(calls.map((c) => [c.method, c.authorization])).toEqual([
+      ['GET', 'Bearer request-token'],
+      ['POST', 'Bearer id-token-1'],
+      ['GET', 'Bearer request-token'],
+      ['POST', 'Bearer id-token-2'],
+    ]);
   });
 
   it('fails a package with no trusted publisher, naming the fix', async () => {
