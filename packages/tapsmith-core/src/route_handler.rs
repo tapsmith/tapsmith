@@ -607,7 +607,7 @@ fn tls_client_config() -> Arc<rustls::ClientConfig> {
             let mut root_store = rustls::RootCertStore::empty();
             root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
             Arc::new(
-                rustls::ClientConfig::builder()
+                crate::mitm_ca::client_config_builder()
                     .with_root_certificates(root_store)
                     .with_no_client_auth(),
             )
