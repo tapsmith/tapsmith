@@ -1,8 +1,9 @@
 import test from "node:test"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { readFileSync } from "node:fs"
-import { resolve } from "node:path"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
 import picomatch from "picomatch"
 import { parse } from "yaml"
 import {
@@ -90,10 +91,29 @@ test("the path-filters job runs this test file", () => {
   assert.ok(steps.some((step) => step["working-directory"] === "e2e" && /node --test utils\/__tests__\/ci-paths\.test\.mjs/.test(step.run ?? "")))
 })
 
-test("every tracked file starts a ci.yml job or is listed in NO_CI_JOB", () => {
-  const tracked = execFileSync("git", ["ls-files"], { cwd: REPO, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
-    .split("\n")
+// NUL-separated: default `git ls-files` octal-quotes non-ASCII names ("docs/\346...md").
+function trackedFiles(cwd) {
+  return execFileSync("git", ["ls-files", "-z"], { cwd, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
+    .split("\0")
     .filter(Boolean)
+}
+
+test("tracked file names are read unquoted, including non-ASCII ones", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-paths-ls-"))
+  try {
+    execFileSync("git", ["init", "-q"], { cwd: dir })
+    mkdirSync(join(dir, "docs"))
+    writeFileSync(join(dir, "docs", "日本語.md"), "x")
+    execFileSync("git", ["add", "."], { cwd: dir })
+    assert.deepEqual(trackedFiles(dir), ["docs/日本語.md"])
+    assert.deepEqual(started("docs/日本語.md"), { ci: ["typescript", "website"], e2eAndroid: false, e2eIos: false })
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("every tracked file starts a ci.yml job or is listed in NO_CI_JOB", () => {
+  const tracked = trackedFiles(REPO)
   assert.ok(tracked.length > 1000, `git ls-files found ${tracked.length} files`)
   const unlisted = picomatch(NO_CI_JOB, { dot: true })
   const unclassified = tracked.filter((file) => matchingFilters(FILTERS, [file]).length === 0 && !unlisted(file))
