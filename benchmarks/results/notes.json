@@ -1,0 +1,200 @@
+[
+  {
+    "tool": "maestro",
+    "platform": "ios",
+    "scenario": "R3",
+    "text": "hideKeyboard fails on iOS: \"Couldn't hide the keyboard\". The field has no Done button, as many apps don't."
+  },
+  {
+    "tool": "appium",
+    "platform": "ios",
+    "scenario": "R3",
+    "text": "driver.hideKeyboard() fails on iOS: WebDriverAgent \"did not know how to dismiss the keyboard\"."
+  },
+  {
+    "tool": "e2e",
+    "platform": "ios",
+    "scenario": "R3",
+    "text": "dismissKeyboard() fails on iOS: \"the keyboard stayed up through a horizontal and a vertical drag\"."
+  },
+  {
+    "tool": "detox",
+    "platform": "android",
+    "scenario": "R3",
+    "text": "After tapReturnKey() closes the keyboard, the tap on Submit doesn't register: the result reads \"Submitted: nothing\"."
+  },
+  {
+    "tool": "mobilewright",
+    "platform": "android",
+    "scenario": "R3",
+    "text": "keyboard.hide() returns without an error, but the tap on Submit doesn't register: at the end the keyboard is up and the result reads \"Submitted: nothing\"."
+  },
+  {
+    "tool": "detox",
+    "platform": "ios",
+    "scenario": "R2",
+    "text": "Detox waits for the app to go idle before checking, and the toast's timer keeps it busy until the toast has gone."
+  },
+  {
+    "tool": "detox",
+    "platform": "android",
+    "scenario": "S4",
+    "text": "Detox scrolls row 420 fully into view, but the tap that follows doesn't select it in some runs (\"Selected: none\")."
+  },
+  {
+    "tool": "e2e",
+    "platform": "ios",
+    "scenario": "S4",
+    "text": "scrollUntilVisible finds row 420, but the list keeps coasting after the last swipe and carries it off screen before the tap."
+  },
+  {
+    "tool": "mobilewright",
+    "platform": "ios",
+    "scenario": "S4",
+    "text": "In most runs, 100 swipes don't reach row 420: \"Element not scrolled into view after 100 swipes\"."
+  },
+  {
+    "tool": "e2e",
+    "platform": "ios",
+    "scenario": "S5",
+    "text": "e2e taps Back as soon as \"Level 5\" appears, while the push animation is still running; the tap is reported as done but the screen stays on Level 5."
+  },
+  {
+    "tool": "mobilewright",
+    "platform": "android",
+    "scenario": "M1",
+    "text": "Fails at the same search step as J1."
+  },
+  {
+    "tool": "e2e",
+    "platform": "ios",
+    "scenario": "M1",
+    "text": "Fails at the same Back tap as S5."
+  },
+  {
+    "tool": "mobilewright",
+    "platform": "android",
+    "scenario": "J1",
+    "text": "In most runs, Enter after fill() doesn’t submit the search: the field holds “sneaker” but the list isn’t filtered."
+  },
+  {
+    "tool": "maestro",
+    "platform": "android",
+    "scenario": "R4",
+    "text": "Maestro taps while the overlay is still up: the tap is lost and “Continued” never appears. An extendedWaitUntil for “Please wait” to be notVisible before the tap makes it pass (checked once)."
+  },
+  {
+    "tool": "e2e",
+    "platform": "android",
+    "scenario": "R4",
+    "text": "The tap on Continue lands on the overlay and is lost, so “Continued” never appears. Waiting for the overlay with expect(…).toBeHidden() before the tap makes it pass (checked once)."
+  },
+  {
+    "tool": "maestro",
+    "platform": "ios",
+    "scenario": "R4",
+    "text": "Maestro taps while the overlay is still up: the tap is lost and “Continued” never appears. An extendedWaitUntil for “Please wait” to be notVisible before the tap makes it pass (checked once)."
+  },
+  {
+    "tool": "e2e",
+    "platform": "ios",
+    "scenario": "R4",
+    "text": "The tap on Continue lands on the overlay and is lost, so “Continued” never appears. Waiting for the overlay with expect(…).toBeHidden() before the tap makes it pass (checked once)."
+  },
+  {
+    "tool": "detox",
+    "platform": "android",
+    "scenario": "R4",
+    "text": "The tap on Continue lands on the overlay and is lost, so “Continued” never appears. Waiting for the overlay with waitFor(…).not.toBeVisible() before the tap makes it pass (checked once)."
+  },
+  {
+    "tool": "detox",
+    "platform": "ios",
+    "scenario": "R4",
+    "text": "Detox refuses the tap: “View is not hittable at its visible point”, because the overlay covers Continue. Waiting for the overlay with waitFor(…).not.toBeVisible() before the tap makes it pass (checked once)."
+  },
+  {
+    "tool": "appium",
+    "platform": "android",
+    "scenario": "R4",
+    "text": "The tap on Continue lands on the overlay and is lost, so “Continued” never appears. Waiting for the overlay with waitForExist({ reverse: true }) before the tap makes it pass (checked once). waitForDisplayed({ reverse: true }) doesn’t: it kept reporting the overlay’s text as displayed after the overlay had gone."
+  },
+  {
+    "tool": "mobilewright",
+    "platform": "ios",
+    "scenario": "R4",
+    "text": "The tap on Continue lands on the overlay and is lost, so “Continued” never appears. Waiting for the overlay with expect(…).toBeHidden() before the tap makes it pass (checked once)."
+  },
+  {
+    "tool": "mobilewright",
+    "platform": "android",
+    "scenario": "R4",
+    "text": "The tap on Continue lands on the overlay and is lost, so “Continued” never appears. Waiting with expect(…).toBeHidden() alone isn’t enough, because it can pass before the overlay has appeared. Waiting for the overlay to be visible and then hidden makes it pass (checked once)."
+  },
+  {
+    "tool": "mobilewright",
+    "platform": "ios",
+    "scenario": "S2",
+    "text": "Some taps are lost: tap() returns, but the app never sees it. In a probe of S2, the count still read “Count: 0” after the first of 20 taps and ended at 19."
+  },
+  {
+    "tool": "mobilewright",
+    "platform": "ios",
+    "scenario": "S3",
+    "text": "Fails the same way as S2: some taps are lost: tap() returns, but the app never sees it. In a probe of S2, the count still read “Count: 0” after the first of 20 taps and ended at 19."
+  },
+  {
+    "tool": "mobilewright",
+    "platform": "ios",
+    "scenario": "S6",
+    "text": "Fails the same way as S2: some taps are lost: tap() returns, but the app never sees it. In a probe of S2, the count still read “Count: 0” after the first of 20 taps and ended at 19."
+  },
+  {
+    "tool": "mobilewright",
+    "platform": "ios",
+    "scenario": "R1",
+    "text": "Fails the same way as S2: some taps are lost: tap() returns, but the app never sees it. In a probe of S2, the count still read “Count: 0” after the first of 20 taps and ended at 19."
+  },
+  {
+    "tool": "mobilewright",
+    "platform": "ios",
+    "scenario": "R2",
+    "text": "Fails the same way as S2: some taps are lost: tap() returns, but the app never sees it. In a probe of S2, the count still read “Count: 0” after the first of 20 taps and ended at 19."
+  },
+  {
+    "tool": "mobilewright",
+    "platform": "ios",
+    "scenario": "R3",
+    "text": "Fails the same way as S2: some taps are lost: tap() returns, but the app never sees it. In a probe of S2, the count still read “Count: 0” after the first of 20 taps and ended at 19."
+  },
+  {
+    "tool": "mobilewright",
+    "platform": "ios",
+    "scenario": "J1",
+    "text": "Fails the same way as S2: some taps are lost: tap() returns, but the app never sees it. In a probe of S2, the count still read “Count: 0” after the first of 20 taps and ended at 19."
+  },
+  {
+    "tool": "maestro",
+    "platform": "android",
+    "scenario": "J1",
+    "text": "In one run Maestro’s on-device server died (“Device server died during ‘deviceInfo’”) and the flow stopped."
+  },
+  {
+    "tool": "maestro",
+    "platform": "ios",
+    "scenario": "M1",
+    "text": "In one run Maestro’s XCTest driver restarted partway through J1, and the tap on the quantity button never completed."
+  },
+  {
+    "tool": "detox",
+    "platform": "android",
+    "scenario": "R1",
+    "text": "In one run the app never reported ready to Detox during launch, and the test timed out in beforeAll (“Failed to run application on the device”)."
+  },
+  {
+    "tool": "appium",
+    "platform": "ios",
+    "scenario": "S4",
+    "text": "In one run the scroll to row 420 ran past the suite’s 400 s test timeout."
+  }
+]

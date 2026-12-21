@@ -1,0 +1,41 @@
+---
+// The notes for one card or table on the benchmarks page, listed right under its results.
+export type BenchmarkNote = {
+  id: string
+  n: number
+  text: string
+  link?: { href: string; label: string }
+}
+interface Props {
+  notes: BenchmarkNote[]
+  /** Whether a time in this card came from too few passing runs (marked †). */
+  lowPassRate?: boolean
+}
+const { notes, lowPassRate = false } = Astro.props
+---
+
+{
+  (notes.length > 0 || lowPassRate) && (
+    <ol class="bm-card-notes">
+      {lowPassRate && (
+        <li class="bm-card-notes-low">
+          Fewer than 80% of the runs passed, so this time, over the passing runs only, is greyed out
+          and not ranked.
+        </li>
+      )}
+      {notes.map((note) => (
+        <li id={note.id} value={note.n}>
+          {note.text}
+          {note.link && (
+            <>
+              {' '}
+              <a href={note.link.href} target="_blank" rel="noopener">
+                {note.link.label}
+              </a>
+            </>
+          )}
+        </li>
+      ))}
+    </ol>
+  )
+}

@@ -140,6 +140,7 @@ export default defineConfig({
           ],
         },
         { label: 'Changelog', slug: 'changelog' },
+        { label: 'Benchmarks', link: '/benchmarks/' },
       ],
     }),
     emailOff(),

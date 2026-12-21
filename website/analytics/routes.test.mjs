@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
 import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 // Every request the function matches counts against the daily Pages Functions allowance,
 // and the middleware only logs HTML pages. Static files must be excluded, or a busy day
@@ -23,20 +25,30 @@ function runsFunction(path) {
 
 describe('_routes.json', () => {
   it('skips the function for every static file in public/', () => {
-    const files = readdirSync(new URL('../public/', import.meta.url)).filter(
-      (name) => name !== '_routes.json',
-    )
+    // Files only, folders included: the benchmarks sync writes videos under public/benchmarks/.
+    const files = readdirSync(new URL('../public/', import.meta.url), {
+      recursive: true,
+      withFileTypes: true,
+    })
+      .filter((entry) => entry.isFile() && entry.name !== '_routes.json')
+      .map((entry) =>
+        relative(
+          fileURLToPath(new URL('../public/', import.meta.url)),
+          join(entry.parentPath, entry.name),
+        ),
+      )
     assert.ok(files.length > 0)
     for (const name of files) assert.equal(runsFunction(`/${name}`), false, name)
   })
 
-  it('skips the function for generated sitemaps, llms.txt and hashed assets', () => {
+  it('skips the function for generated sitemaps, llms.txt, images and hashed assets', () => {
     for (const path of [
       '/sitemap-index.xml',
       '/sitemap-0.xml',
       '/llms.txt',
       '/llms-full.txt',
       '/_astro/index.abc123.css',
+      '/benchmarks/og.png',
       '/pagefind/pagefind.js',
     ]) {
       assert.equal(runsFunction(path), false, path)

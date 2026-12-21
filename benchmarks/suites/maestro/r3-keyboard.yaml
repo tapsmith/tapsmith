@@ -1,0 +1,13 @@
+appId: dev.tapsmith.bench
+---
+- launchApp
+- tapOn:
+    id: open-r3
+- tapOn:
+    id: note
+- inputText: "hello"
+# R3: dismiss the keyboard the tool's own way before tapping what it covers.
+- hideKeyboard
+- tapOn:
+    id: submit
+- assertVisible: "Submitted: hello"

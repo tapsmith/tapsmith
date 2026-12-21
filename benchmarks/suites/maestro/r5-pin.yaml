@@ -1,0 +1,23 @@
+appId: dev.tapsmith.bench
+---
+- launchApp
+- tapOn:
+    id: open-r5
+- tapOn:
+    id: key-1
+- tapOn:
+    id: key-2
+- tapOn:
+    id: key-3
+- tapOn:
+    id: key-4
+- assertVisible: "Confirm your PIN"
+- tapOn:
+    id: key-1
+- tapOn:
+    id: key-2
+- tapOn:
+    id: key-3
+- tapOn:
+    id: key-4
+- assertVisible: "PIN set"

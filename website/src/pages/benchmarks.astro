@@ -1,0 +1,3438 @@
+---
+import '../styles/global.css'
+import BenchmarkNotes, { type BenchmarkNote } from '../components/BenchmarkNotes.astro'
+import { existsSync, readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import {
+  edgesOver,
+  failuresOf,
+  findResult,
+  formatDelta,
+  dayLabel,
+  dayRangeLabel,
+  formatSeconds,
+  isSafeAssetName,
+  listJoin,
+  measuredBetween,
+  NOT_COMPARED,
+  ownTool,
+  PLATFORM_NAMES,
+  platformsIn,
+  runsPerScenario,
+  scenarioBars,
+  slowestMedian,
+  scenariosOfKind,
+  shortName,
+  speedRank,
+  timedResults,
+  tracingCost,
+  type Edge,
+  type Environment,
+  type MeasuredResult,
+  type Platform,
+  type Scenario,
+  type Summary,
+  type Tool,
+  type UnsupportedResult,
+} from '../lib/benchmarks'
+
+// Written by scripts/sync-benchmarks.mjs from the newest
+// benchmarks/results/<date>-summary.json (`null` when there is none). Read with
+// fs, not an import, so `astro check` works on a checkout that has not run the
+// sync. astro build runs with the website directory as cwd (npm run build).
+const dataFile = resolve(process.cwd(), 'src', 'data', 'benchmarks.json')
+const synced: Summary | null = existsSync(dataFile)
+  ? JSON.parse(readFileSync(dataFile, 'utf8'))
+  : null
+// The suite run (M1) is left out of the page for now: inside its one command Tapsmith clears the
+// app's data before each file while the other tools only relaunch, so the tools don't do the same
+// work. Its results stay in the raw data.
+const summary: Summary | null = synced && {
+  ...synced,
+  scenarios: synced.scenarios.filter((s) => s.kind !== 'suite'),
+  results: synced.results.filter((r) =>
+    synced.scenarios.some((s) => s.id === r.scenario && s.kind !== 'suite'),
+  ),
+}
+
+const SITE_URL = 'https://tapsmith.dev'
+const PAGE_URL = `${SITE_URL}/benchmarks/`
+const REPO_URL = 'https://github.com/tapsmith/tapsmith'
+const SPEC_URL = `${REPO_URL}/blob/main/benchmarks/SPEC.md`
+const SUITES_URL = `${REPO_URL}/tree/main/benchmarks/suites`
+const RESULTS_URL = `${REPO_URL}/tree/main/benchmarks/results`
+const README_URL = `${REPO_URL}/blob/main/benchmarks/README.md`
+const RERUN_COMMAND = [
+  'cd benchmarks && npm ci && npm run setup',
+  'app/build.sh android && app/build.sh android detox',
+  'node run.mjs --platform android --device emulator-5554',
+].join('\n')
+
+const platforms: Platform[] = summary ? platformsIn(summary) : []
+const toolsById = new Map<string, Tool>((summary?.tools ?? []).map((t) => [t.id, t]))
+const toolName = (id: string) => toolsById.get(id)?.name ?? id
+const own = summary ? ownTool(summary) : undefined
+const ownName = own?.name ?? 'Tapsmith'
+const competitors = (summary?.tools ?? []).filter(
+  (t) => !t.highlight && !NOT_COMPARED.includes(t.id),
+)
+const journey = summary?.scenarios.find((s) => s.id === 'J1')
+const speedScenarios: Scenario[] = summary ? scenariosOfKind(summary, 'speed') : []
+const stressScenarios: Scenario[] = summary ? scenariosOfKind(summary, 'reliability') : []
+
+// The names for the title and H1: "Maestro, Appium, Detox, e2e and Mobilewright".
+const DEFAULT_COMPETITORS = ['Maestro', 'Appium', 'Detox', 'e2e', 'Mobilewright']
+const competitorList = listJoin(
+  competitors.length > 0 ? competitors.map(shortName) : DEFAULT_COMPETITORS,
+)
+const heading = `Mobile E2E testing benchmarks: ${ownName} vs ${competitorList}`
+
+/** The text, ending in a full stop unless it already ends a sentence. */
+function sentence(text: string): string {
+  return /[.!?]$/.test(text) ? text : `${text}.`
+}
+
+const measured = summary ? measuredBetween(summary) : null
+const measuredLabel = measured ? dayRangeLabel(measured.from, measured.to) : ''
+
+const placeLabel = (platform: Platform, scenario: string) =>
+  `${PLATFORM_NAMES[platform]} ${scenario}`
+const passCount = (r: MeasuredResult) => `${r.passed}/${r.runs}`
+
+// The finding sentences under the H1 and the journey chart, one per platform.
+// Where a competitor beat Tapsmith's median or tied with it, over every timed scenario.
+const edges: (Edge & { tool: Tool })[] = own
+  ? competitors.flatMap((tool) => edgesOver(summary!, own.id, tool.id).map((e) => ({ ...e, tool })))
+  : []
+const ownFailures = own ? failuresOf(summary!, own.id) : []
+const ownTimedRuns = own
+  ? (summary?.results ?? []).reduce(
+      (n, r) => (r.tool === own.id && r.status === 'measured' ? n + r.runs : n),
+      0,
+    )
+  : 0
+
+// Footnotes, numbered in page order: why a tool can't do a scenario, and why runs failed.
+type Footnote =
+  | { id: string; kind: 'unsupported'; tool: string; reason: string; docsUrl: string | null }
+  | {
+      id: string
+      kind: 'failed'
+      tool: string
+      platform: string
+      passes: string
+      note: { text: string; url?: string } | null
+      failedMs: number[]
+    }
+const footnotes: Footnote[] = []
+const footnoteIds = new Map<string, string>()
+function addFootnote(key: string, make: (id: string) => Footnote): { id: string; n: number } {
+  let id = footnoteIds.get(key)
+  if (!id) {
+    id = `fn-${footnotes.length + 1}`
+    footnoteIds.set(key, id)
+    footnotes.push(make(id))
+  }
+  return { id, n: Number(id.slice(3)) }
+}
+const unsupportedNote = (r: UnsupportedResult) =>
+  addFootnote(
+    `u\u0000${r.tool}\u0000${r.scenario}\u0000${r.reason}\u0000${r.docsUrl ?? ''}`,
+    (id) => ({
+      id,
+      kind: 'unsupported',
+      tool: toolName(r.tool),
+      reason: r.reason,
+      docsUrl: r.docsUrl,
+    }),
+  )
+// Only failed runs with something to add (a note or their durations) get a footnote.
+const failureNote = (r: MeasuredResult) =>
+  r.passed < r.runs && (r.note || (r.failedMs?.length ?? 0) > 0)
+    ? addFootnote(`f\u0000${r.tool}\u0000${r.platform}\u0000${r.scenario}`, (id) => ({
+        id,
+        kind: 'failed',
+        tool: toolName(r.tool),
+        platform: PLATFORM_NAMES[r.platform],
+        passes: `${r.passed} of ${r.runs} runs passed`,
+        note: r.note ?? null,
+        failedMs: r.failedMs ?? [],
+      }))
+    : null
+
+// "Failed runs ended after 4.12–5.30 s." / "The failed run ended after 4.12 s."
+function failedDurations(ms: number[]): string {
+  if (ms.length === 0) return ''
+  const sorted = [...ms].sort((a, b) => a - b)
+  if (sorted.length === 1) return `The failed run ended after ${formatSeconds(sorted[0])}.`
+  const lo = formatSeconds(sorted[0])
+  const hi = formatSeconds(sorted.at(-1))
+  return lo === hi
+    ? `The failed runs each ended after ${lo}.`
+    : `The failed runs ended after ${lo.replace(/\s+s$/, '')}–${hi}.`
+}
+
+const timingDetail = (r: MeasuredResult) =>
+  r.medianMs == null
+    ? `No run passed (${r.passed} of ${r.runs})`
+    : r.passed === 1
+      ? `1 of ${r.runs} runs passed, in ${formatSeconds(r.medianMs)}`
+      : `Median ${formatSeconds(r.medianMs)}, range ${formatSeconds(r.minMs)} to ${formatSeconds(r.maxMs)}, ${r.passed} of ${r.runs} runs passed`
+
+const charts = journey
+  ? platforms
+      .map((platform) => ({
+        platform,
+        bars: scenarioBars(summary!, platform, journey.id, slowestMedian(summary!, journey.id)),
+      }))
+      .filter((c) => c.bars.length > 0)
+      .map((c) => ({
+        ...c,
+        bars: c.bars.map((b) => ({
+          ...b,
+          note:
+            b.result.status === 'unsupported' ? unsupportedNote(b.result) : failureNote(b.result),
+        })),
+      }))
+  : []
+
+// Videos are rendered only when sync-benchmarks fetched them into public/.
+// ?v=<run date> gives each run's cut a URL no browser or CDN has cached (the
+// release's file names are reused from run to run).
+const publicFile = (name: string) => resolve(process.cwd(), 'public', 'benchmarks', name)
+const videos = (summary?.videos ?? [])
+  .filter((v) => v.scenario === 'J1' && isSafeAssetName(v.file) && existsSync(publicFile(v.file)))
+  .map((v) => ({
+    ...v,
+    src: `/benchmarks/${v.file}?v=${encodeURIComponent(summary!.runDate)}`,
+    posterSrc:
+      isSafeAssetName(v.poster) && existsSync(publicFile(v.poster))
+        ? `/benchmarks/${v.poster}?v=${encodeURIComponent(summary!.runDate)}`
+        : undefined,
+    order: v.tools.map(toolName).join(', '),
+  }))
+  .sort((a, b) => platforms.indexOf(a.platform) - platforms.indexOf(b.platform))
+
+// What each scenario does, in more words than the summary's one-liner: the steps the test takes,
+// and what that makes hard. Written from benchmarks/SPEC.md, the app (benchmarks/app/src/screens)
+// and the suites; keep them in step. A scenario missing here falls back to its summary description.
+type ScenarioDetail = {
+  /** What the test does, step by step, in plain words. */
+  what: string
+  /** Tapsmith's version of the test, under benchmarks/suites/tapsmith/tests/. */
+  file?: string
+  /** The journey's stages, shown as a flow. */
+  steps?: string[]
+}
+const SCENARIO_DETAILS: Record<string, ScenarioDetail> = {
+  J1: {
+    what: 'A realistic end-to-end test of a small shop, about 40 steps, checking the screen after every stage.',
+    file: 'j1-journey.test.ts',
+    steps: [
+      'Sign in with email and password',
+      'Search for “sneaker”',
+      'Open a product, pick size M, blue, quantity 3',
+      'Add to basket, check the line and the £267 total',
+      'Check out: name, address, postcode',
+      'Place the order, see “Order confirmed”',
+    ],
+  },
+  S1: {
+    what: 'Launches the app from cold and checks that its home screen shows. The test is one line, so this is almost all the tool’s own startup: connecting to the device, starting its driver and opening the app.',
+    file: 's1-launch.test.ts',
+  },
+  S2: {
+    what: 'Opens a counter screen, taps the + button 20 times, one tap after another, then checks it reads “Count: 20”.',
+    file: 's2-taps.test.ts',
+  },
+  S3: {
+    what: 'Types a 50-character sentence into a text field, then checks that the screen echoes it back.',
+    file: 's3-typing.test.ts',
+  },
+  S4: {
+    what: 'Scrolls a 500-row list until row 420 is on screen, taps it and checks it was selected. The list is virtualised: rows far down don’t exist until scrolled to, so the tool has to keep scrolling and looking. Every tool gets the same allowance, 100 scrolls or 360 s.',
+    file: 's4-scroll.test.ts',
+  },
+  S5: {
+    what: 'Switches tabs 10 times, then pushes 5 screens and pops back through them, checking each screen once it arrives.',
+    file: 's5-navigation.test.ts',
+  },
+  S6: {
+    what: 'Taps “Load”; a spinner shows for 2 s, then the content arrives and the test checks for it. The 2 s wait is the same for every tool; what differs is how soon each one notices.',
+    file: 's6-async.test.ts',
+  },
+  S7: {
+    what: 'Taps a button that asks for location access, accepts the system dialog that appears (“While using the app”) and checks the app was granted it. The dialog belongs to the OS, not the app.',
+    file: 's7-permission.test.ts',
+  },
+  R1: {
+    what: 'An “Add to basket” button sits under a carousel that pages itself every 2.5 s. The test taps the button 5 times, checking the count after each. React Native cancels a press when a scroll starts while the finger is down, so a tool that holds its touches too long loses taps.',
+    file: 'r1-carousel.test.ts',
+  },
+  R2: {
+    what: 'Taps “Save”. A “Saved” toast appears 400 ms later and is gone 1.5 s after that; the test has to see it while it’s on screen.',
+    file: 'r2-toast.test.ts',
+  },
+  R3: {
+    what: 'Types into a field; the keyboard now covers the Submit button at the bottom of the screen. The test dismisses the keyboard the way the tool’s docs say to, taps Submit and checks the result. The field has no Done button, like many real apps.',
+    file: 'r3-keyboard.test.ts',
+  },
+  R4: {
+    what: 'A “Please wait” overlay covers the screen from its first frame and slides away after 4 s, swallowing any tap that lands on it. The test taps the Continue button behind it and checks the tap worked. A tool that taps as soon as the button exists hits the overlay instead.',
+    file: 'r4-overlay.test.ts',
+  },
+  R5: {
+    what: 'A PIN keypad slides up as the screen opens. The test enters 1234, then 1234 again to confirm, and checks the PIN was set. A tap aimed at a key that is still moving can miss.',
+    file: 'r5-pin.test.ts',
+  },
+}
+const TAPSMITH_TESTS_URL = `${REPO_URL}/blob/main/benchmarks/suites/tapsmith/tests`
+const detailOf = (s: Scenario): ScenarioDetail => SCENARIO_DETAILS[s.id] ?? { what: s.description }
+
+// Tools the page compares: every tool but Tapsmith's own modes (tracing on).
+const comparedTools = (summary?.tools ?? []).filter((t) => !NOT_COMPARED.includes(t.id))
+
+// "2.4×": how many times the fastest median a median is.
+const ratioText = (ratio: number) => `${ratio < 10 ? ratio.toFixed(1) : Math.round(ratio)}×`
+
+type CompareBar = {
+  tool: Tool
+  /** A tool shown beside the ranking but not in it (Tapsmith with tracing on). */
+  aside: boolean
+  result: MeasuredResult | UnsupportedResult
+  widthPct: number
+  /**
+   * 'fastest', 'joint' (one of several within 5% of the quickest), or how many times the quickest
+   * median, "2.4×". Tapsmith with tracing on always gets the ratio: it never places.
+   */
+  rel: string | null
+  /** For an aside bar: its median against Tapsmith's own, "+54%", for the tracing panel. */
+  delta: string | null
+  note: { id: string; n: number } | null
+}
+
+// Whether bar i starts the unranked group: the times from fewer than 80% of runs, listed after
+// the ranked ones (scenarioBars).
+const isUnranked = (r: MeasuredResult | UnsupportedResult) =>
+  r.status === 'measured' && r.medianMs != null && r.lowPassRate
+const firstUnranked = (bars: { result: MeasuredResult | UnsupportedResult }[], i: number) =>
+  isUnranked(bars[i].result) && (i === 0 || !isUnranked(bars[i - 1].result))
+
+// How a chart names a tool: the short name, except for Tapsmith with tracing on, which would
+// otherwise read as a second "Tapsmith".
+const chartName = (tool: Tool) =>
+  tool.id === 'tapsmith-trace' ? 'Tapsmith traced' : shortName(tool)
+
+/**
+ * One scenario's bars on one platform, on one scale for every platform. Compared tools are ranked
+ * against the quickest; Tapsmith with tracing on is drawn too, compared but never placed.
+ */
+function compareBars(platform: Platform, scenario: Scenario): CompareBar[] {
+  const scaleMs = slowestMedian(summary!, scenario.id)
+  const bars = scenarioBars(summary!, platform, scenario.id, scaleMs)
+  const ownMedian = (() => {
+    const r = own ? findResult(summary!, own.id, platform, scenario.id) : undefined
+    return r?.status === 'measured' ? r.medianMs : null
+  })()
+  // The quickest is taken from the ranked times only: a lowPassRate time gets no comparison.
+  const ranked = timedResults(summary!, platform, scenario.id).map((t) => t.medianMs)
+  const min = ranked.length > 0 ? Math.min(...ranked) : 0
+  return bars.map(({ tool, result, widthPct }) => {
+    const aside = NOT_COMPARED.includes(tool.id)
+    const median = result.status === 'measured' ? result.medianMs : null
+    let rel: string | null = null
+    let delta: string | null = null
+    if (aside && median != null && ownMedian != null) {
+      const pct = Math.round((median / ownMedian - 1) * 100)
+      delta = `${pct < 0 ? '−' : '+'}${Math.abs(pct)}%`
+    }
+    const isRanked = result.status === 'measured' && !result.lowPassRate
+    if (median != null && isRanked && ranked.length > 1) {
+      const place = aside ? null : speedRank(summary!, platform, scenario.id, tool.id)
+      rel = place ?? ratioText(median / min)
+    }
+    const note = result.status === 'unsupported' ? unsupportedNote(result) : failureNote(result)
+    return { tool, aside, result, widthPct, rel, delta, note }
+  })
+}
+
+// The scorecard: one row per compared tool, over every scenario and platform.
+const timedPlaces = speedScenarios.flatMap((s) =>
+  platforms.flatMap((p) =>
+    summary && timedResults(summary, p, s.id).length > 1 ? [{ s, p }] : [],
+  ),
+)
+const scorecard = summary
+  ? comparedTools.map((tool) => {
+      const journeyCells = platforms.map((p) => {
+        const r = journey ? findResult(summary, tool.id, p, journey.id) : undefined
+        const rank = journey ? speedRank(summary, p, journey.id, tool.id) : null
+        return { platform: p, result: r, rank }
+      })
+      const places = timedPlaces.map(({ s, p }) => speedRank(summary, p, s.id, tool.id))
+      const fastest = places.filter((place) => place === 'fastest').length
+      const joint = places.filter((place) => place === 'joint').length
+      const stressPlaces = stressScenarios.flatMap((s) =>
+        platforms.flatMap((p) => {
+          const r = findResult(summary, tool.id, p, s.id)
+          return r?.status === 'measured' ? [r] : []
+        }),
+      )
+      const stressClean = stressPlaces.filter((r) => r.passed === r.runs).length
+      const measuredResults = summary.results.filter(
+        (r): r is MeasuredResult => r.tool === tool.id && r.status === 'measured',
+      )
+      const runs = measuredResults.reduce((n, r) => n + r.runs, 0)
+      const passed = measuredResults.reduce((n, r) => n + r.passed, 0)
+      const unsupportedCount = summary.results.filter(
+        (r) => r.tool === tool.id && r.status === 'unsupported',
+      ).length
+      return {
+        tool,
+        journeyCells,
+        fastest,
+        joint,
+        stressClean,
+        stressTotal: stressPlaces.length,
+        runs,
+        passed,
+        unsupportedCount,
+      }
+    })
+  : []
+
+// Stress results: one pill per tool and platform.
+function stressCell(tool: Tool, platform: Platform, scenario: Scenario) {
+  const r = findResult(summary!, tool.id, platform, scenario.id)
+  if (!r) return { kind: 'missing' as const }
+  if (r.status === 'unsupported') return { kind: 'unsupported' as const, note: unsupportedNote(r) }
+  const kind =
+    r.passed === r.runs
+      ? ('pass' as const)
+      : r.passed === 0
+        ? ('fail' as const)
+        : ('partial' as const)
+  return { kind, result: r, note: failureNote(r) }
+}
+
+// Cards in page order, so footnotes number in the order they appear.
+const speedCards = summary
+  ? speedScenarios.map((scenario) => ({
+      scenario,
+      detail: detailOf(scenario),
+      charts: platforms
+        .map((platform) => ({ platform, bars: compareBars(platform, scenario) }))
+        .filter((c) => c.bars.length > 0),
+    }))
+  : []
+const stressCards = summary
+  ? stressScenarios.map((scenario) => ({
+      scenario,
+      detail: detailOf(scenario),
+      tools: (summary.tools ?? []).filter((t) =>
+        platforms.some((p) => findResult(summary, t.id, p, scenario.id)),
+      ),
+    }))
+  : []
+const stressRowsFor = (card: (typeof stressCards)[number]) =>
+  platforms.map((platform) => ({
+    platform,
+    cells: card.tools.map((tool) => ({ tool, cell: stressCell(tool, platform, card.scenario) })),
+  }))
+const stressRows = new Map(stressCards.map((c) => [c.scenario.id, stressRowsFor(c)]))
+
+// A card's notes, in number order, ready for <BenchmarkNotes>.
+type NoteRef = { id: string; n: number } | null | undefined
+function cardNotes(refs: NoteRef[]): BenchmarkNote[] {
+  const ids = new Set(refs.flatMap((ref) => (ref ? [ref.id] : [])))
+  return footnotes
+    .filter((f) => ids.has(f.id))
+    .map((f) => {
+      const n = Number(f.id.slice(3))
+      if (f.kind === 'unsupported') {
+        const text = `${f.reason.startsWith(f.tool) ? '' : `${f.tool}: `}${sentence(f.reason)}`
+        return {
+          id: f.id,
+          n,
+          text,
+          link: f.docsUrl ? { href: f.docsUrl, label: 'Docs' } : undefined,
+        }
+      }
+      const text = [
+        `${f.tool} on ${f.platform}: ${f.passes}.`,
+        f.note ? sentence(f.note.text) : '',
+        failedDurations(f.failedMs),
+      ]
+        .filter(Boolean)
+        .join(' ')
+      return {
+        id: f.id,
+        n,
+        text,
+        link: f.note?.url ? { href: f.note.url, label: 'Details' } : undefined,
+      }
+    })
+}
+const lowIn = (results: (MeasuredResult | UnsupportedResult | undefined)[]) =>
+  results.some((r) => r?.status === 'measured' && r.lowPassRate)
+
+const speedRuns = summary ? runsPerScenario(summary, 'speed') : null
+const journeyRuns = summary ? runsPerScenario(summary, 'journey') : null
+const stressRuns = summary ? runsPerScenario(summary, 'reliability') : null
+// Without results, Method states the harness defaults (benchmarks/run.mjs: --runs 10,
+// --reliability-runs 25); with them, the counts the results were measured with.
+const methodRuns = summary
+  ? { speed: speedRuns, journey: journeyRuns, stress: stressRuns }
+  : { speed: 10, journey: 10, stress: 25 }
+
+// Whether any stress result carries a hand-written note on why it failed.
+const stressNotes = (summary?.results ?? []).some(
+  (r) => r.status === 'measured' && !!r.note && stressScenarios.some((s) => s.id === r.scenario),
+)
+
+// Competitors that failed every run of a stress scenario, by scenario and platform.
+const stressWipeouts = stressScenarios.flatMap((s) =>
+  platforms.flatMap((p) => {
+    const names = competitors.flatMap((t) => {
+      const r = findResult(summary!, t.id, p, s.id)
+      return r?.status === 'measured' && r.passed === 0 ? [shortName(t)] : []
+    })
+    return names.length > 0 ? [{ text: `${placeLabel(p, s.id)}: ${listJoin(names)}` }] : []
+  }),
+)
+
+// Older summaries mixed several sessions per platform; one session per platform needs no table.
+const sessions = (summary?.sessions ?? []).map((s) => ({
+  ...s,
+  toolNames: s.tools.map(toolName).join(', '),
+  dates: dayRangeLabel(s.startedAt, s.finishedAt ?? s.startedAt),
+}))
+const multiSession = platforms.some((p) => sessions.filter((s) => s.platform === p).length > 1)
+
+// An environment value per session, grouped: one entry when every session agrees, otherwise one per
+// value with the tools it applies to. Falls back to the summary-wide value without sessions.
+function environmentValues(key: keyof Environment): { value: string; tools: string | null }[] {
+  const byValue = new Map<string, Set<string>>()
+  for (const s of summary?.sessions ?? []) {
+    const value = s.environment[key]
+    if (typeof value !== 'string' || value === '') continue
+    if (!byValue.has(value)) byValue.set(value, new Set())
+    for (const t of s.tools) byValue.get(value)!.add(toolName(t))
+  }
+  if (byValue.size === 0) {
+    const value = summary?.environment[key]
+    return typeof value === 'string' && value !== '' ? [{ value, tools: null }] : []
+  }
+  const entries = [...byValue].map(([value, tools]) => ({ value, tools: [...tools].join(', ') }))
+  return entries.length === 1 ? [{ value: entries[0].value, tools: null }] : entries
+}
+const environmentRows = (
+  [
+    ['Machine', 'machine'],
+    ['OS', 'os'],
+    ['Xcode', 'xcode'],
+    ['Android', 'android'],
+    ['iOS', 'ios'],
+  ] as const
+).map(([label, key]) => ({ label, values: environmentValues(key) }))
+
+const ratioLabel = (ratio: number) =>
+  ratio < 1
+    ? `${((1 - ratio) * 100).toFixed(1)}% faster`
+    : ratio > 1
+      ? `${((ratio - 1) * 100).toFixed(1)}% slower`
+      : 'the same'
+const controls = multiSession
+  ? (summary?.controls ?? []).map((c) => ({
+      ...c,
+      toolName: toolName(c.tool),
+      day: dayLabel(c.startedAt, 'dayMonth'),
+    }))
+  : []
+
+// A Tapsmith build measured before its release is named by its commit.
+const unreleased = (summary?.tools ?? []).some((t) => t.highlight && /unreleased/.test(t.version))
+
+const tracing = summary
+  ? platforms.map((p) => tracingCost(summary, p)).filter((t) => t !== null)
+  : []
+const tracingTool = summary?.tools.find((t) => t.id === 'tapsmith-trace')
+
+// The lowest and highest tracing overhead over the speed scenarios, for the tracing panel.
+const speedTraceDeltas = speedCards
+  .flatMap((card) =>
+    card.charts.flatMap(({ platform, bars }) =>
+      bars.flatMap((b) => {
+        if (!b.aside || !b.delta) return []
+        const pct = Number(b.delta.replace('−', '-').replace('%', ''))
+        return [{ pct, label: `${PLATFORM_NAMES[platform]} ${card.scenario.id}`, text: b.delta }]
+      }),
+    ),
+  )
+  .sort((a, b) => a.pct - b.pct)
+const traceRange =
+  speedTraceDeltas.length > 1 ? { low: speedTraceDeltas[0], high: speedTraceDeltas.at(-1)! } : null
+
+const signedPct = (pct: number) => `${pct < 0 ? '−' : '+'}${Math.abs(pct).toFixed(1)}%`
+
+// Whether Tapsmith had the fastest J1 median (no tie) on every platform: the Q&A heading says so
+// only then.
+const ownFastestJourney =
+  !!own &&
+  !!journey &&
+  platforms.length > 0 &&
+  platforms.every((p) => speedRank(summary!, p, journey.id, own.id) === 'fastest') &&
+  !edges.some((e) => e.scenario.id === journey.id)
+
+// Search and social metadata. Keywords come first, so a search result that cuts the title
+// (about 60 characters show) loses only the end of the tool list; the description stays under
+// about 155 characters.
+// Search results cut a title at about 60 characters: name the first three tools here, and every
+// tool in the H1 and the description.
+const titleTools =
+  competitors.length > 0 ? competitors.slice(0, 3).map(shortName) : DEFAULT_COMPETITORS.slice(0, 3)
+const title = `Mobile E2E testing benchmarks: ${ownName} vs ${titleTools.join(', ')}`
+// The link preview: the journey chart, drawn at build time (src/pages/benchmarks/og.png.ts).
+const ogImage = summary ? `${SITE_URL}/benchmarks/og.png` : `${SITE_URL}/og-image.jpg`
+const ogImageAlt = summary
+  ? `Shop journey median times for ${ownName} and ${competitorList} on Android and iOS`
+  : `${ownName}: the web testing experience, on mobile`
+const description = summary
+  ? `${ownName}, ${competitorList} timed on ${summary.scenarios.length} scenarios, measured ${measuredLabel}, with the method, suites and raw data.`
+  : `Speed and reliability benchmarks of ${ownName} against ${competitorList}, coming soon. The method and every suite are on GitHub.`
+
+const jsonLd = summary
+  ? [
+      {
+        '@context': 'https://schema.org',
+        '@type': 'TechArticle',
+        headline: heading,
+        description,
+        url: PAGE_URL,
+        // Published once the last session finished: a run can start one day and end the next.
+        datePublished: measured?.to ?? summary.runDate,
+        dateModified: measured?.to ?? summary.runDate,
+        author: { '@type': 'Organization', name: 'Tapsmith', url: SITE_URL },
+        publisher: { '@type': 'Organization', name: 'Tapsmith', url: SITE_URL },
+        about: [own, ...competitors].flatMap((t) =>
+          t ? [{ '@type': 'SoftwareApplication', name: shortName(t), url: t.url }] : [],
+        ),
+      },
+      {
+        '@context': 'https://schema.org',
+        '@type': 'Dataset',
+        name: `${heading}, ${dayLabel(summary.runDate, 'monthYear')}`,
+        description,
+        url: PAGE_URL,
+        sameAs: RESULTS_URL,
+        dateModified: measured?.to ?? summary.runDate,
+        temporalCoverage: measured ? `${measured.from}/${measured.to}` : summary.runDate,
+        isAccessibleForFree: true,
+        license: 'https://www.apache.org/licenses/LICENSE-2.0',
+        creator: { '@type': 'Organization', name: 'Tapsmith', url: SITE_URL },
+        variableMeasured: ['Wall-clock time per test command (ms)', 'Passed runs'],
+      },
+      {
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Tapsmith', item: `${SITE_URL}/` },
+          { '@type': 'ListItem', position: 2, name: 'Benchmarks', item: PAGE_URL },
+        ],
+      },
+    ]
+  : null
+// JSON in a <script> must not contain "</script>".
+const jsonLdText = jsonLd ? JSON.stringify(jsonLd).replace(/</g, '\\u003c') : ''
+
+// GitHub mark (octicon), used inline next to the GitHub links
+const githubMark =
+  '<svg class="tp-gh-mark" width="15" height="15" viewBox="0 0 16 16" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>'
+---
+
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={PAGE_URL} />
+    {/* Until the first real results are published, keep the placeholder out of search results */}
+    {!summary && <meta name="robots" content="noindex" />}
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content={PAGE_URL} />
+    <meta property="og:site_name" content="Tapsmith" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:image" content={ogImage} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content={ogImageAlt} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content={ogImage} />
+    <meta name="twitter:image:alt" content={ogImageAlt} />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    {jsonLd && <script type="application/ld+json" is:inline set:html={jsonLdText} />}
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <script is:inline>
+      ;(function () {
+        var stored = localStorage.getItem('starlight-theme')
+        var prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+        var theme = stored === 'dark' || (!stored && prefersDark) ? 'dark' : 'light'
+        document.documentElement.setAttribute('data-theme', theme)
+      })()
+    </script>
+  </head>
+  <body>
+    <!-- Header and footer as on the homepage (src/pages/index.astro) -->
+    <header class="tp-header">
+      <div class="tp-container tp-header-inner">
+        <a href="/" class="tp-logo">
+          <img src="/logo.png" alt="Tapsmith" class="tp-logo-img tp-logo-light" />
+          <img src="/logo-dark.png" alt="Tapsmith" class="tp-logo-img tp-logo-dark" />
+        </a>
+        <nav class="tp-nav" id="tp-nav">
+          <a href="/getting-started/">Docs</a>
+          <a href="/reference/api/locators/">API</a>
+          <a href="/guides/network/">Guides</a>
+          <a href="/benchmarks/" aria-current="page">Benchmarks</a>
+          <a
+            href="https://github.com/tapsmith/tapsmith"
+            target="_blank"
+            rel="noopener"
+            class="tp-link-icon"><Fragment set:html={githubMark} />GitHub</a
+          >
+        </nav>
+        <div class="tp-header-actions">
+          <button class="tp-theme-toggle" type="button" aria-label="Toggle theme">
+            <svg
+              class="tp-icon-sun"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              ><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"
+              ></line><line x1="12" y1="21" x2="12" y2="23"></line><line
+                x1="4.22"
+                y1="4.22"
+                x2="5.64"
+                y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line
+                x1="1"
+                y1="12"
+                x2="3"
+                y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line
+                x1="4.22"
+                y1="19.78"
+                x2="5.64"
+                y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg
+            >
+            <svg
+              class="tp-icon-moon"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              ><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path></svg
+            >
+          </button>
+          <a href="/getting-started/" class="tp-btn-solid tp-btn-sm">Get started →</a>
+          <button
+            class="tp-nav-toggle"
+            type="button"
+            aria-label="Open menu"
+            aria-expanded="false"
+            aria-controls="tp-nav"
+          >
+            <svg
+              class="tp-icon-menu"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              ><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"
+              ></line><line x1="3" y1="18" x2="21" y2="18"></line></svg
+            >
+            <svg
+              class="tp-icon-close"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              ><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"
+              ></line></svg
+            >
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="bm-hero">
+        <div class="tp-container">
+          <h1 class="bm-h1">{heading}</h1>
+          {
+            summary ? (
+              <>
+                {/* prettier-ignore */}
+                <p class="bm-lead">
+                  We ran the same {summary.scenarios.length} tests, written once for each of {comparedTools.length} mobile test frameworks, against one React Native app on {listJoin(platforms.map((p) => (p === 'android' ? 'an Android emulator' : 'an iOS simulator')))}. Every number is the wall-clock time of the tool’s own command, startup included, so shorter is better.
+                </p>
+                {/* prettier-ignore */}
+                <p class="bm-lead bm-lead-2">
+                  We make {ownName}, and we also wrote the benchmark app and <a href={SUITES_URL} target="_blank" rel="noopener">every suite</a>. Nobody from the other projects has reviewed theirs yet, so read the <a href="#method">method</a> and check our work.
+                </p>
+                {/* prettier-ignore */}
+                <p class="bm-meta">
+                  Measured {measuredLabel} on a {summary.environment.machine}. <a href="#environment">Versions</a>, <a href={RESULTS_URL} target="_blank" rel="noopener">raw data</a>.
+                </p>
+              </>
+            ) : (
+              <p class="bm-lead">
+                Speed and reliability benchmarks of {ownName} against {competitorList}, run against
+                one app on the same emulator and simulator. We make {ownName}, and we wrote the
+                benchmark app and every suite.
+              </p>
+            )
+          }
+        </div>
+      </section>
+
+      {
+        summary && (
+          <nav class="bm-toc" aria-label="On this page">
+            <div class="tp-container bm-toc-inner">
+              {scorecard.length > 0 && <a href="#at-a-glance">At a glance</a>}
+              {journey && charts.length > 0 && <a href="#shop-journey">Shop journey</a>}
+              {speedCards.length > 0 && <a href="#speed">Speed</a>}
+              {stressCards.length > 0 && <a href="#stress">Stress</a>}
+              <a href="#method">Method</a>
+              <a href="#environment">Environment</a>
+              <a href="#rerun">Rerun it</a>
+            </div>
+          </nav>
+        )
+      }
+
+      {
+        summary?._sample && (
+          <div class="tp-container">
+            <p class="bm-sample" role="note">
+              Sample data. This build is showing the development fixture from
+              <code>website/scripts/fixtures</code>. Every number below is made up.
+            </p>
+          </div>
+        )
+      }
+
+      {
+        !summary && (
+          <section class="bm-section" aria-labelledby="soon-title">
+            <div class="tp-container">
+              <div class="bm-soon">
+                <h2 class="tp-h2-medium" id="soon-title">
+                  Results are coming soon
+                </h2>
+                <p>
+                  There are no numbers here yet, not even rough ones. The method, the benchmark app
+                  and the suites are already on GitHub.
+                </p>
+                <a class="tp-btn-solid" href={SPEC_URL} target="_blank" rel="noopener">
+                  Read the method on GitHub
+                </a>
+              </div>
+            </div>
+          </section>
+        )
+      }
+
+      {
+        scorecard.length > 0 && (
+          <section class="bm-section" id="at-a-glance" aria-labelledby="glance-title">
+            <div class="tp-container">
+              <h2 class="tp-h2-medium" id="glance-title">
+                At a glance
+              </h2>
+              <p class="bm-section-desc">
+                Every tool, summed up over every scenario. The sections below break each column
+                down, scenario by scenario.
+              </p>
+              <div class="bm-table-wrap" role="region" aria-label="Scorecard" tabindex="0">
+                <table class="bm-table bm-score">
+                  <thead>
+                    <tr>
+                      <th scope="col" rowspan="2">
+                        Tool
+                      </th>
+                      {journey && (
+                        <th scope="colgroup" colspan={platforms.length} class="bm-group">
+                          Shop journey
+                        </th>
+                      )}
+                      <th scope="col" rowspan="2" class="bm-num">
+                        Fastest in
+                        <span class="bm-th-sub">speed scenarios</span>
+                      </th>
+                      <th scope="col" rowspan="2" class="bm-num">
+                        Passed every run
+                        <span class="bm-th-sub">stress scenarios</span>
+                      </th>
+                      <th scope="col" rowspan="2" class="bm-num">
+                        Runs passed
+                        <span class="bm-th-sub">all scenarios</span>
+                      </th>
+                    </tr>
+                    <tr>
+                      {journey &&
+                        platforms.map((p) => (
+                          <th scope="col" class="bm-num bm-sub">
+                            {PLATFORM_NAMES[p]}
+                          </th>
+                        ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {scorecard.map((row) => (
+                      <tr class:list={{ 'bm-hl': row.tool.highlight }}>
+                        <th scope="row" class="bm-tool-cell">
+                          {row.tool.name}
+                        </th>
+                        {journey &&
+                          row.journeyCells.map(({ platform, result, rank }) => (
+                            <td class="bm-num" data-label={`Journey, ${PLATFORM_NAMES[platform]}`}>
+                              {result?.status === 'measured' && result.medianMs != null ? (
+                                <span
+                                  class:list={[
+                                    'bm-score-time',
+                                    { 'bm-low': result.lowPassRate, 'bm-best': rank != null },
+                                  ]}
+                                  title={timingDetail(result)}
+                                >
+                                  {formatSeconds(result.medianMs)}
+                                  {result.passed < result.runs && (
+                                    <span class="bm-score-sub">{passCount(result)} passed</span>
+                                  )}
+                                </span>
+                              ) : result?.status === 'measured' ? (
+                                <span class="bm-fail">No passing run</span>
+                              ) : (
+                                <span class="bm-muted">—</span>
+                              )}
+                            </td>
+                          ))}
+                        <td class="bm-num" data-label="Fastest in speed">
+                          <span class="bm-score-big">{row.fastest}</span>
+                          <span class="bm-score-of"> of {timedPlaces.length}</span>
+                          {row.joint > 0 && (
+                            <span class="bm-score-sub">and joint fastest in {row.joint}</span>
+                          )}
+                        </td>
+                        <td class="bm-num" data-label="Every stress run passed">
+                          <span class="bm-score-big">{row.stressClean}</span>
+                          <span class="bm-score-of"> of {row.stressTotal}</span>
+                        </td>
+                        <td class="bm-num bm-score-runs-cell" data-label="Runs passed">
+                          <span class="bm-meter" aria-hidden="true">
+                            <span
+                              style={`width: ${row.runs > 0 ? ((row.passed / row.runs) * 100).toFixed(1) : 0}%`}
+                            />
+                          </span>
+                          <span class="bm-score-runs">
+                            {row.passed}/{row.runs}
+                          </span>
+                          {row.unsupportedCount > 0 && (
+                            <span class="bm-score-sub">{row.unsupportedCount} not supported</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p class="bm-fineprint">
+                Each count is over scenarios × platforms. “Fastest in” counts the places where a
+                tool's median was more than 5% quicker than every other tool's; where several came
+                within 5% of the quickest, each is joint fastest. A time from fewer than 80% of the
+                runs isn't ranked. “Passed every run” counts stress scenarios where no run failed.
+                The journey times are medians; the quickest on each platform is in bold.
+              </p>
+              {own && ownTimedRuns > 0 && (
+                <p class="bm-fineprint">
+                  {ownFailures.length === 0
+                    ? `${ownName} passed all ${ownTimedRuns} of its timed runs.`
+                    : `${ownName} failed runs in ${listJoin(ownFailures.map((r) => `${placeLabel(r.platform, r.scenario)} (${passCount(r)} passed)`))}.`}
+                </p>
+              )}
+            </div>
+          </section>
+        )
+      }
+
+      {
+        charts.length > 0 && journey && (
+          <section class="bm-section" id="shop-journey" aria-labelledby="journey-title">
+            <div class="tp-container">
+              <h2 class="tp-h2-medium" id="journey-title">
+                {journey.title} <span class="bm-id">{journey.id}</span>
+              </h2>
+              <p class="bm-section-desc">
+                {detailOf(journey).what}
+                {journeyRuns != null && ` Each bar is the median of ${journeyRuns} runs.`}
+              </p>
+              {detailOf(journey).steps && (
+                <ol class="bm-flow">
+                  {detailOf(journey).steps!.map((step) => (
+                    <li>{step}</li>
+                  ))}
+                </ol>
+              )}
+              <div class="bm-charts">
+                {charts.map(({ platform, bars }) => (
+                  <figure class="bm-chart">
+                    {/* prettier-ignore */}
+                    <figcaption class="bm-chart-title">
+                      {PLATFORM_NAMES[platform]}<span class="bm-sr">, median {journey.id} time per tool, shorter is better</span>
+                    </figcaption>
+                    <ol class="bm-bars">
+                      {bars.map(({ tool, result, widthPct, note }, i) => (
+                        <>
+                          {firstUnranked(bars, i) && (
+                            <li class="bm-bar-group">Unranked: fewer than 80% of runs passed</li>
+                          )}
+                          <li
+                            class:list={[
+                              'bm-bar-row',
+                              {
+                                'bm-hl': tool.highlight,
+                                'bm-bar-aside': NOT_COMPARED.includes(tool.id),
+                              },
+                            ]}
+                          >
+                            <span class="bm-bar-label" title={tool.name}>
+                              {chartName(tool)}
+                            </span>
+                            {result.status === 'unsupported' ? (
+                              <span class="bm-bar-track bm-bar-empty">
+                                <span title={result.reason}>Not supported</span>
+                              </span>
+                            ) : result.medianMs == null ? (
+                              <span class="bm-bar-track bm-bar-empty">No passing run</span>
+                            ) : (
+                              <span class="bm-bar-track" title={timingDetail(result)}>
+                                <span
+                                  class:list={['bm-bar', { 'bm-bar-low': result.lowPassRate }]}
+                                  style={`width: ${widthPct.toFixed(1)}%`}
+                                />
+                              </span>
+                            )}
+                            <span
+                              class:list={[
+                                'bm-bar-value',
+                                { 'bm-low': result.status === 'measured' && result.lowPassRate },
+                              ]}
+                            >
+                              {result.status === 'measured' && result.medianMs != null && (
+                                <>
+                                  <span class="bm-sr">median </span>
+                                  {formatSeconds(result.medianMs)}
+                                  {result.lowPassRate && (
+                                    <sup title="Fewer than 80% of the runs passed">
+                                      †
+                                      <span class="bm-sr">
+                                        {' '}
+                                        (fewer than 80% of the runs passed)
+                                      </span>
+                                    </sup>
+                                  )}
+                                </>
+                              )}
+                            </span>
+                            <span
+                              class:list={[
+                                'bm-badge',
+                                {
+                                  'bm-badge-warn':
+                                    result.status === 'measured' && result.passRate < 1,
+                                  'bm-badge-none': result.status !== 'measured',
+                                },
+                              ]}
+                            >
+                              {result.status === 'measured' ? (
+                                <>
+                                  {passCount(result)}
+                                  <span class="bm-sr"> runs passed</span>
+                                </>
+                              ) : (
+                                'n/a'
+                              )}
+                              {note && (
+                                <sup>
+                                  <a href={`#${note.id}`} aria-label={`Note ${note.n}`}>
+                                    {note.n}
+                                  </a>
+                                </sup>
+                              )}
+                            </span>
+                          </li>
+                        </>
+                      ))}
+                    </ol>
+                  </figure>
+                ))}
+              </div>
+              <BenchmarkNotes
+                notes={cardNotes(charts.flatMap((c) => c.bars.map((b) => b.note)))}
+                lowPassRate={lowIn(charts.flatMap((c) => c.bars.map((b) => b.result)))}
+              />
+              <p class="bm-fineprint">
+                The bar is the median of the passing runs; the badge is how many runs passed.
+                {tracingTool && (
+                  <>
+                    {' '}
+                    The striped bar is {tracingTool.name}: the same {ownName} build recording a
+                    trace, shown for its cost and left out of every comparison.
+                  </>
+                )}
+              </p>
+
+              {tracing.length > 0 && tracingTool && (
+                <div class="bm-trace">
+                  <h3 class="bm-trace-title">What tracing costs</h3>
+                  <p>
+                    With <code>--trace on</code>, {ownName} records a screenshot, the view hierarchy
+                    and the network traffic for every action, for a debugger you can step through
+                    after a failure. On this journey:
+                  </p>
+                  <ul class="bm-trace-list">
+                    {tracing.map((t) => (
+                      <li>
+                        <span class="bm-trace-platform">{PLATFORM_NAMES[t.platform]}</span>
+                        <span>
+                          {formatSeconds(t.offMs)} → {formatSeconds(t.onMs)}
+                        </span>
+                        <span class="bm-trace-delta">
+                          {formatDelta(t.deltaMs)} ({signedPct(t.deltaPct)})
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  {traceRange && (
+                    <p>
+                      The cost depends on the work. Across the speed tests it runs from{' '}
+                      {traceRange.low.text} ({traceRange.low.label}) to {traceRange.high.text} (
+                      {traceRange.high.label}); each speed chart shows it as a striped bar.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {videos.length > 0 && (
+                <p class="bm-videos-note">
+                  Each video is one recorded run per tool, not the median. The recordings ran
+                  separately from the timed runs, with screen recording adding its own overhead, so
+                  the times at the finish differ from the medians above, sometimes enough to change
+                  the order. None of the published numbers come from these recordings.
+                </p>
+              )}
+              {videos.length > 0 && (
+                <div class="bm-videos">
+                  {videos.map((v) => (
+                    <figure class="bm-video">
+                      <video
+                        src={v.src}
+                        poster={v.posterSrc}
+                        muted
+                        loop
+                        playsinline
+                        controls
+                        preload="none"
+                        data-bm-autoplay
+                        aria-label={`${journey.id} on ${PLATFORM_NAMES[v.platform]}, side by side: ${v.order}`}
+                      />
+                      <figcaption>
+                        {PLATFORM_NAMES[v.platform]}, side by side in this order: {v.order}.
+                      </figcaption>
+                    </figure>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        )
+      }
+
+      {
+        speedCards.length > 0 && (
+          <section class="bm-section" id="speed" aria-labelledby="speed-title">
+            <div class="tp-container">
+              <h2 class="tp-h2-medium" id="speed-title">
+                Speed
+              </h2>
+              {/* prettier-ignore */}
+              <p class="bm-section-desc">
+                Each of these {speedScenarios.length} small tests isolates one kind of work, so together they show where a tool spends its time{speedRuns != null && `. Each bar is the median of ${speedRuns} runs`}. Next to each time is how it compares with the fastest tool on that platform.
+              </p>
+              <div class="bm-cards">
+                {speedCards.map(({ scenario, detail, charts: scenarioCharts }) => (
+                  <article
+                    class="bm-card"
+                    id={`scenario-${scenario.id.toLowerCase()}`}
+                    aria-labelledby={`scenario-${scenario.id.toLowerCase()}-title`}
+                  >
+                    <h3 class="bm-card-title" id={`scenario-${scenario.id.toLowerCase()}-title`}>
+                      <span class="bm-id">{scenario.id}</span> {scenario.title}
+                    </h3>
+                    <p class="bm-card-what">
+                      {detail.what}
+                      {detail.file && (
+                        <>
+                          {' '}
+                          <a
+                            href={`${TAPSMITH_TESTS_URL}/${detail.file}`}
+                            target="_blank"
+                            rel="noopener"
+                          >
+                            Read the test
+                          </a>
+                        </>
+                      )}
+                    </p>
+                    <div class="bm-mini-charts">
+                      {scenarioCharts.map(({ platform, bars }) => (
+                        <figure class="bm-mini">
+                          {/* prettier-ignore */}
+                          <figcaption class="bm-mini-title">
+                            {PLATFORM_NAMES[platform]}<span class="bm-sr">, median {scenario.id} time per tool, shorter is better</span>
+                          </figcaption>
+                          <ol class="bm-bars bm-bars-sm">
+                            {bars.map(({ tool, aside, result, widthPct, rel, note }, i) => (
+                              <>
+                                {firstUnranked(bars, i) && (
+                                  <li class="bm-bar-group">
+                                    Unranked: fewer than 80% of runs passed
+                                  </li>
+                                )}
+                                <li
+                                  class:list={[
+                                    'bm-bar-row',
+                                    { 'bm-hl': tool.highlight, 'bm-bar-aside': aside },
+                                  ]}
+                                >
+                                  <span class="bm-bar-label" title={aside ? tool.name : undefined}>
+                                    {chartName(tool)}
+                                  </span>
+                                  {result.status === 'unsupported' ? (
+                                    <span class="bm-bar-track bm-bar-empty">
+                                      <span title={result.reason}>Not supported</span>
+                                      {note && (
+                                        <sup>
+                                          <a href={`#${note.id}`} aria-label={`Note ${note.n}`}>
+                                            {note.n}
+                                          </a>
+                                        </sup>
+                                      )}
+                                    </span>
+                                  ) : result.medianMs == null ? (
+                                    <span class="bm-bar-track bm-bar-empty">
+                                      No passing run ({passCount(result)})
+                                      {note && (
+                                        <sup>
+                                          <a href={`#${note.id}`} aria-label={`Note ${note.n}`}>
+                                            {note.n}
+                                          </a>
+                                        </sup>
+                                      )}
+                                    </span>
+                                  ) : (
+                                    <span class="bm-bar-track" title={timingDetail(result)}>
+                                      <span
+                                        class:list={[
+                                          'bm-bar',
+                                          { 'bm-bar-low': result.lowPassRate },
+                                        ]}
+                                        style={`width: ${widthPct.toFixed(1)}%`}
+                                      />
+                                    </span>
+                                  )}
+                                  <span
+                                    class:list={[
+                                      'bm-bar-value',
+                                      {
+                                        'bm-low':
+                                          result.status === 'measured' && result.lowPassRate,
+                                      },
+                                    ]}
+                                  >
+                                    {result.status === 'measured' && result.medianMs != null && (
+                                      <>
+                                        <span class="bm-sr">median </span>
+                                        {formatSeconds(result.medianMs)}
+                                        {result.lowPassRate && (
+                                          <sup title="Fewer than 80% of the runs passed">
+                                            †
+                                            <span class="bm-sr">
+                                              {' '}
+                                              (fewer than 80% of the runs passed)
+                                            </span>
+                                          </sup>
+                                        )}
+                                      </>
+                                    )}
+                                  </span>
+                                  <span class="bm-rel">
+                                    {rel === 'fastest' && <span class="bm-rel-best">fastest</span>}
+                                    {rel === 'joint' && (
+                                      <span class="bm-rel-best">joint fastest</span>
+                                    )}
+                                    {rel && rel !== 'fastest' && rel !== 'joint' && (
+                                      <>
+                                        {rel}
+                                        <span class="bm-sr"> the fastest time</span>
+                                      </>
+                                    )}
+                                  </span>
+                                  {result.status === 'measured' &&
+                                    result.medianMs != null &&
+                                    result.passed < result.runs && (
+                                      <span class="bm-bar-warn">
+                                        {passCount(result)} runs passed
+                                        {note && (
+                                          <sup>
+                                            <a href={`#${note.id}`} aria-label={`Note ${note.n}`}>
+                                              {note.n}
+                                            </a>
+                                          </sup>
+                                        )}
+                                      </span>
+                                    )}
+                                </li>
+                              </>
+                            ))}
+                          </ol>
+                        </figure>
+                      ))}
+                    </div>
+                    <BenchmarkNotes
+                      notes={cardNotes(scenarioCharts.flatMap((c) => c.bars.map((b) => b.note)))}
+                      lowPassRate={lowIn(
+                        scenarioCharts.flatMap((c) => c.bars.map((b) => b.result)),
+                      )}
+                    />
+                  </article>
+                ))}
+              </div>
+              <p class="bm-fineprint">
+                “2.4×” means 2.4 times the quickest median on that platform, and medians within 5%
+                of the quickest are joint fastest. Android and iOS share one scale, so their bars
+                compare too. Hover a bar for the range of runs. A time with a † came from fewer than
+                80% of the runs, so it isn't ranked and comes after the ranked ones.
+                {tracingTool &&
+                  ` The striped bar, “${chartName(tracingTool)}”, is the same ${ownName} build with tracing on; it's compared with the fastest like the others but isn't ranked.`}
+              </p>
+            </div>
+          </section>
+        )
+      }
+
+      {
+        stressCards.length > 0 && (
+          <section class="bm-section" id="stress" aria-labelledby="stress-title">
+            <div class="tp-container">
+              <h2 class="tp-h2-medium" id="stress-title">
+                Stress
+              </h2>
+              {/* prettier-ignore */}
+              <p class="bm-section-desc">
+                Each of these sets a trap real apps set, and the test passes only if the tool waits for it or works around it{stressRuns != null && `. Each ran ${stressRuns} times per tool`}. What counts here is how many runs passed, not time. The suites do what each tool’s docs recommend and nothing more, so a tool that fails one may pass with an explicit wait or a workaround{stressNotes && ', and where we know of one, the note says so'}.
+              </p>
+              <ul class="bm-legend" aria-label="Key">
+                <li>
+                  <span class="bm-pill bm-pill-pass">✓</span> Every run passed
+                </li>
+                <li>
+                  <span class="bm-pill bm-pill-partial">!</span> Some runs failed
+                </li>
+                <li>
+                  <span class="bm-pill bm-pill-fail">✗</span> Every run failed
+                </li>
+              </ul>
+              <div class="bm-cards">
+                {stressCards.map((card) => (
+                  <article
+                    class="bm-card"
+                    id={`scenario-${card.scenario.id.toLowerCase()}`}
+                    aria-labelledby={`scenario-${card.scenario.id.toLowerCase()}-title`}
+                  >
+                    <h3
+                      class="bm-card-title"
+                      id={`scenario-${card.scenario.id.toLowerCase()}-title`}
+                    >
+                      <span class="bm-id">{card.scenario.id}</span> {card.scenario.title}
+                    </h3>
+                    <p class="bm-card-what">
+                      {card.detail.what}
+                      {card.detail.file && (
+                        <>
+                          {' '}
+                          <a
+                            href={`${TAPSMITH_TESTS_URL}/${card.detail.file}`}
+                            target="_blank"
+                            rel="noopener"
+                          >
+                            Read the test
+                          </a>
+                        </>
+                      )}
+                    </p>
+                    <div
+                      class="bm-pills-wrap"
+                      role="region"
+                      aria-label={`${card.scenario.id} results`}
+                      tabindex="0"
+                    >
+                      <table class="bm-pills" style={`--bm-pill-rows: ${card.tools.length + 1}`}>
+                        <caption class="bm-sr">
+                          {card.scenario.id}: runs passed per tool and platform
+                        </caption>
+                        <thead>
+                          <tr>
+                            <td />
+                            {card.tools.map((tool) => (
+                              <th
+                                scope="col"
+                                class:list={{
+                                  'bm-hl': tool.highlight,
+                                  'bm-aside': NOT_COMPARED.includes(tool.id),
+                                }}
+                                title={NOT_COMPARED.includes(tool.id) ? tool.name : undefined}
+                              >
+                                {chartName(tool)}
+                              </th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {stressRows.get(card.scenario.id)!.map(({ platform, cells }) => (
+                            <tr>
+                              <th scope="row">{PLATFORM_NAMES[platform]}</th>
+                              {cells.map(({ tool, cell }) => (
+                                <td class:list={{ 'bm-hl': tool.highlight }}>
+                                  {cell.kind === 'missing' && <span class="bm-muted">—</span>}
+                                  {cell.kind === 'unsupported' && (
+                                    <span class="bm-pill bm-pill-na">
+                                      n/a
+                                      <sup>
+                                        <a
+                                          href={`#${cell.note.id}`}
+                                          aria-label={`Note ${cell.note.n}`}
+                                        >
+                                          {cell.note.n}
+                                        </a>
+                                      </sup>
+                                    </span>
+                                  )}
+                                  {(cell.kind === 'pass' ||
+                                    cell.kind === 'partial' ||
+                                    cell.kind === 'fail') && (
+                                    <span
+                                      class={`bm-pill bm-pill-${cell.kind}`}
+                                      title={timingDetail(cell.result)}
+                                    >
+                                      <span aria-hidden="true">
+                                        {cell.kind === 'pass'
+                                          ? '✓'
+                                          : cell.kind === 'fail'
+                                            ? '✗'
+                                            : '!'}
+                                      </span>
+                                      {passCount(cell.result)}
+                                      <span class="bm-sr"> passed</span>
+                                      {cell.note && (
+                                        <sup>
+                                          <a
+                                            href={`#${cell.note.id}`}
+                                            aria-label={`Note ${cell.note.n}`}
+                                          >
+                                            {cell.note.n}
+                                          </a>
+                                        </sup>
+                                      )}
+                                    </span>
+                                  )}
+                                </td>
+                              ))}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                    <BenchmarkNotes
+                      notes={cardNotes(
+                        stressRows
+                          .get(card.scenario.id)!
+                          .flatMap((row) => row.cells.map(({ cell }) => cell.note)),
+                      )}
+                    />
+                  </article>
+                ))}
+              </div>
+              <p class="bm-fineprint">
+                Passing every run means a tool handled this screen every time we tried, not that it
+                never flakes. Hover a result for its median time.
+              </p>
+            </div>
+          </section>
+        )
+      }
+
+      <section class="bm-section" id="method" aria-labelledby="method-title">
+        <div class="tp-container">
+          <h2 class="tp-h2-medium" id="method-title">Method</h2>
+          <p class="bm-section-desc">
+            The full method is in{' '}
+            <a href={SPEC_URL} target="_blank" rel="noopener"><code>benchmarks/SPEC.md</code></a>.
+            In short:
+          </p>
+          <ul class="bm-limits">
+            <li>
+              One Expo / React Native app with the same test IDs on both platforms. Every tool
+              drives the same release build, except Detox, which needs its own instrumented release
+              build.{' '}
+              {ownName} gets no app-side hooks.
+            </li>
+            <li>
+              Each suite follows its tool's documentation: its own locators and waiting style, no
+              sleeps, no private APIs. Whole-test retries disabled; built-in action and assertion
+              retries enabled.
+            </li>
+            <li>
+              What's timed is the wall clock of the tool's own command, from spawn to exit. Before
+              each run, untimed, the harness installs that tool's build, clears the app's data and
+              permissions, and stops every tool's on-device agent and any background process a tool
+              left on the Mac, so every run starts cold.
+            </li>
+            <li>
+              One untimed warm-up per tool and scenario, then
+              {
+                ' ' +
+                  listJoin(
+                    [
+                      methodRuns.speed != null &&
+                        `${methodRuns.speed} timed runs per speed scenario`,
+                      methodRuns.journey != null && `${methodRuns.journey} for the journey`,
+                      methodRuns.stress != null && `${methodRuns.stress} per stress scenario`,
+                    ].filter((x): x is string => typeof x === 'string'),
+                  ) +
+                  '.'
+              }{' '}
+              The tools take turns, in an order shuffled every round from a fixed seed, so no tool always
+              goes first or always follows the same one.
+            </li>
+            <li>
+              Before each run the harness waits until the device is idle and the rest of the Mac is
+              near its desktop baseline, measured as CPU use over one second.
+            </li>
+            <li>
+              S4 scrolls to row 420 of 500, past every tool's default scroll limit, so every suite
+              gets the same allowance: 100 scrolls where the limit is a count, 360 s where it is a
+              time. Detox scrolls until the row shows and needs neither.
+            </li>
+            <li>
+              A failed run counts against the pass count and is left out of the times. Below 80%
+              passing, a time is greyed out. A scenario a tool can't do at all is shown as not
+              supported, with a link to its docs.
+            </li>
+            <li>
+              A run is excluded only when the harness or the host failed (the device went offline,
+              say), never for a tool's own failure. Exclusions are kept, with the reason, in the{
+                ' '
+              }
+              <a href={RESULTS_URL} target="_blank" rel="noopener">raw runs files</a>.
+            </li>
+            <li>Medians within 5% of each other count as a tie.</li>
+            <li>
+              Everything ran on one Mac, against an emulator and a simulator, with a React Native
+              app and each tool's defaults. Real devices, CI runners, native or Flutter apps and a
+              tuned setup will all move the numbers, and maybe the gaps between tools.
+            </li>
+            <li>
+              Every scenario runs one test file per command, so startup is in every number and
+              dominates the short ones. In a real suite most tools start once and run many tests.
+            </li>
+            {
+              multiSession && (
+                <li>
+                  Not every tool was measured in the same session; the sessions, and how far a
+                  control tool drifted between them, are under{' '}
+                  <a href="#environment">Environment</a>.
+                </li>
+              )
+            }
+            <li>
+              We'll send each project the failures we saw in its tool, with the logs, and rerun it
+              if they ship a fix or show us a better way to write its suite.
+            </li>
+            {
+              toolsById.has('e2e') && (
+                <li>
+                  e2e's natural-language agent steps are out of scope; only its locator and
+                  assertion steps are measured.
+                </li>
+              )
+            }
+          </ul>
+        </div>
+      </section>
+
+      {
+        summary && (
+          <section class="bm-section" id="environment" aria-labelledby="env-title">
+            <div class="tp-container">
+              <h2 class="tp-h2-medium" id="env-title">
+                Environment
+              </h2>
+              <p class="bm-section-desc">
+                {`Measured ${measuredLabel}${multiSession ? `, in ${sessions.length} sessions on one machine` : ''}.`}
+              </p>
+              <div class="bm-env-grid">
+                <div class="bm-table-wrap">
+                  <table class="bm-table bm-table-plain">
+                    <caption>Machine and devices</caption>
+                    <tbody>
+                      {environmentRows.map(({ label: rowLabel, values }) => (
+                        <tr>
+                          <th scope="row">{rowLabel}</th>
+                          <td>
+                            {values.length === 0 && <span class="bm-muted">—</span>}
+                            {values.map(({ value, tools }) => (
+                              <span class="bm-env-value">
+                                {value}
+                                {tools && <span class="bm-secondary">{tools}</span>}
+                              </span>
+                            ))}
+                          </td>
+                        </tr>
+                      ))}
+                      <tr>
+                        <th scope="row">Android animations</th>
+                        <td>{summary.environment.animations === 'on' ? 'On' : 'Off'}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div class="bm-table-wrap">
+                  <table class="bm-table bm-table-plain">
+                    <caption>Versions</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Tool</th>
+                        <th scope="col">Version</th>
+                        <th scope="col">Licence</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {summary.tools.map((tool) => (
+                        <tr>
+                          <th scope="row">
+                            <a href={tool.url} target="_blank" rel="noopener">
+                              {tool.name}
+                            </a>
+                          </th>
+                          <td>
+                            <code>{tool.version}</code>
+                          </td>
+                          <td class="bm-nowrap">{tool.license}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              {unreleased && (
+                <p class="bm-fineprint">
+                  {ownName} was measured from its main branch ahead of a release, so its version
+                  names the commit.
+                </p>
+              )}
+
+              {multiSession && (
+                <>
+                  <h3 class="bm-h3" id="sessions-title">
+                    Sessions
+                  </h3>
+                  <p class="bm-section-desc">
+                    Each session is one interleaved run of the harness. Every result comes from the
+                    session that measured that tool on that platform.
+                  </p>
+                  <div class="bm-table-wrap" role="region" aria-label="Sessions" tabindex="0">
+                    <table class="bm-table bm-table-plain">
+                      <thead>
+                        <tr>
+                          <th scope="col">Platform</th>
+                          <th scope="col">Tools</th>
+                          <th scope="col">When</th>
+                          <th scope="col">Xcode</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {sessions.map((s) => (
+                          <tr>
+                            <th scope="row">{PLATFORM_NAMES[s.platform]}</th>
+                            <td>{s.toolNames}</td>
+                            <td>
+                              <time datetime={s.startedAt}>{s.dates}</time>
+                              {s.resumedAt.length > 0 && (
+                                <span class="bm-secondary">
+                                  paused and resumed{' '}
+                                  {s.resumedAt.length === 1
+                                    ? 'once'
+                                    : `${s.resumedAt.length} times`}
+                                </span>
+                              )}
+                            </td>
+                            <td>{s.environment.xcode ?? '—'}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {controls.length > 0 && (
+                    <div class="bm-callout bm-drift">
+                      <h4 class="bm-callout-title">Drift between sessions</h4>
+                      <p>
+                        A tool measured in an earlier session was run again alongside a later one
+                        and only compared, never published. Its medians there, against its published
+                        ones:
+                      </p>
+                      <ul>
+                        {controls.map((c) => (
+                          <li>
+                            {PLATFORM_NAMES[c.platform]}: {c.toolName} on {c.day} was a median{' '}
+                            {ratioLabel(c.medianRatio)} (from {ratioLabel(c.minRatio)} to{' '}
+                            {ratioLabel(c.maxRatio)}, over {c.scenarios} scenarios).
+                          </li>
+                        ))}
+                      </ul>
+                      <p>
+                        Differences between tools from different sessions smaller than that are not
+                        real differences.
+                      </p>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </section>
+        )
+      }
+
+      <section class="bm-section" id="rerun" aria-labelledby="rerun-title">
+        <div class="tp-container bm-rerun">
+          <div>
+            <h2 class="tp-h2-medium" id="rerun-title">Rerun it</h2>
+            <p class="bm-section-desc">
+              The app, every suite and the harness are in the repository. On a Mac with an Android
+              emulator running, this builds the app and runs every tool on Android:
+            </p>
+            <pre class="bm-code"><code>{RERUN_COMMAND}</code></pre>
+            <p class="bm-section-desc">
+              The{' '}
+              <a href={README_URL} target="_blank" rel="noopener">benchmark README</a>{' '}
+              covers iOS, the prerequisites, running a subset of tools or scenarios, resuming an interrupted
+              run and turning the raw runs into the summary this page reads.
+            </p>
+          </div>
+          <div class="bm-disagree">
+            <h3>Disagree with a suite? Open a PR</h3>
+            <p>
+              If a suite isn't how you'd write that tool's tests, show us. A change that makes it
+              more idiomatic is welcome even if it makes that tool faster.
+            </p>
+            <a class="tp-btn-ghost" href={SUITES_URL} target="_blank" rel="noopener">
+              <Fragment set:html={githubMark} />&nbsp;Browse the suites
+            </a>
+          </div>
+        </div>
+      </section>
+
+      <section class="bm-section" id="questions" aria-labelledby="questions-title">
+        <div class="tp-container">
+          <div class="bm-qa">
+            <h2 class="tp-h2-medium" id="questions-title">Questions</h2>
+            <h3>Who ran these?</h3>
+            <p>
+              We did: the team that makes {ownName}{
+                summary &&
+                  // prettier-ignore
+                  <>, on the machine listed under <a href="#environment">Environment</a>, {measuredLabel}</>
+              }. No other project has reviewed them yet.
+            </p>
+            <h3>
+              {
+                ownFastestJourney
+                  ? `Why is ${ownName} fastest in your own benchmark?`
+                  : `Can I trust a benchmark the ${ownName} team ran?`
+              }
+            </h3>
+            <p>
+              {
+                edges.length > 0
+                  ? `It isn't fastest everywhere: the speed charts show where another tool was faster or tied. `
+                  : ''
+              }
+              We can't fully separate {ownName}'s design from our familiarity with it: we know it
+              best and wrote its suite, and the other suites are our reading of each tool's docs.
+              That's why every suite is public. If one of them is slower than it should be, a pull
+              request will show it, and we'll rerun.
+            </p>
+            <h3>Can I rerun them?</h3>
+            <p>
+              Yes. The commands are under <a href="#rerun">Rerun it</a>, and a full run of every
+              tool takes many hours per platform. Your machine will give different absolute times,
+              so compare the tools with each other rather than with our numbers.
+            </p>
+            {
+              stressWipeouts.length > 0 && (
+                <>
+                  <h3>Why do some tools fail every run of a stress scenario?</h3>
+                  <p>
+                    {stressWipeouts.map((w) => w.text).join('; ')}. Those suites follow each tool's
+                    docs and add no explicit wait or workaround, because these scenarios measure
+                    default behaviour. A team that knows about the problem can often wait for it
+                    explicitly.
+                    {stressNotes &&
+                      " Where we know the cause, it's in the note under the result."}{' '}
+                    If you know an idiomatic fix, please open a pull request.
+                  </p>
+                </>
+              )
+            }
+            <h3>How often are they rerun?</h3>
+            <p>
+              There's no fixed schedule. We'll rerun when a tool here ships a fix for a failure
+              shown on this page, or a {ownName} release changes its numbers. Each published run is committed
+              to{' '}
+              <a href={RESULTS_URL} target="_blank" rel="noopener">
+                <code>benchmarks/results/</code>
+              </a>{' '}
+              with its raw data.
+            </p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="tp-footer">
+      <div class="tp-container">
+        <div class="tp-footer-top">
+          <div class="tp-footer-brand">
+            <a href="/" class="tp-logo">
+              <img
+                src="/logo.png"
+                alt="Tapsmith"
+                class="tp-logo-img tp-logo-footer tp-logo-light"
+              />
+              <img
+                src="/logo-dark.png"
+                alt="Tapsmith"
+                class="tp-logo-img tp-logo-footer tp-logo-dark"
+              />
+            </a>
+            <p class="tp-footer-desc">
+              A test framework for native mobile apps that doesn't make you choose between speed and
+              reliability.
+            </p>
+          </div>
+          <div class="tp-footer-col">
+            <h4>Product</h4>
+            <a href="/getting-started/">Docs</a>
+            <a href="/reference/api/locators/">API reference</a>
+            <a href="/reference/configuration/">Configuration</a>
+            <a href="/platform/ci-setup/">CI setup</a>
+          </div>
+          <div class="tp-footer-col">
+            <h4>Guides</h4>
+            <a href="/guides/locators/">Locators</a>
+            <a href="/guides/network/">Network</a>
+            <a href="/guides/trace-viewer/">Trace viewer</a>
+            <a href="/guides/ui-mode/">UI mode</a>
+            <a href="/guides/mcp-server/">MCP server</a>
+          </div>
+          <div class="tp-footer-col">
+            <h4>Migrate</h4>
+            <a href="/guides/migrating-from-maestro/">From Maestro</a>
+            <a href="/guides/migrating-from-detox/">From Detox</a>
+            <a href="/guides/migrating-from-appium/">From Appium</a>
+          </div>
+          <div class="tp-footer-col">
+            <h4>Community</h4>
+            <a
+              href="https://github.com/tapsmith/tapsmith"
+              target="_blank"
+              rel="noopener"
+              class="tp-link-icon"><Fragment set:html={githubMark} />GitHub</a
+            >
+            <a href="https://github.com/tapsmith/tapsmith/issues" target="_blank" rel="noopener"
+              >Issues</a
+            >
+            <a href="https://www.npmjs.com/package/tapsmith" target="_blank" rel="noopener">npm</a>
+          </div>
+        </div>
+        <div class="tp-footer-bottom">
+          <span>Apache-2.0 licence · © 2026 Tapsmith</span>
+        </div>
+      </div>
+    </footer>
+
+    <script>
+      document.querySelectorAll('.tp-theme-toggle').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const current = document.documentElement.getAttribute('data-theme')
+          const next = current === 'dark' ? 'light' : 'dark'
+          document.documentElement.setAttribute('data-theme', next)
+          localStorage.setItem('starlight-theme', next)
+        })
+      })
+
+      const header = document.querySelector('.tp-header')
+      const navToggle = document.querySelector('.tp-nav-toggle')
+      if (header && navToggle) {
+        navToggle.addEventListener('click', () => {
+          const open = header.classList.toggle('tp-nav-open')
+          navToggle.setAttribute('aria-expanded', String(open))
+          navToggle.setAttribute('aria-label', open ? 'Close menu' : 'Open menu')
+        })
+        header.querySelectorAll('.tp-nav a').forEach((link) => {
+          link.addEventListener('click', () => {
+            header.classList.remove('tp-nav-open')
+            navToggle.setAttribute('aria-expanded', 'false')
+            navToggle.setAttribute('aria-label', 'Open menu')
+          })
+        })
+      }
+
+      // The side-by-side videos load nothing until scrolled into view
+      // (preload="none"), then play muted while visible. With reduced motion
+      // they stay paused on their poster; the controls play them.
+      const videos = document.querySelectorAll<HTMLVideoElement>('video[data-bm-autoplay]')
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      if (videos.length > 0 && !reduceMotion && 'IntersectionObserver' in window) {
+        // Once someone pauses a video by hand, scrolling never restarts it.
+        const userPaused = new WeakSet<HTMLVideoElement>()
+        const observer = new IntersectionObserver(
+          (entries) => {
+            for (const entry of entries) {
+              const video = entry.target as HTMLVideoElement
+              if (entry.isIntersecting) {
+                if (!userPaused.has(video)) {
+                  video.dataset.bmAuto = '1'
+                  video.play().catch(() => {})
+                }
+              } else if (!video.paused) {
+                video.dataset.bmAuto = '1'
+                video.pause()
+              }
+            }
+          },
+          { threshold: 0.35 },
+        )
+        videos.forEach((video) => {
+          video.addEventListener('pause', () => {
+            if (video.dataset.bmAuto) delete video.dataset.bmAuto
+            else userPaused.add(video)
+          })
+          video.addEventListener('play', () => {
+            if (video.dataset.bmAuto) delete video.dataset.bmAuto
+            else userPaused.delete(video)
+          })
+          observer.observe(video)
+        })
+      }
+    </script>
+
+    <style is:global>
+      /* ─── Reset ─── */
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+      }
+
+      /* ─── Tokens ─── */
+      :root {
+        --tp-accent: #b8562a;
+        --tp-accent-soft: #fef6f3;
+        --tp-ink: #2d2926;
+        --tp-ink-2: #5a5550;
+        --tp-ink-3: #6b6560;
+        --tp-ink-4: #7a746e;
+        --tp-ink-5: #d0ccc8;
+        --tp-bg: #fdfbf9;
+        --tp-bg-2: #f7f5f2;
+        --tp-surface: #ffffff;
+        --tp-border: #edebe8;
+        --tp-border-2: #f3f1ee;
+        --tp-border-3: #dad7d3;
+        --tp-code-bg: #1e1b18;
+        --tp-code-border: #302b25;
+        --tp-code-fg: #d4cfc8;
+        --tp-code-string: #e8a86c;
+        --tp-code-comment: #7a7570;
+        --tp-success: #3fb95c;
+        --tp-warning: #b8a24e;
+        --tp-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        --tp-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+        --tp-radius-sm: 6px;
+        --tp-radius: 8px;
+        --tp-radius-md: 12px;
+        --tp-radius-lg: 14px;
+        --tp-radius-pill: 999px;
+        --tp-shadow-code: 0 30px 80px -20px rgba(11, 16, 32, 0.25);
+        --tp-shadow-phone: 0 30px 60px rgba(11, 16, 32, 0.28);
+      }
+
+      [data-theme='dark'] {
+        --tp-accent: #e8914b;
+        --tp-accent-soft: #3a2018;
+        --tp-ink: #e8e4df;
+        --tp-ink-2: #b5b0aa;
+        --tp-ink-3: #9a9590;
+        --tp-ink-4: #8a847e;
+        --tp-ink-5: #3a3530;
+        --tp-bg: #1e1b18;
+        --tp-bg-2: #252220;
+        --tp-surface: #282420;
+        --tp-border: #302b25;
+        --tp-border-2: #282420;
+        --tp-border-3: #3a3530;
+        --tp-code-bg: #141210;
+        --tp-code-border: #252220;
+        --tp-code-fg: #d4cfc8;
+        --tp-code-string: #e8a86c;
+        --tp-code-comment: #7a7570;
+      }
+      [data-theme='dark'] .tp-header {
+        background: rgba(30, 27, 24, 0.85);
+      }
+      [data-theme='dark'] .tp-btn-solid {
+        background: #e8e4df;
+        color: #1e1b18;
+      }
+      .tp-logo-dark {
+        display: none;
+      }
+      [data-theme='dark'] .tp-logo-light {
+        display: none;
+      }
+      [data-theme='dark'] .tp-logo-dark {
+        display: block;
+      }
+
+      /* ─── Theme toggle ─── */
+      .tp-theme-toggle {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 32px;
+        height: 32px;
+        border: 1px solid var(--tp-border-3);
+        border-radius: var(--tp-radius);
+        background: transparent;
+        color: var(--tp-ink-3);
+        cursor: pointer;
+        transition:
+          border-color 0.1s,
+          color 0.1s;
+      }
+      .tp-theme-toggle:hover {
+        border-color: var(--tp-ink-4);
+        color: var(--tp-ink);
+      }
+      .tp-icon-moon {
+        display: none;
+      }
+      [data-theme='dark'] .tp-icon-sun {
+        display: none;
+      }
+      [data-theme='dark'] .tp-icon-moon {
+        display: block;
+      }
+
+      /* ─── Mobile nav toggle ─── */
+      .tp-nav-toggle {
+        display: none;
+        align-items: center;
+        justify-content: center;
+        width: 32px;
+        height: 32px;
+        border: 1px solid var(--tp-border-3);
+        border-radius: var(--tp-radius);
+        background: transparent;
+        color: var(--tp-ink-3);
+        cursor: pointer;
+      }
+      .tp-icon-close {
+        display: none;
+      }
+      .tp-nav-open .tp-icon-menu {
+        display: none;
+      }
+      .tp-nav-open .tp-icon-close {
+        display: block;
+      }
+
+      /* ─── Base ─── */
+      :root {
+        /* One width for every block of running text: about 65–70 characters a line at the
+           page's 15px body size. Tables, charts and cards still use the full container. */
+        --bm-measure: 40rem;
+      }
+      main p,
+      main li,
+      main dd {
+        text-wrap: pretty;
+      }
+      main h1,
+      main h2,
+      main h3 {
+        text-wrap: balance;
+      }
+      body {
+        font-family: var(--tp-font-sans);
+        background: var(--tp-bg);
+        color: var(--tp-ink);
+        font-size: 15px;
+        line-height: 1.55;
+        letter-spacing: -0.005em;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+
+      a {
+        color: inherit;
+      }
+      img {
+        display: block;
+      }
+
+      .tp-container {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 0 56px;
+      }
+
+      /* ─── 1. Header ─── */
+      .tp-header {
+        position: sticky;
+        top: 0;
+        z-index: 10;
+        background: rgba(253, 251, 249, 0.85);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border-bottom: 1px solid var(--tp-border);
+      }
+      .tp-header-inner {
+        height: 64px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .tp-logo {
+        display: flex;
+        align-items: center;
+        text-decoration: none;
+      }
+      .tp-logo-img {
+        height: 28px;
+        width: auto;
+      }
+      .tp-logo-footer {
+        height: 24px;
+      }
+      .tp-nav {
+        display: flex;
+        gap: 28px;
+      }
+      .tp-nav a {
+        font-size: 13.5px;
+        font-weight: 500;
+        color: var(--tp-ink-3);
+        text-decoration: none;
+        transition: color 0.1s;
+      }
+      .tp-nav a:hover {
+        color: var(--tp-ink);
+      }
+      .tp-link-icon {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .tp-gh-mark {
+        flex-shrink: 0;
+        position: relative;
+        top: -0.5px;
+      }
+      .tp-header-actions {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+      }
+      /* ─── Buttons ─── */
+      .tp-btn-solid {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 44px;
+        padding: 0 22px;
+        border-radius: var(--tp-radius);
+        background: var(--tp-ink);
+        color: #fff;
+        font-size: 14px;
+        font-weight: 500;
+        letter-spacing: -0.005em;
+        text-decoration: none;
+        white-space: nowrap;
+        cursor: pointer;
+        border: none;
+        transition: opacity 0.1s;
+      }
+      .tp-btn-solid:hover {
+        opacity: 0.88;
+      }
+      .tp-btn-ghost {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 44px;
+        padding: 0 22px;
+        border-radius: var(--tp-radius);
+        background: transparent;
+        color: var(--tp-ink);
+        font-size: 14px;
+        font-weight: 500;
+        text-decoration: none;
+        white-space: nowrap;
+        cursor: pointer;
+        border: 1px solid var(--tp-border-3);
+        transition: border-color 0.1s;
+      }
+      .tp-btn-ghost:hover {
+        border-color: var(--tp-ink-4);
+      }
+      .tp-btn-sm {
+        height: 32px;
+        padding: 0 14px;
+        font-size: 13px;
+      }
+
+      /* ─── 10. Footer ─── */
+      .tp-footer {
+        background: var(--tp-bg);
+        border-top: 1px solid var(--tp-border);
+        padding: 48px 0;
+      }
+      .tp-footer-top {
+        display: grid;
+        grid-template-columns: 1.5fr 1fr 1fr 1fr 1fr;
+        gap: 40px;
+        align-items: flex-start;
+      }
+      .tp-footer-brand {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .tp-footer-desc {
+        font-size: 13px;
+        color: var(--tp-ink-3);
+        max-width: 240px;
+        line-height: 1.55;
+      }
+      .tp-footer-col {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .tp-footer-col h4 {
+        font-size: 12px;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        color: var(--tp-ink-4);
+        margin-bottom: 4px;
+      }
+      .tp-footer-col a {
+        font-size: 13px;
+        color: var(--tp-ink-2);
+        text-decoration: none;
+        transition: color 0.1s;
+      }
+      .tp-footer-col a:hover {
+        color: var(--tp-ink);
+      }
+      .tp-footer-bottom {
+        margin-top: 40px;
+        padding-top: 20px;
+        border-top: 1px solid var(--tp-border);
+        display: flex;
+        justify-content: space-between;
+        font-size: 12px;
+        color: var(--tp-ink-4);
+      }
+
+      /* ─── Shared type (as on the homepage) ─── */
+      .tp-h2-medium {
+        font-size: 32px;
+        font-weight: 600;
+        letter-spacing: -0.03em;
+        line-height: 1.15;
+        max-width: 720px;
+      }
+
+      /* ─── Benchmarks page ─── */
+      .tp-nav a[aria-current='page'] {
+        background: none;
+        color: var(--tp-ink);
+      }
+      .bm-sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+      main code,
+      .bm-code {
+        font-family: var(--tp-font-mono);
+      }
+      main a {
+        color: var(--tp-accent);
+        text-underline-offset: 2px;
+      }
+      main :not(pre) > code {
+        font-size: 0.85em;
+        color: var(--tp-ink);
+        background: var(--tp-bg-2);
+        border: 1px solid var(--tp-border);
+        border-radius: var(--tp-radius-sm);
+        padding: 1px 6px;
+      }
+
+      .bm-hero {
+        padding: 56px 0 32px;
+      }
+      .bm-h1 {
+        font-size: 44px;
+        line-height: 1.1;
+        letter-spacing: -0.035em;
+        font-weight: 600;
+        max-width: 1040px;
+        margin-bottom: 20px;
+      }
+      .bm-lead {
+        font-size: 18px;
+        line-height: 1.6;
+        color: var(--tp-ink-2);
+        max-width: var(--bm-measure);
+      }
+      .bm-lead + .bm-lead {
+        margin-top: 14px;
+      }
+      .bm-toc {
+        position: sticky;
+        top: 64px;
+        z-index: 9;
+        background: color-mix(in srgb, var(--tp-bg) 88%, transparent);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border-top: 1px solid var(--tp-border);
+        border-bottom: 1px solid var(--tp-border);
+      }
+      .bm-toc-inner {
+        display: flex;
+        gap: 4px;
+        overflow-x: auto;
+        scrollbar-width: none;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        font-size: 13.5px;
+      }
+      .bm-toc a {
+        flex: none;
+        padding: 5px 12px;
+        border-radius: var(--tp-radius-pill);
+        color: var(--tp-ink-2);
+        text-decoration: none;
+        white-space: nowrap;
+      }
+      .bm-toc a:hover {
+        background: var(--tp-bg-2);
+        color: var(--tp-ink);
+      }
+      main section[id] {
+        scroll-margin-top: 112px;
+      }
+      .bm-card {
+        scroll-margin-top: 124px;
+      }
+      .bm-findings {
+        max-width: var(--bm-measure);
+        margin: -8px 0 28px;
+        font-size: 16px;
+        line-height: 1.6;
+        color: var(--tp-ink);
+        font-variant-numeric: tabular-nums;
+      }
+      .bm-findings p + p {
+        margin-top: 8px;
+      }
+      .bm-findings-wide {
+        margin: 32px 0 0;
+        font-size: 15px;
+        color: var(--tp-ink-2);
+      }
+      .bm-findings-wide .bm-h3 {
+        margin-top: 0;
+        color: var(--tp-ink);
+      }
+      .bm-meta {
+        margin-top: 20px;
+        font-size: 13.5px;
+        color: var(--tp-ink-3);
+      }
+      .bm-sample {
+        margin: 8px 0 24px;
+        padding: 14px 18px;
+        border: 2px dashed var(--tp-accent);
+        border-radius: var(--tp-radius-md);
+        background: var(--tp-accent-soft);
+        font-size: 14px;
+      }
+
+      .bm-section {
+        padding: 48px 0;
+      }
+      .bm-section + .bm-section {
+        border-top: 1px solid var(--tp-border);
+      }
+      .bm-section-desc {
+        margin: 14px 0 28px;
+        max-width: var(--bm-measure);
+        font-size: 15.5px;
+        line-height: 1.65;
+        color: var(--tp-ink-2);
+      }
+
+      .bm-soon {
+        max-width: var(--bm-measure);
+        padding: 36px;
+        border: 1px solid var(--tp-border);
+        border-radius: var(--tp-radius-lg);
+        background: var(--tp-surface);
+      }
+      .bm-soon p {
+        margin: 14px 0 24px;
+        color: var(--tp-ink-2);
+        line-height: 1.65;
+      }
+
+      /* Bar chart: HTML bars, every value written out */
+      .bm-charts {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+        gap: 24px;
+      }
+      .bm-chart {
+        padding: 24px;
+        border: 1px solid var(--tp-border);
+        border-radius: var(--tp-radius-lg);
+        background: var(--tp-surface);
+      }
+      .bm-chart-title {
+        font-size: 15px;
+        font-weight: 600;
+        margin-bottom: 16px;
+      }
+      .bm-bars {
+        list-style: none;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .bm-bar-row {
+        display: grid;
+        grid-template-columns: minmax(7.5rem, 10rem) minmax(0, 1fr) 4.6em 4.6em;
+        align-items: center;
+        gap: 12px;
+        font-size: 13.5px;
+      }
+      .bm-bar-label {
+        color: var(--tp-ink-2);
+      }
+      .bm-bar-group {
+        margin-top: 6px;
+        padding-top: 8px;
+        border-top: 1px solid var(--tp-border-2);
+        font-size: 12px;
+        color: var(--tp-ink-3);
+      }
+      .bm-bar-row.bm-hl .bm-bar-label {
+        color: var(--tp-ink);
+        font-weight: 600;
+      }
+      /* The track is the full scale (zero to the slowest median); the value has its own column, so
+         bar lengths stay proportional to the medians. */
+      .bm-bar-track {
+        display: flex;
+        align-items: center;
+        min-width: 0;
+        height: 18px;
+        border-radius: 4px;
+        background: var(--tp-bg-2);
+      }
+      .bm-bar {
+        display: block;
+        height: 100%;
+        border-radius: 4px;
+        background: var(--tp-ink-4);
+      }
+      .bm-bar-row.bm-hl.bm-bar-aside .bm-bar {
+        background: repeating-linear-gradient(
+          135deg,
+          var(--tp-accent) 0 3px,
+          color-mix(in srgb, var(--tp-accent) 45%, transparent) 3px 6px
+        );
+      }
+      .bm-bar-row.bm-bar-aside .bm-bar-label {
+        font-weight: 400;
+        color: var(--tp-ink-2);
+      }
+      .bm-bar-row.bm-hl:not(.bm-bar-aside) .bm-bar:not(.bm-bar-low) {
+        background: var(--tp-accent);
+      }
+      .bm-bar.bm-bar-low {
+        background: repeating-linear-gradient(135deg, var(--tp-ink-5) 0 4px, transparent 4px 8px);
+        border: 1px solid var(--tp-ink-4);
+      }
+      .bm-bar-value {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .bm-bar-empty {
+        padding: 0 8px;
+        background: none;
+        color: var(--tp-ink-3);
+        font-style: italic;
+      }
+      .bm-badge {
+        justify-self: end;
+        font-size: 12.5px;
+        white-space: nowrap;
+        color: var(--tp-ink-3);
+        font-variant-numeric: tabular-nums;
+      }
+      .bm-badge-warn {
+        color: var(--bm-partial);
+        font-weight: 600;
+      }
+      .bm-badge-none {
+        color: var(--tp-ink-4);
+      }
+
+      .bm-videos-note {
+        max-width: var(--bm-measure);
+        margin-top: 32px;
+        font-size: 14px;
+        color: var(--tp-ink-2);
+      }
+      .bm-videos {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+        gap: 24px;
+        margin-top: 32px;
+      }
+      .bm-videos-note + .bm-videos {
+        margin-top: 16px;
+      }
+      .bm-video video {
+        display: block;
+        width: 100%;
+        height: auto;
+        border-radius: var(--tp-radius-md);
+        border: 1px solid var(--tp-border);
+        background: var(--tp-code-bg);
+      }
+      .bm-video figcaption {
+        margin-top: 10px;
+        font-size: 13px;
+        color: var(--tp-ink-3);
+      }
+
+      .bm-callout {
+        max-width: var(--bm-measure);
+      }
+      .bm-callout-title {
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+        margin-bottom: 10px;
+      }
+      .bm-callout p {
+        color: var(--tp-ink-2);
+        line-height: 1.65;
+      }
+      .bm-callout ul {
+        margin-top: 10px;
+        padding-left: 20px;
+        line-height: 1.8;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Tables */
+      .bm-table-wrap {
+        /* contains the visually hidden labels, which would otherwise widen the page */
+        position: relative;
+        overflow-x: auto;
+        margin-bottom: 28px;
+        border: 1px solid var(--tp-border);
+        border-radius: var(--tp-radius-md);
+        background: var(--tp-surface);
+      }
+      .bm-table-wrap:focus-visible {
+        outline: 2px solid var(--tp-accent);
+        outline-offset: 2px;
+      }
+      .bm-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13.5px;
+        font-variant-numeric: tabular-nums;
+      }
+      .bm-table caption {
+        caption-side: top;
+        text-align: left;
+        padding: 14px 16px;
+        font-weight: 600;
+        font-size: 14px;
+        background: var(--tp-bg-2);
+        border-bottom: 1px solid var(--tp-border);
+      }
+      .bm-table th,
+      .bm-table td {
+        padding: 12px 14px;
+        text-align: left;
+        vertical-align: top;
+        border-bottom: 1px solid var(--tp-border-2);
+      }
+      .bm-table tbody tr:last-child th,
+      .bm-table tbody tr:last-child td {
+        border-bottom: none;
+      }
+      .bm-table thead th {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--tp-ink-3);
+        white-space: nowrap;
+        border-bottom: 1px solid var(--tp-border);
+      }
+      .bm-table tbody th {
+        font-weight: 400;
+        min-width: 11rem;
+      }
+      .bm-table td {
+        min-width: 6.5rem;
+      }
+      .bm-table .bm-hl {
+        background: var(--tp-accent-soft);
+      }
+      .bm-table thead th.bm-hl {
+        color: var(--tp-accent);
+      }
+      .bm-scn-id {
+        display: inline-block;
+        margin-right: 6px;
+        font-family: var(--tp-font-mono);
+        font-size: 12px;
+        color: var(--tp-ink-4);
+      }
+      .bm-scn-title {
+        font-weight: 500;
+        color: var(--tp-ink);
+      }
+      .bm-scn-desc {
+        display: block;
+        margin-top: 2px;
+        font-size: 12.5px;
+        color: var(--tp-ink-3);
+      }
+      .bm-primary {
+        display: block;
+        font-size: 15px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .bm-secondary {
+        display: block;
+        font-size: 12px;
+        color: var(--tp-ink-3);
+        white-space: nowrap;
+      }
+      .bm-low {
+        color: var(--tp-ink-4);
+        font-weight: 400;
+      }
+      .bm-fail {
+        color: var(--tp-ink-3);
+        font-weight: 500;
+      }
+      .bm-warn {
+        color: var(--tp-ink-2);
+      }
+      .bm-rank-tag {
+        display: inline-block;
+        margin-top: 4px;
+        padding: 0 6px;
+        font-size: 11px;
+        font-weight: 500;
+        letter-spacing: 0.02em;
+        border: 1px solid var(--tp-border-3);
+        border-radius: var(--tp-radius-pill);
+        color: var(--tp-ink-2);
+        white-space: nowrap;
+      }
+      .bm-table tbody th.bm-tool-cell {
+        min-width: 10rem;
+        font-weight: 500;
+      }
+      .bm-muted {
+        color: var(--tp-ink-4);
+      }
+      .bm-unsupported {
+        color: var(--tp-ink-3);
+        font-style: italic;
+        white-space: nowrap;
+      }
+      .bm-unsupported [title],
+      .bm-bar-empty [title] {
+        text-decoration: underline dotted;
+        text-underline-offset: 3px;
+        cursor: help;
+      }
+      sup a {
+        font-style: normal;
+        font-weight: 600;
+        padding: 0 2px;
+      }
+      .bm-table-plain {
+        font-variant-numeric: normal;
+      }
+      .bm-table-plain tbody th {
+        min-width: 9rem;
+        color: var(--tp-ink-3);
+      }
+      .bm-table-plain td {
+        min-width: 0;
+      }
+
+      .bm-card-notes {
+        max-width: var(--bm-measure);
+        margin: 16px 0 0;
+        padding: 12px 0 0 2em;
+        border-top: 1px solid var(--tp-border-2);
+        list-style: decimal;
+        display: grid;
+        gap: 4px;
+        font-size: 13px;
+        line-height: 1.6;
+        color: var(--tp-ink-3);
+      }
+      .bm-card-notes li::marker {
+        font-variant-numeric: tabular-nums;
+        color: var(--tp-ink-4);
+      }
+      .bm-card-notes .bm-card-notes-low {
+        list-style-type: '†  ';
+      }
+      .bm-card-notes li:target {
+        background: var(--tp-accent-soft);
+      }
+
+      .bm-disagree h3 {
+        font-size: 16px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+        margin-bottom: 8px;
+      }
+      .bm-disagree p {
+        font-size: 14.5px;
+        line-height: 1.65;
+        color: var(--tp-ink-2);
+      }
+
+      .bm-qa {
+        max-width: var(--bm-measure);
+      }
+      .bm-qa h3 {
+        margin: 28px 0 6px;
+        font-size: 17px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+      .bm-qa p {
+        font-size: 15px;
+        line-height: 1.65;
+        color: var(--tp-ink-2);
+      }
+      .bm-fineprint {
+        margin-top: 12px;
+        max-width: var(--bm-measure);
+        font-size: 13px;
+        line-height: 1.6;
+        color: var(--tp-ink-3);
+      }
+      .bm-limits {
+        max-width: var(--bm-measure);
+        padding-left: 20px;
+        display: grid;
+        gap: 12px;
+        font-size: 14.5px;
+        line-height: 1.65;
+        color: var(--tp-ink-2);
+      }
+      .bm-limits strong {
+        color: var(--tp-ink);
+      }
+      .bm-h3 {
+        margin-top: 36px;
+        margin-bottom: 8px;
+        font-size: 18px;
+        font-weight: 600;
+        letter-spacing: -0.01em;
+      }
+      .bm-nowrap {
+        white-space: nowrap;
+      }
+      .bm-env-value {
+        display: block;
+      }
+      .bm-env-value + .bm-env-value {
+        margin-top: 6px;
+      }
+      .bm-drift {
+        margin-bottom: 20px;
+      }
+      .bm-drift p + ul,
+      .bm-drift ul + p {
+        margin-top: 10px;
+      }
+
+      .bm-env-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 24px;
+        align-items: start;
+      }
+
+      .bm-rerun {
+        display: grid;
+        grid-template-columns: 1.4fr 1fr;
+        gap: 48px;
+        align-items: start;
+      }
+      /* let the code block and tables scroll instead of widening the page */
+      .bm-rerun > *,
+      .bm-env-grid > *,
+      .bm-charts > *,
+      .bm-videos > * {
+        min-width: 0;
+      }
+      .bm-code {
+        margin: 0;
+        padding: 18px 22px;
+        overflow-x: auto;
+        border-radius: var(--tp-radius-md);
+        border: 1px solid var(--tp-code-border);
+        background: var(--tp-code-bg);
+        color: var(--tp-code-fg);
+        font-size: 13.5px;
+        line-height: 1.6;
+      }
+      .bm-disagree {
+        padding: 24px;
+        border: 1px solid var(--tp-border);
+        border-radius: var(--tp-radius-lg);
+        background: var(--tp-surface);
+      }
+      .bm-disagree p {
+        margin-bottom: 18px;
+      }
+      .bm-disagree .tp-btn-ghost {
+        gap: 4px;
+      }
+
+      /* ─── Redesigned results ─── */
+      :root {
+        --bm-pass: #1f7a3d;
+        --bm-pass-bg: #e8f5ec;
+        --bm-fail: #a32b2b;
+        --bm-fail-bg: #fbeaea;
+        --bm-partial: #8a6200;
+        --bm-partial-bg: #fdf3d8;
+      }
+      [data-theme='dark'] {
+        --bm-pass: #7fd69a;
+        --bm-pass-bg: #1d3325;
+        --bm-fail: #f19a9a;
+        --bm-fail-bg: #3a2222;
+        --bm-partial: #e9c46a;
+        --bm-partial-bg: #3a3120;
+      }
+
+      /* Scorecard */
+      .bm-score th,
+      .bm-score td {
+        vertical-align: middle;
+      }
+      .bm-score thead th {
+        vertical-align: bottom;
+      }
+      .bm-score .bm-num {
+        text-align: right;
+      }
+      .bm-score thead th.bm-group {
+        text-align: center;
+        border-bottom: 1px solid var(--tp-border-2);
+        padding-bottom: 6px;
+      }
+      .bm-score thead th.bm-sub {
+        padding-top: 6px;
+        font-weight: 500;
+      }
+      .bm-th-sub {
+        display: block;
+        font-weight: 400;
+        color: var(--tp-ink-4);
+      }
+      .bm-score tbody tr.bm-hl {
+        background: var(--tp-accent-soft);
+      }
+      .bm-score tbody tr.bm-hl th {
+        color: var(--tp-accent);
+        font-weight: 600;
+      }
+      .bm-score-time {
+        display: inline-block;
+        font-size: 15px;
+      }
+      .bm-score-time.bm-best {
+        font-weight: 700;
+      }
+      .bm-score-sub {
+        display: block;
+        font-size: 12px;
+        font-weight: 400;
+        color: var(--tp-ink-3);
+      }
+      .bm-score-big {
+        font-size: 18px;
+        font-weight: 600;
+      }
+      .bm-score-of {
+        color: var(--tp-ink-3);
+        font-size: 13px;
+      }
+      .bm-meter {
+        display: inline-block;
+        vertical-align: middle;
+        width: 64px;
+        height: 6px;
+        margin-right: 10px;
+        border-radius: 3px;
+        background: var(--bm-fail-bg);
+        overflow: hidden;
+      }
+      .bm-meter > span {
+        display: block;
+        height: 100%;
+        background: var(--bm-pass);
+      }
+      .bm-score-runs {
+        font-weight: 500;
+      }
+      .bm-lead-2 {
+        margin-top: 12px;
+      }
+      .bm-id {
+        margin-right: 0.35em;
+        font-weight: 500;
+        color: var(--tp-ink-4);
+        font-variant-numeric: tabular-nums;
+      }
+      h2 .bm-id {
+        margin: 0 0 0 0.3em;
+        font-size: 0.6em;
+        letter-spacing: 0;
+      }
+
+      /* Journey */
+      .bm-flow {
+        max-width: var(--bm-measure);
+        margin: -8px 0 28px;
+        padding-left: 1.4em;
+        list-style: decimal;
+        columns: 2 18rem;
+        column-gap: 40px;
+        font-size: 14.5px;
+        line-height: 1.65;
+        color: var(--tp-ink-2);
+      }
+      .bm-flow li::marker {
+        color: var(--tp-ink-4);
+        font-variant-numeric: tabular-nums;
+      }
+      .bm-trace {
+        margin-top: 28px;
+        display: grid;
+        grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+        gap: 8px 32px;
+        align-items: center;
+        padding: 20px 24px;
+        border: 1px solid var(--tp-border);
+        border-radius: var(--tp-radius-lg);
+        background: var(--tp-surface);
+      }
+      .bm-trace-title {
+        grid-column: 1 / -1;
+        font-size: 16px;
+        font-weight: 600;
+      }
+      .bm-trace p {
+        font-size: 14.5px;
+        line-height: 1.6;
+        color: var(--tp-ink-2);
+      }
+      .bm-trace-list {
+        list-style: none;
+        padding: 0;
+        display: grid;
+        gap: 8px;
+        font-variant-numeric: tabular-nums;
+        font-size: 14px;
+      }
+      .bm-trace-list li {
+        display: grid;
+        grid-template-columns: 4.5em 1fr auto;
+        gap: 12px;
+        align-items: baseline;
+      }
+      .bm-trace-platform {
+        font-weight: 600;
+      }
+      .bm-trace-delta {
+        color: var(--tp-ink-3);
+        font-size: 13px;
+      }
+
+      /* Scenario cards */
+      .bm-cards {
+        display: grid;
+        gap: 20px;
+      }
+      .bm-card {
+        padding: 24px 26px;
+        border: 1px solid var(--tp-border);
+        border-radius: var(--tp-radius-lg);
+        background: var(--tp-surface);
+        min-width: 0;
+      }
+      .bm-card-title {
+        font-size: 18px;
+        font-weight: 600;
+        letter-spacing: -0.015em;
+        line-height: 1.3;
+      }
+      .bm-card-what {
+        margin: 12px 0 20px;
+        max-width: var(--bm-measure);
+        font-size: 14.5px;
+        line-height: 1.65;
+        color: var(--tp-ink-2);
+      }
+      .bm-mini-charts {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+        gap: 16px 40px;
+      }
+      .bm-mini-charts > * {
+        min-width: 0;
+      }
+      .bm-mini-title {
+        font-size: 13.5px;
+        font-weight: 600;
+        color: var(--tp-ink-2);
+        margin-bottom: 10px;
+        padding-bottom: 6px;
+        border-bottom: 1px solid var(--tp-border-2);
+      }
+      .bm-bars-sm {
+        gap: 7px;
+      }
+      .bm-bars-sm .bm-bar-row {
+        grid-template-columns: 6.5rem minmax(0, 1fr) 4.2em 5.2em;
+        gap: 2px 10px;
+        font-size: 13px;
+      }
+      .bm-bars-sm .bm-bar-track {
+        height: 14px;
+      }
+      .bm-bars-sm .bm-bar-empty {
+        height: auto;
+        font-size: 12.5px;
+      }
+      .bm-rel {
+        font-size: 12px;
+        color: var(--tp-ink-3);
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      .bm-rel-best {
+        color: var(--tp-ink);
+        font-weight: 600;
+      }
+      .bm-bar-row.bm-hl:not(.bm-bar-aside) .bm-rel-best {
+        color: var(--tp-accent);
+      }
+      .bm-bar-warn {
+        grid-column: 2 / -1;
+        margin-top: -2px;
+        font-size: 12px;
+        color: var(--bm-partial);
+      }
+
+      /* Stress */
+      .bm-legend {
+        list-style: none;
+        padding: 0;
+        margin: -12px 0 24px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 20px;
+        font-size: 13px;
+        color: var(--tp-ink-3);
+      }
+      .bm-legend li {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .bm-pills-wrap {
+        position: relative;
+        overflow-x: auto;
+      }
+      .bm-pills {
+        border-collapse: collapse;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
+        width: 100%;
+      }
+      .bm-pills th,
+      .bm-pills td {
+        padding: 6px 8px;
+        text-align: left;
+        white-space: nowrap;
+      }
+      .bm-pills thead th {
+        font-size: 12.5px;
+        font-weight: 500;
+        color: var(--tp-ink-3);
+      }
+      .bm-pills thead th.bm-hl {
+        color: var(--tp-accent);
+        font-weight: 600;
+      }
+      .bm-pills thead th.bm-hl.bm-aside {
+        font-weight: 400;
+      }
+      .bm-pills tbody th {
+        width: 5.5em;
+        font-size: 13.5px;
+        font-weight: 600;
+        color: var(--tp-ink-2);
+      }
+      .bm-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 10px;
+        border-radius: var(--tp-radius-pill);
+        font-size: 12.5px;
+        font-weight: 600;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+      }
+      .bm-pill-pass {
+        background: var(--bm-pass-bg);
+        color: var(--bm-pass);
+      }
+      .bm-pill-fail {
+        background: var(--bm-fail-bg);
+        color: var(--bm-fail);
+      }
+      .bm-pill-partial {
+        background: var(--bm-partial-bg);
+        color: var(--bm-partial);
+      }
+      .bm-pill-na {
+        border: 1px dashed var(--tp-border-3);
+        color: var(--tp-ink-3);
+        font-weight: 500;
+      }
+      .bm-pill[title] {
+        cursor: help;
+      }
+      .bm-legend .bm-pill {
+        padding: 1px 7px;
+      }
+
+      /* Lists in Limits and Method */
+      .bm-limits {
+        list-style: none;
+        padding-left: 0;
+      }
+      .bm-limits > li {
+        position: relative;
+        padding-left: 22px;
+      }
+      .bm-limits > li::before {
+        content: '';
+        position: absolute;
+        left: 4px;
+        top: 0.7em;
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: var(--tp-ink-4);
+      }
+
+      /* Phones: the scorecard becomes one labelled block per tool, and each stress table turns on
+         its side (one row per tool), so no figure starts off screen. */
+      @media (max-width: 640px) {
+        .bm-score thead {
+          position: absolute;
+          width: 1px;
+          height: 1px;
+          overflow: hidden;
+          clip-path: inset(50%);
+        }
+        .bm-score,
+        .bm-score tbody {
+          display: block;
+        }
+        .bm-score tbody tr {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          gap: 10px 16px;
+          padding: 14px 16px;
+          border-bottom: 1px solid var(--tp-border-2);
+        }
+        .bm-score tbody tr:last-child {
+          border-bottom: none;
+        }
+        .bm-score tbody th,
+        .bm-score tbody td,
+        .bm-score tbody td.bm-num {
+          display: block;
+          min-width: 0;
+          padding: 0;
+          border: none;
+          text-align: left;
+        }
+        .bm-score tbody th {
+          grid-column: 1 / -1;
+          font-size: 15px;
+        }
+        .bm-score tbody td::before {
+          content: attr(data-label);
+          display: block;
+          margin-bottom: 2px;
+          font-size: 12px;
+          color: var(--tp-ink-3);
+        }
+        .bm-score .bm-score-runs-cell {
+          grid-column: 1 / -1;
+        }
+        .bm-table-wrap:has(.bm-score) {
+          overflow-x: visible;
+        }
+
+        .bm-pills {
+          display: grid;
+          grid-template-rows: repeat(var(--bm-pill-rows), auto);
+          grid-auto-flow: column;
+          grid-auto-columns: auto;
+          justify-content: start;
+          column-gap: 16px;
+        }
+        .bm-pills thead,
+        .bm-pills tbody,
+        .bm-pills tr {
+          display: contents;
+        }
+        .bm-pills th,
+        .bm-pills td {
+          display: flex;
+          align-items: center;
+          padding: 5px 0;
+        }
+        .bm-pills thead th {
+          font-size: 13.5px;
+        }
+        .bm-pills tbody th {
+          width: auto;
+        }
+        .bm-pills-wrap {
+          overflow-x: visible;
+        }
+      }
+
+      /* ─── Responsive ─── */
+      @media (max-width: 900px) {
+        .tp-container {
+          padding: 0 24px;
+        }
+        .tp-footer-top {
+          grid-template-columns: 1fr 1fr;
+        }
+        .tp-footer-brand {
+          grid-column: 1 / -1;
+        }
+        .bm-env-grid,
+        .bm-rerun {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      @media (max-width: 640px) {
+        .tp-nav-toggle {
+          display: flex;
+        }
+        .tp-nav {
+          display: none;
+          position: absolute;
+          top: 64px;
+          left: 0;
+          right: 0;
+          flex-direction: column;
+          gap: 0;
+          background: var(--tp-bg);
+          border-bottom: 1px solid var(--tp-border);
+          padding: 4px 24px 8px;
+          box-shadow: 0 24px 32px -28px rgba(11, 16, 32, 0.25);
+        }
+        .tp-nav-open .tp-nav {
+          display: flex;
+        }
+        .tp-nav a {
+          padding: 12px 0;
+          font-size: 15px;
+        }
+        .tp-footer-top {
+          grid-template-columns: 1fr;
+        }
+        .tp-footer-bottom {
+          flex-direction: column;
+          gap: 8px;
+        }
+        .tp-h2-medium {
+          font-size: 24px;
+        }
+
+        .bm-hero {
+          padding: 48px 0 24px;
+        }
+        .bm-h1 {
+          font-size: 30px;
+        }
+        .bm-lead {
+          font-size: 16px;
+        }
+        .bm-section {
+          padding: 36px 0;
+        }
+        .bm-soon,
+        .bm-chart {
+          padding: 20px;
+        }
+        /* Label, value and pass count on one line, the bar full width under them */
+        .bm-bar-row {
+          grid-template-columns: 1fr auto auto;
+          grid-template-areas:
+            'label value badge'
+            'track track track';
+          gap: 4px 12px;
+        }
+        .bm-bar-value {
+          grid-area: value;
+        }
+        .bm-bar-label {
+          grid-area: label;
+        }
+        .bm-badge {
+          grid-area: badge;
+        }
+        .bm-bar-track {
+          grid-area: track;
+        }
+        .bm-bars-sm .bm-bar-row {
+          grid-template-columns: 1fr auto auto;
+          grid-template-areas:
+            'label value rel'
+            'track track track'
+            'warn warn warn';
+        }
+        .bm-bars-sm .bm-rel {
+          grid-area: rel;
+        }
+        .bm-bars-sm .bm-bar-warn {
+          grid-area: warn;
+          grid-column: auto;
+        }
+        .bm-card {
+          padding: 20px;
+        }
+        .bm-trace {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </body>
+</html>

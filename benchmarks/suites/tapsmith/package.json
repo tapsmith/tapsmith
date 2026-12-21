@@ -1,0 +1,8 @@
+{
+  "name": "bench-suite-tapsmith",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "tapsmith": "latest"
+  }
+}

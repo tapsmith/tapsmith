@@ -1,0 +1,12 @@
+appId: dev.tapsmith.bench
+---
+- launchApp:
+    permissions:
+      all: unset
+- tapOn:
+    id: open-s7
+- tapOn:
+    id: request-location
+# "Allow While Using App" on iOS, "While using the app" on Android.
+- tapOn: "(Allow While Using App|While using the app)"
+- assertVisible: "Location: granted"

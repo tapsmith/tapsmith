@@ -1,0 +1,8 @@
+appId: dev.tapsmith.bench
+---
+- launchApp
+- tapOn:
+    id: open-r4
+- tapOn:
+    id: continue
+- assertVisible: "Continued"

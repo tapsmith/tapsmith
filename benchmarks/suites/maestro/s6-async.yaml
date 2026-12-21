@@ -1,0 +1,8 @@
+appId: dev.tapsmith.bench
+---
+- launchApp
+- tapOn:
+    id: open-s6
+- tapOn:
+    id: load
+- assertVisible: "Loaded 42 items"

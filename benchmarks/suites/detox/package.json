@@ -1,0 +1,12 @@
+{
+  "name": "bench-suite-detox",
+  "private": true,
+  "devDependencies": {
+    "detox": "^20.51.4",
+    "jest": "^30.5.2"
+  },
+  "allowScripts": {
+    "detox@20.51.4": true,
+    "dtrace-provider": false
+  }
+}
