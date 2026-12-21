@@ -5,7 +5,7 @@
   --sl-font-mono: var(--font-jetbrains-mono);
 
   --sl-color-accent-low: #fef6f3;
-  /* #b8562a before PILOT-1667: 4.1:1 on inline-code and tinted backgrounds */
+  /* Was #b8562a: 4.1:1 on inline-code and tinted backgrounds, under the 4.5:1 minimum */
   --sl-color-accent: #a84c22;
   --sl-color-accent-high: #6e3520;
 

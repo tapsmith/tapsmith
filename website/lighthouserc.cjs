@@ -7,6 +7,15 @@
 // that Lighthouse no longer has fails the run ("auditRan"), so an upgrade that
 // renames one can't silently drop a check.
 
+// Lighthouse CI loads its config with require(), so this file is CommonJS.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { existsSync } = require('node:fs')
+
+// Without a build, every page 404s and Lighthouse reports only that it could not load it.
+if (!existsSync(`${__dirname}/dist/index.html`)) {
+  throw new Error('No built site in website/dist: run `npm run build` before `npm run lighthouse`.')
+}
+
 // Pages to audit. Each has its own byte budgets below, so a page added to the
 // site later is not held to another page's numbers.
 const PAGES = {
