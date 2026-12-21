@@ -4,8 +4,10 @@
 // the element picks the smallest one that covers the player at the device's
 // pixel ratio. It measures once the whole page is parsed (DOMContentLoaded):
 // earlier, a player in a grid can be measured before its siblings exist, at a
-// width it won't have. Without JavaScript there is no poster: the player shows
-// its first frame if it preloads one (preload="metadata"), else stays empty.
+// width it won't have. Without JavaScript a <noscript> copy of the player (and a
+// <noscript> rule hiding the scripted one) carries a native `poster` at one
+// middle-sized rendition, so the preview survives even with preload="none" and
+// visitors with JavaScript download only the poster that fits their player.
 import type { HTMLAttributes } from 'astro/types'
 import type { ImageMetadata } from 'astro'
 import { getImage } from 'astro:assets'
@@ -26,8 +28,17 @@ const candidates = await Promise.all(
     src: (await getImage({ src: poster, width, format: 'webp' })).src,
   })),
 )
+// The no-JavaScript poster: the smallest rendition of at least 960 px (else the largest).
+const fallback = candidates.find((c) => c.width >= 960) ?? candidates[candidates.length - 1]
 ---
 
+<noscript
+  ><style>
+    video[data-poster-srcset] {
+      display: none;
+    }
+  </style></noscript
+>
 <video {...attrs} data-poster-srcset={JSON.stringify(candidates)}></video>
 <script is:inline>
   ;(function (video) {
@@ -50,3 +61,4 @@ const candidates = await Promise.all(
     }
   })(document.currentScript.previousElementSibling)
 </script>
+<noscript><video {...attrs} poster={fallback.src}></video></noscript>
