@@ -2902,13 +2902,19 @@ const githubMark =
       /* ─── Redesigned results ─── */
       :root {
         --bm-pass: #1f7a3d;
+        --bm-pass-bg: #e8f5ec;
         --bm-fail: #a32b2b;
+        --bm-fail-bg: #fbeaea;
         --bm-partial: #8a6200;
+        --bm-partial-bg: #fdf3d8;
       }
       [data-theme='dark'] {
         --bm-pass: #7fd69a;
+        --bm-pass-bg: #1d3325;
         --bm-fail: #f19a9a;
+        --bm-fail-bg: #3a2222;
         --bm-partial: #e9c46a;
+        --bm-partial-bg: #3a3120;
       }
 
       /* Scorecard */
@@ -3182,35 +3188,39 @@ const githubMark =
         font-weight: 600;
         color: var(--tp-ink-2);
       }
-      /* A stress result is plain text: a pass in the body colour, failures in amber (some runs) or
-         red (every run), each with a mark so colour is never the only signal. */
       .bm-pill {
         display: inline-flex;
-        align-items: baseline;
+        align-items: center;
         gap: 5px;
-        font-size: 13.5px;
+        padding: 3px 10px;
+        border-radius: var(--tp-radius-pill);
+        font-size: 12.5px;
+        font-weight: 600;
         white-space: nowrap;
         font-variant-numeric: tabular-nums;
       }
       .bm-pill-pass {
-        color: var(--tp-ink-2);
-      }
-      .bm-pill-pass > span:first-child {
-        color: var(--tp-ink-4);
+        background: var(--bm-pass-bg);
+        color: var(--bm-pass);
       }
       .bm-pill-fail {
+        background: var(--bm-fail-bg);
         color: var(--bm-fail);
-        font-weight: 600;
       }
       .bm-pill-partial {
+        background: var(--bm-partial-bg);
         color: var(--bm-partial);
-        font-weight: 600;
       }
       .bm-pill-na {
+        border: 1px dashed var(--tp-border-3);
         color: var(--tp-ink-3);
+        font-weight: 500;
       }
       .bm-pill[title] {
         cursor: help;
+      }
+      .bm-legend .bm-pill {
+        padding: 1px 7px;
       }
 
       /* Lists in Limits and Method */
