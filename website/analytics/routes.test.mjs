@@ -30,7 +30,9 @@ describe('_routes.json', () => {
       recursive: true,
       withFileTypes: true,
     })
-      .filter((entry) => entry.isFile() && entry.name !== '_routes.json')
+      .filter(
+        (entry) => entry.isFile() && entry.name !== '_routes.json' && entry.name !== '_headers',
+      )
       .map((entry) =>
         relative(
           fileURLToPath(new URL('../public/', import.meta.url)),
@@ -53,6 +55,13 @@ describe('_routes.json', () => {
     ]) {
       assert.equal(runsFunction(path), false, path)
     }
+  })
+
+  it('marks the production pages.dev host noindex for files the redirect cannot reach', () => {
+    const headers = readFileSync(new URL('../public/_headers', import.meta.url), 'utf8')
+    assert.match(headers, /^https:\/\/tapsmith\.pages\.dev\/\*\n\s+X-Robots-Tag: noindex$/m)
+    // A host-less rule would noindex tapsmith.dev itself.
+    assert.doesNotMatch(headers, /^\/[^\n]*$/m)
   })
 
   it('runs the function for HTML pages', () => {
