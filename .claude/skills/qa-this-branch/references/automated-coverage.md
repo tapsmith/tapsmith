@@ -17,7 +17,7 @@ nothing.** So:
   PR).
 - **PR open** → CI runs on each push to it. Check it covers *HEAD* (below).
 
-## CI on PRs (`.github/workflows/ci.yml`, 9 parallel jobs, path-filtered)
+## CI on PRs (`.github/workflows/ci.yml`, 9 parallel jobs, path-filtered, plus 2 ungated)
 
 Workflows change — skim `ci.yml` at HEAD if the branch touches `.github/`.
 
@@ -38,6 +38,8 @@ missing a path), not a cell to hand-run.
 | **Test App** | typecheck, lint, format:check, knip | `test-app/` static checks |
 | **React Native hooks** | typecheck, lint, `npm test`, build | `packages/tapsmith-react-native` checks |
 | **Web Tests** | builds the SDK, then `web-tests` typecheck + both Playwright projects | `npm test` in `web-tests/` |
+| **Changed paths** (ungated) | `dorny/paths-filter`: which of the jobs above this PR starts | nothing to hand-run |
+| **CI path filters** (ungated) | `e2e/utils/__tests__/ci-paths.test.mjs`: the E2E `paths` lists match `e2e/utils/ci-paths.mjs`, and every tracked file is classified | the same test, also in TypeScript's E2E helper tests |
 
 Also on PRs, path-filtered: **iOS Agent** (`ios.yml`, on `ios-agent/**`,
 `tapsmith-core/src/ios/**`, `agent_comms.rs`) — a simulator build of the agent.

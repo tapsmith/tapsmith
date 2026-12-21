@@ -59,7 +59,8 @@ either app. Details in `web-tests/CLAUDE.md`.
 ## CI
 
 GitHub Actions runs 9 parallel jobs: `proto-lint`, `typescript`, `rust`, `rust-macos`, `android`,
-`website`, `test-app`, `react-native`, `ui-web`. See `.github/workflows/ci.yml`.
+`website`, `test-app`, `react-native`, `ui-web`, plus `changes` and `path-filters` (below). See
+`.github/workflows/ci.yml`.
 
 **A PR runs only the workflows and jobs its changed paths can affect.** `ci.yml`'s `changes` job
 (dorny/paths-filter) gates each job on a filter listing what that job builds, tests or reads; pushes
