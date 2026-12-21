@@ -82,8 +82,10 @@ module.exports = {
             'resource-summary:third-party:count': ['error', { maxNumericValue: 0, ...median }],
 
             // Timing: these fail the job too. They vary between runs on shared
-            // runners, which the median of 3 runs smooths; if one proves flaky,
-            // loosen its threshold in a PR rather than going back to a warning.
+            // runners, which the median of 3 runs smooths. If one proves flaky, first
+            // ask whether the page has crept close to the limit and fix the page;
+            // loosen a threshold only when the variance is the runner's, and never by
+            // going back to a warning.
             'categories:performance': ['error', { minScore: 0.9, ...median }],
             'first-contentful-paint': ['error', { maxNumericValue: 1800, ...median }],
             'largest-contentful-paint': ['error', { maxNumericValue: 2500, ...median }],
