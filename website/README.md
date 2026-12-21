@@ -42,7 +42,7 @@ The pages show when each tool's column was last verified, and against which rele
 2. Open every `source` for that tool in `COMPARISON_ROWS` and every link in its `.mdx` page, and re-check each mark, note and sentence against it. Fix or remove what no longer holds; a changed mark changes the homepage table too.
 3. Set `verified` to the day you finished. Only bump it after re-checking the whole column.
 
-`npm test` (`scripts/comparison.test.mjs`) checks that every row has a mark, a note and a source for each tool, and that the pages' titles and descriptions stay in range. `npm run build` ends with `scripts/check-site-links.mjs`, which checks every link to the compare pages and `/benchmarks/` (the links validator only knows the docs pages).
+`npm test` (`scripts/comparison.test.mjs`) checks that every row has a mark, a note and a source for each tool, and that the pages' titles and descriptions stay in range. `npm run build` ends with `scripts/check-site-links.mjs`, which checks every link to the compare pages and `/benchmarks/`, and every link on them and on the homepage (the links validator only knows the docs pages).
 
 ## Deployment
 

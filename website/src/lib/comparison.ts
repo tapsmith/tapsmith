@@ -82,8 +82,8 @@ const E2E_VERIFIED = '2026-11-30'
 
 interface Note {
   text: string
-  /** The primary source the note is checked against. */
-  source: string
+  /** The primary sources the note is checked against; every claim in it is on one of them. */
+  sources: string[]
 }
 
 export interface ComparisonRow {
@@ -115,15 +115,15 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
     notes: {
       appium: {
         text: 'The WebDriver protocol, with clients in Java, Python, Ruby, C# and JavaScript (WebdriverIO, a community client).',
-        source: 'https://appium.io/docs/en/latest/ecosystem/clients/',
+        sources: ['https://appium.io/docs/en/latest/ecosystem/clients/'],
       },
       maestro: {
         text: 'Flows are YAML files; JavaScript runs through runScript and evalScript.',
-        source: 'https://docs.maestro.dev/maestro-flows/javascript/javascript-overview',
+        sources: ['https://docs.maestro.dev/maestro-flows/javascript/javascript-overview'],
       },
       detox: {
         text: 'JavaScript or TypeScript on Jest, with its own element(by.id(…)) matchers and expect().',
-        source: 'https://github.com/wix/Detox/blob/master/docs/api/expect.md',
+        sources: ['https://github.com/wix/Detox/blob/master/docs/api/expect.md'],
       },
     },
   },
@@ -139,15 +139,15 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
     notes: {
       appium: {
         text: 'Tests are code in a general-purpose language.',
-        source: 'https://appium.io/docs/en/latest/ecosystem/clients/',
+        sources: ['https://appium.io/docs/en/latest/ecosystem/clients/'],
       },
       maestro: {
         text: 'runFlow, repeat and conditions reuse steps; anything else is JavaScript.',
-        source: 'https://docs.maestro.dev/maestro-flows/flow-control-and-logic/nested-flows',
+        sources: ['https://docs.maestro.dev/maestro-flows/flow-control-and-logic/nested-flows'],
       },
       detox: {
         text: 'Tests are JavaScript on Jest, so helpers and loops are ordinary code.',
-        source: 'https://github.com/wix/Detox/blob/master/docs/config/testRunner.mdx',
+        sources: ['https://github.com/wix/Detox/blob/master/docs/config/testRunner.mdx'],
       },
     },
   },
@@ -163,15 +163,15 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
     notes: {
       appium: {
         text: 'XCUITest and UiAutomator2 drivers, plus drivers for macOS, Windows, tvOS and browsers.',
-        source: 'https://appium.io/docs/en/latest/ecosystem/drivers/',
+        sources: ['https://appium.io/docs/en/latest/ecosystem/drivers/'],
       },
       maestro: {
         text: 'Android, iOS and web from one flow syntax.',
-        source: 'https://docs.maestro.dev/get-started/supported-platform',
+        sources: ['https://docs.maestro.dev/get-started/supported-platform'],
       },
       detox: {
         text: 'iOS simulators and Android emulators and devices.',
-        source: 'https://github.com/wix/Detox/blob/master/docs/config/devices.mdx',
+        sources: ['https://github.com/wix/Detox/blob/master/docs/config/devices.mdx'],
       },
     },
   },
@@ -187,15 +187,15 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
     notes: {
       appium: {
         text: 'The XCUITest driver runs on real devices with a provisioning profile.',
-        source: 'https://appium.github.io/appium-xcuitest-driver/latest/',
+        sources: ['https://appium.github.io/appium-xcuitest-driver/latest/'],
       },
       maestro: {
         text: 'Its README says physical iOS devices are not yet supported (Android devices are).',
-        source: 'https://github.com/mobile-dev-inc/maestro',
+        sources: ['https://github.com/mobile-dev-inc/maestro'],
       },
       detox: {
         text: 'No device type for real iPhones; the request is open as issue #95.',
-        source: 'https://github.com/wix/Detox/issues/95',
+        sources: ['https://github.com/wix/Detox/issues/95'],
       },
     },
   },
@@ -213,15 +213,15 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
     notes: {
       appium: {
         text: 'A server, plus a driver installed for each platform (appium driver install …).',
-        source: 'https://appium.io/docs/en/latest/quickstart/install/',
+        sources: ['https://appium.io/docs/en/latest/quickstart/install/'],
       },
       maestro: {
         text: 'One CLI from an install script or Homebrew. It needs Java 17 or newer.',
-        source: 'https://docs.maestro.dev/maestro-cli/how-to-install-maestro-cli',
+        sources: ['https://docs.maestro.dev/maestro-cli/how-to-install-maestro-cli'],
       },
       detox: {
         text: 'An npm package, plus Gradle changes, a DetoxTest class and a test APK on Android, and applesimutils on iOS.',
-        source: 'https://github.com/wix/Detox/blob/master/docs/introduction/project-setup.mdx',
+        sources: ['https://github.com/wix/Detox/blob/master/docs/introduction/project-setup.mdx'],
       },
     },
   },
@@ -236,16 +236,19 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
     marks: { appium: 'P', maestro: 'Y', detox: 'Y', e2e: 'Y' },
     notes: {
       appium: {
-        text: 'WebdriverIO waits for an element before acting, but its clickability check does not work in a native app.',
-        source: 'https://webdriver.io/docs/api/element/isClickable/',
+        text: 'WebdriverIO waits for an element before acting, but its clickability check works only in browsers and webviews, not native screens.',
+        sources: [
+          'https://webdriver.io/docs/autowait',
+          'https://webdriver.io/docs/api/element/isClickable/',
+        ],
       },
       maestro: {
-        text: 'Waits for the screen to settle and retries element lookups.',
-        source: 'https://docs.maestro.dev/get-started/what-is-maestro',
+        text: 'Handles flakiness and UI settling, and waits for network content and animations to load.',
+        sources: ['https://docs.maestro.dev/get-started/what-is-maestro'],
       },
       detox: {
         text: 'Synchronizes with the app: waits for network, timers, animations and the React Native threads to go idle.',
-        source: 'https://github.com/wix/Detox/blob/master/docs/articles/how-detox-works.md',
+        sources: ['https://github.com/wix/Detox/blob/master/docs/articles/how-detox-works.md'],
       },
     },
   },
@@ -261,15 +264,15 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
     notes: {
       appium: {
         text: 'expect-webdriverio matchers retry until a timeout; most are web-oriented.',
-        source: 'https://webdriver.io/docs/api/expect-webdriverio/',
+        sources: ['https://webdriver.io/docs/api/expect-webdriverio/'],
       },
       maestro: {
-        text: 'assertVisible, assertNotVisible and assertTrue, which poll the screen.',
-        source: 'https://docs.maestro.dev/maestro-flows/flow-control-and-logic/wait-commands',
+        text: 'assertVisible and assertNotVisible poll the screen until they pass or time out.',
+        sources: ['https://docs.maestro.dev/maestro-flows/flow-control-and-logic/wait-commands'],
       },
       detox: {
         text: 'Nine matchers; waiting for a state uses waitFor(…).withTimeout().',
-        source: 'https://github.com/wix/Detox/blob/master/docs/api/expect.md',
+        sources: ['https://github.com/wix/Detox/blob/master/docs/api/expect.md'],
       },
     },
   },
@@ -287,15 +290,21 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
     notes: {
       appium: {
         text: 'WebdriverIO’s mock() needs WebDriver BiDi (browsers); for native apps, a third-party plugin covers Android only.',
-        source: 'https://webdriver.io/docs/devtools/limitations',
+        sources: [
+          'https://webdriver.io/docs/api/browser/mock',
+          'https://github.com/AppiumTestDistribution/appium-interceptor-plugin',
+        ],
       },
       maestro: {
         text: 'No network mocking in the current docs; the changelog deprecates the earlier mocking feature.',
-        source: 'https://github.com/mobile-dev-inc/maestro/blob/main/CHANGELOG.md',
+        sources: ['https://github.com/mobile-dev-inc/maestro/blob/main/CHANGELOG.md'],
       },
       detox: {
         text: 'Mocks are swapped in at bundle time through Metro; setURLBlacklist only affects synchronization.',
-        source: 'https://github.com/wix/Detox/blob/master/docs/guide/mocking.md',
+        sources: [
+          'https://github.com/wix/Detox/blob/master/docs/guide/mocking.md',
+          'https://github.com/wix/Detox/blob/master/docs/api/device.md',
+        ],
       },
     },
   },
@@ -313,15 +322,15 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
     notes: {
       appium: {
         text: 'pushFile and pullFile move files to and from the device; restoring a signed-in app is up to you.',
-        source: 'https://appium.io/docs/en/latest/reference/api/appium/',
+        sources: ['https://appium.io/docs/en/latest/reference/api/appium/'],
       },
       maestro: {
         text: 'clearState and clearKeychain reset the app; there is no command to save or restore its state.',
-        source: 'https://docs.maestro.dev/reference/commands-available/clearstate',
+        sources: ['https://docs.maestro.dev/reference/commands-available/clearstate'],
       },
       detox: {
         text: 'launchApp({ delete: true }) and resetAppState() reset the app; nothing saves or restores it.',
-        source: 'https://github.com/wix/Detox/blob/master/docs/api/device.md',
+        sources: ['https://github.com/wix/Detox/blob/master/docs/api/device.md'],
       },
     },
   },
@@ -335,20 +344,24 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
       text: 'Every action with a screenshot, the view hierarchy and the network calls, on one timeline.',
       href: '/guides/trace-viewer/',
     },
-    marks: { appium: 'P', maestro: 'N', detox: 'P', e2e: 'P' },
+    marks: { appium: 'P', maestro: 'P', detox: 'P', e2e: 'P' },
     notes: {
       appium: {
-        text: 'WebdriverIO DevTools records per-step screenshots and the element tree; native network capture needs the Android-only plugin.',
-        source: 'https://webdriver.io/docs/devtools/wdio/trace-mode',
+        text: 'WebdriverIO DevTools records each step’s screenshot, a screencast and, in native apps, the element tree; its network tab covers browsers.',
+        sources: ['https://webdriver.io/docs/devtools/wdio'],
       },
       maestro: {
-        text: 'A JUnit or HTML report, logs, the screen hierarchy and the failing step’s screenshot; no network calls.',
-        source:
+        text: 'With --analyze, a screenshot before every step and a recording of the whole test, plus an HTML report that lists the steps; no network calls.',
+        sources: [
           'https://docs.maestro.dev/maestro-flows/workspace-management/test-reports-and-artifacts',
+        ],
       },
       detox: {
         text: 'Screenshots, videos, logs and the iOS view hierarchy, plus a trace file for Perfetto.',
-        source: 'https://github.com/wix/Detox/blob/master/docs/config/artifacts.mdx',
+        sources: [
+          'https://github.com/wix/Detox/blob/master/docs/config/artifacts.mdx',
+          'https://github.com/wix/Detox/blob/master/docs/api/logger.mdx',
+        ],
       },
     },
   },
@@ -365,15 +378,15 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
     notes: {
       appium: {
         text: 'WebdriverIO has --shard=x/y; its docs describe no report merge.',
-        source: 'https://webdriver.io/docs/sharding',
+        sources: ['https://webdriver.io/docs/sharding'],
       },
       maestro: {
         text: '--shard-split and --shard-all spread flows over the devices connected to one machine.',
-        source: 'https://docs.maestro.dev/maestro-cli/maestro-cli-commands-and-options',
+        sources: ['https://docs.maestro.dev/maestro-cli/maestro-cli-commands-and-options'],
       },
       detox: {
         text: 'Parallel workers through Jest’s --maxWorkers; its docs describe no sharding or merge.',
-        source: 'https://github.com/wix/Detox/blob/master/docs/guide/parallel-test-execution.md',
+        sources: ['https://github.com/wix/Detox/blob/master/docs/guide/parallel-test-execution.md'],
       },
     },
   },
@@ -390,15 +403,15 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
     notes: {
       appium: {
         text: 'WebdriverIO multiremote runs two sessions in one test, which the test coordinates itself.',
-        source: 'https://webdriver.io/docs/multiremote/',
+        sources: ['https://webdriver.io/docs/multiremote/'],
       },
       maestro: {
         text: 'Not supported; the request (#2957) was closed with a reply that it isn’t planned.',
-        source: 'https://github.com/mobile-dev-inc/maestro/issues/2957',
+        sources: ['https://github.com/mobile-dev-inc/maestro/issues/2957'],
       },
       detox: {
         text: 'Not supported; the request (#393) is still open.',
-        source: 'https://github.com/wix/Detox/issues/393',
+        sources: ['https://github.com/wix/Detox/issues/393'],
       },
     },
   },
@@ -411,19 +424,22 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
       text: 'A browser UI with the test tree, a live device mirror and a locator picker.',
       href: '/guides/ui-mode/',
     },
-    marks: { appium: 'N', maestro: 'Y', detox: 'N', e2e: 'N' },
+    marks: { appium: 'P', maestro: 'Y', detox: 'N', e2e: 'N' },
     notes: {
       appium: {
-        text: 'Appium Inspector inspects a live screen, but does not run tests.',
-        source: 'https://appium.io/docs/en/latest/ecosystem/tools/',
+        text: 'WebdriverIO DevTools has a live dashboard that reruns a single test; Appium Inspector inspects a live screen but does not run tests.',
+        sources: [
+          'https://webdriver.io/docs/devtools/wdio',
+          'https://appium.io/docs/en/latest/ecosystem/tools/',
+        ],
       },
       maestro: {
-        text: 'Maestro Studio, a free desktop app for writing, running and debugging flows.',
-        source: 'https://docs.maestro.dev/maestro-studio/maestro-studio-overview',
+        text: 'Maestro Studio, a desktop app for writing, running and debugging flows.',
+        sources: ['https://docs.maestro.dev/maestro-studio/maestro-studio-overview'],
       },
       detox: {
         text: 'Runs from the command line.',
-        source: 'https://github.com/wix/Detox/blob/master/docs/cli/test.md',
+        sources: ['https://github.com/wix/Detox/blob/master/docs/cli/test.md'],
       },
     },
   },
@@ -440,15 +456,15 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
     notes: {
       appium: {
         text: 'The official appium-mcp drives sessions and generates tests; it does not run suites or read traces.',
-        source: 'https://github.com/appium/appium-mcp',
+        sources: ['https://github.com/appium/appium-mcp'],
       },
       maestro: {
         text: 'maestro mcp ships in the CLI: inspect the screen, take screenshots and run flows.',
-        source: 'https://docs.maestro.dev/get-started/maestro-mcp',
+        sources: ['https://docs.maestro.dev/get-started/maestro-mcp'],
       },
       detox: {
         text: 'No first-party MCP server in the Detox repository.',
-        source: 'https://github.com/wix/Detox',
+        sources: ['https://github.com/wix/Detox'],
       },
     },
   },
@@ -465,15 +481,15 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
     notes: {
       appium: {
         text: 'Not part of Appium or WebdriverIO.',
-        source: 'https://appium.io/docs/en/latest/ecosystem/plugins/',
+        sources: ['https://appium.io/docs/en/latest/ecosystem/plugins/'],
       },
       maestro: {
-        text: 'assertWithAI and extractTextWithAI, marked experimental; they need a (free) Maestro Cloud account.',
-        source: 'https://docs.maestro.dev/maestro-flows/workspace-management/ai-test-analysis',
+        text: 'assertWithAI and assertNoDefectsWithAI, marked experimental; they need a (free) Maestro Cloud account.',
+        sources: ['https://docs.maestro.dev/maestro-flows/workspace-management/ai-test-analysis'],
       },
       detox: {
         text: 'Pilot runs steps written in plain language with an LLM you supply; its docs mark it work in progress.',
-        source: 'https://github.com/wix/Detox/blob/master/docs/api/pilot.md',
+        sources: ['https://github.com/wix/Detox/blob/master/docs/api/pilot.md'],
       },
     },
   },

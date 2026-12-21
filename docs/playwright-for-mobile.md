@@ -1,6 +1,6 @@
 # Playwright for Mobile Apps
 
-Playwright tests web pages in browsers. It doesn't drive native iOS and Android apps: its [experimental Android support](https://playwright.dev/docs/api/class-android) covers Chrome for Android and Android WebView, not native screens. Tapsmith brings Playwright's way of testing to native apps. It has the same test runner shape, the same locators and auto-waiting, the same web-first assertions, network routes, a trace viewer and UI mode, all running against real emulators, simulators and phones.
+Playwright tests web pages in browsers. Its [experimental Android support](https://playwright.dev/docs/api/class-android) automates Chrome for Android and Android WebView, and its [`AndroidDevice`](https://playwright.dev/docs/api/class-androiddevice) class can tap, fill and swipe native widgets by selector, but native screens get no locators or web-first assertions. Tapsmith brings Playwright's way of testing to native apps. It has the same test runner shape, the same locators and auto-waiting, the same web-first assertions, network routes, a trace viewer and UI mode, all running against real emulators, simulators and phones.
 
 This page is for people who already know Playwright. It maps each Playwright concept to its Tapsmith equivalent and lists what works differently on a phone. If you haven't installed Tapsmith yet, start with [Getting started](getting-started.md).
 
@@ -72,7 +72,7 @@ The differences are the ones a phone makes: the fixture is `device` rather than 
 
 **Workers are devices.** A worker in Playwright is a process with a browser; in Tapsmith it also holds a device. `workers: 4` means four emulators or simulators, which Tapsmith can launch for you, and each project can target its own device or platform.
 
-**Some test runner APIs aren't there yet.** `test.step()`, `test.fixme()`, `test.fail()`, `test.slow()`, `test.info()`, `expect.extend()` and a few others throw a clear error naming the alternative, such as `device.tracing.group()` for `test.step()`. [Playwright APIs not supported yet](api-reference.md#playwright-apis-not-supported-yet) has the list.
+**Some test runner APIs aren't there yet.** `test.step()`, `test.fixme()`, `test.fail()`, `test.slow()`, `test.info()`, `expect.extend()` and a few others throw a clear error, most of them naming an alternative, such as `device.tracing.group()` for `test.step()`. [Playwright APIs not supported yet](api-reference.md#playwright-apis-not-supported-yet) has the list.
 
 **There is no browser to configure.** There are no viewports, user agents or browser channels. The device is the emulator, simulator or phone the project names, and the app is the build you point the config at.
 

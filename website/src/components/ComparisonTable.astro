@@ -50,14 +50,32 @@ const SPOKEN: Record<Mark, string> = { Y: 'Yes.', P: 'Partly.', N: 'No.' }
                   {SYMBOL[mark]}
                 </span>
                 <span class="sr-only">{SPOKEN[mark]}</span> {note.text}{' '}
-                <a
-                  href={note.source}
-                  class="tp-cmp-source"
-                  rel="noopener"
-                  aria-label={`${profile.name} source: ${row.feature}`}
-                >
-                  Source
-                </a>
+                {note.sources.length === 1 ? (
+                  <a
+                    href={note.sources[0]}
+                    class="tp-cmp-source"
+                    rel="noopener"
+                    aria-label={`${profile.name} source: ${row.feature}`}
+                  >
+                    Source
+                  </a>
+                ) : (
+                  <span class="tp-cmp-source">
+                    Sources{' '}
+                    {note.sources.map((source, i) => (
+                      <>
+                        {i > 0 && ' · '}
+                        <a
+                          href={source}
+                          rel="noopener"
+                          aria-label={`${profile.name} source ${i + 1}: ${row.feature}`}
+                        >
+                          {i + 1}
+                        </a>
+                      </>
+                    ))}
+                  </span>
+                )}
               </td>
             </tr>
           )

@@ -71,16 +71,9 @@ test("adds a product to the cart", async ({ device }) => {
   await device.getByRole("button", { name: "Add to cart" }).tap();
   await expect(device.getByTestId("cart-count")).toHaveText("1");
 });
-
-test("signs in", async ({ device }) => {
-  await device.getByLabel("Email").type("ada@example.com");
-  await device.getByLabel("Password").type("correct-horse");
-  await device.getByRole("button", { name: "Sign in" }).tap();
-  await expect(device.getByText("Welcome, Ada")).toBeVisible();
-});
 ```
 
-Run it with `npx tapsmith test`. There are no sleeps and no waits: each action waits for its element, a tap also waits until the element is enabled and not covered by the keyboard or a sheet, and each `expect()` retries until it passes. [Writing tests](writing-tests.md) covers test structure, screen objects and fixtures.
+Run it with `npx tapsmith test`. There are no sleeps and no waits: each action waits for its element, a tap also waits until the element is enabled and not covered by the keyboard or a sheet, and each `expect()` retries until it passes. The app is reset before the file runs, so the cart starts empty; tests added to the same file share the app after that, until you reset before each test (step 5). [Writing tests](writing-tests.md) covers test structure, screen objects and fixtures.
 
 If you've used Playwright for the web, this API will look familiar: [Playwright for mobile apps](playwright-for-mobile.md) maps one to the other.
 

@@ -24,7 +24,8 @@ describe('comparison data', () => {
         const ok =
           ['Y', 'P', 'N'].includes(row.marks[tool]) &&
           note?.text.length > 0 &&
-          note.source.startsWith('https://')
+          note.sources.length > 0 &&
+          note.sources.every((source) => source.startsWith('https://'))
         return ok ? [] : [`${row.feature}: ${tool}`]
       }),
     )
