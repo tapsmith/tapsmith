@@ -5,12 +5,12 @@ import { resolve } from 'node:path'
 
 export default defineConfig({
   plugins: [prefresh(), viteSingleFile()],
-  esbuild: {
-    jsxFactory: 'h',
-    jsxFragment: 'Fragment',
-    jsxInject: `import { h, Fragment } from 'preact'`,
+  // Vite 8 transforms with Oxc, not esbuild: the automatic runtime from
+  // preact/jsx-runtime, matching tsconfig.apps.json.
+  oxc: {
+    jsx: { runtime: 'automatic', importSource: 'preact' },
   },
-  root: resolve(__dirname, 'src/ui-mode'),
+  root: resolve(import.meta.dirname, 'src/ui-mode'),
   server: {
     port: 5174,
     strictPort: true,
@@ -23,13 +23,13 @@ export default defineConfig({
     origin: 'http://localhost:5174',
   },
   build: {
-    outDir: resolve(__dirname, 'dist/ui-mode'),
+    outDir: resolve(import.meta.dirname, 'dist/ui-mode'),
     emptyOutDir: false,
     // Inline assets (e.g. the brand logo PNGs) as base64 so the output stays a single HTML file.
     // 10MB is far above our brand assets while guarding against accidentally inlining huge files.
     assetsInlineLimit: 10_000_000,
-    rollupOptions: {
-      input: resolve(__dirname, 'src/ui-mode/index.html'),
+    rolldownOptions: {
+      input: resolve(import.meta.dirname, 'src/ui-mode/index.html'),
     },
   },
 })
