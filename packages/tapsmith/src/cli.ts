@@ -3617,3 +3617,4 @@ main().catch(async (err) => {
   console.error((err as Error)?.stack ?? err);
   process.exit(1);
 });
+// throwaway PILOT-1674 path-filter proof
