@@ -5,20 +5,20 @@ import { resolve } from 'node:path'
 
 export default defineConfig({
   plugins: [prefresh(), viteSingleFile()],
-  esbuild: {
-    jsxFactory: 'h',
-    jsxFragment: 'Fragment',
-    jsxInject: `import { h, Fragment } from 'preact'`,
+  // Vite 8 transforms with Oxc, not esbuild: the automatic runtime from
+  // preact/jsx-runtime, matching tsconfig.apps.json.
+  oxc: {
+    jsx: { runtime: 'automatic', importSource: 'preact' },
   },
-  root: resolve(__dirname, 'src/trace-viewer'),
+  root: resolve(import.meta.dirname, 'src/trace-viewer'),
   build: {
-    outDir: resolve(__dirname, 'dist/trace-viewer'),
+    outDir: resolve(import.meta.dirname, 'dist/trace-viewer'),
     emptyOutDir: false,
     // Inline assets (e.g. the brand logo PNGs) as base64 so the output stays a single HTML file.
     // 10MB is far above our brand assets while guarding against accidentally inlining huge files.
     assetsInlineLimit: 10_000_000,
-    rollupOptions: {
-      input: resolve(__dirname, 'src/trace-viewer/index.html'),
+    rolldownOptions: {
+      input: resolve(import.meta.dirname, 'src/trace-viewer/index.html'),
     },
   },
 })

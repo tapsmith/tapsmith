@@ -1,0 +1,54 @@
+---
+// The frame of a /compare/tapsmith-vs-<tool>/ page: a Starlight docs page (sidebar, search,
+// theme) with a search title, a description and TechArticle JSON-LD dated by the tool's last
+// verification (src/lib/comparison.ts).
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro'
+import { TOOLS, type ComparedTool } from '../lib/comparison'
+
+interface Props {
+  tool: ComparedTool
+  /** The H1 and sidebar label. */
+  title: string
+  /** The search result title, without the " | Tapsmith" suffix. */
+  seoTitle: string
+  description: string
+  /** The body's headings, for the "On this page" list. */
+  headings: { depth: number; text: string; slug: string }[]
+}
+
+const { tool, title, seoTitle, description, headings } = Astro.props
+const SITE_URL = 'https://tapsmith.dev'
+const url = new URL(Astro.url.pathname, SITE_URL).href
+const profile = TOOLS[tool]
+
+const jsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'TechArticle',
+  headline: title,
+  description,
+  url,
+  dateModified: profile.verified,
+  author: { '@type': 'Organization', name: 'Tapsmith', url: SITE_URL },
+  publisher: { '@type': 'Organization', name: 'Tapsmith', url: SITE_URL },
+  about: [
+    { '@type': 'SoftwareApplication', name: 'Tapsmith', url: SITE_URL },
+    { '@type': 'SoftwareApplication', name: profile.name },
+  ],
+}
+// JSON in a <script> must not contain "</script>".
+const jsonLdText = JSON.stringify(jsonLd).replace(/</g, '\\u003c')
+---
+
+<StarlightPage
+  headings={headings}
+  frontmatter={{
+    title,
+    description,
+    head: [
+      { tag: 'title', content: `${seoTitle} | Tapsmith` },
+      { tag: 'script', attrs: { type: 'application/ld+json' }, content: jsonLdText },
+    ],
+  }}
+>
+  <slot />
+</StarlightPage>

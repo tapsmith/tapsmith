@@ -94,7 +94,17 @@ export function changelogDate(repoRoot = REPO_ROOT) {
  * @returns {string[] | undefined}
  */
 export function sourcesFor(pathname, exists = (p) => existsSync(join(REPO_ROOT, p))) {
-  if (pathname === '/') return ['website/src/pages/index.astro']
+  // The homepage's comparison table reads its data from src/lib/comparison.ts.
+  if (pathname === '/') return ['website/src/pages/index.astro', 'website/src/lib/comparison.ts']
+  const compared = /^\/compare\/tapsmith-vs-([a-z]+)\/$/.exec(pathname)
+  if (compared) {
+    return [
+      `website/src/compare/${compared[1]}.mdx`,
+      'website/src/lib/comparison.ts',
+      'website/src/components/ComparisonTable.astro',
+      'website/src/components/ComparePage.astro',
+    ]
+  }
   if (pathname === '/benchmarks/') {
     return [
       'website/src/pages/benchmarks.astro',

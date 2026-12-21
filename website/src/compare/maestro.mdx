@@ -1,0 +1,50 @@
+import ComparisonTable from '../components/ComparisonTable.astro'
+
+Maestro and Tapsmith both run end-to-end tests of iOS and Android apps on emulators and simulators, and both are open source under the Apache 2.0 license. The biggest difference is how you write a test. A Maestro flow is a [YAML file](https://docs.maestro.dev/get-started/what-is-maestro) of steps; a Tapsmith test is TypeScript with a Playwright-style API: locators, auto-waiting, web-first assertions and fixtures.
+
+This page compares the two feature by feature, says where each one fits better, and links the source for every claim about Maestro.
+
+## Feature comparison
+
+<ComparisonTable tool="maestro" />
+
+## Where Maestro is strong
+
+- **Flows anyone can read.** A flow is a list of steps such as `tapOn` and `assertVisible`, which people who don't write code can read and edit. Maestro's docs describe it as [removing the need for deep programming knowledge](https://docs.maestro.dev/get-started/what-is-maestro).
+- **Android, iOS and web from one syntax.** The same flow commands cover native, React Native, Flutter and hybrid apps, and web apps in a browser ([supported platforms](https://docs.maestro.dev/get-started/supported-platform)). Tapsmith tests iOS and Android apps, including their WebViews, but not websites.
+- **A visual editor.** [Maestro Studio](https://docs.maestro.dev/maestro-studio/maestro-studio-overview) is a desktop app for writing, running and debugging flows.
+- **A quick edit loop.** Continuous mode (`maestro test -c`) reruns a flow each time you save it ([Maestro CLI](https://docs.maestro.dev/maestro-cli/readme)).
+- **A hosted option.** If you'd rather not run devices yourself, [Maestro Cloud](https://docs.maestro.dev/maestro-cloud/readme) runs flows in parallel on its infrastructure, which [needs a paid Cloud plan](https://docs.maestro.dev/maestro-flows/workspace-management/ai-test-analysis). Tapsmith runs on emulators, simulators and devices you provide, on your machine or in your own CI.
+- **Windows hosts.** The Maestro CLI [installs on Windows](https://docs.maestro.dev/maestro-cli/how-to-install-maestro-cli) as well as macOS and Linux. Tapsmith runs on macOS and Linux, and iOS testing needs a Mac with either tool.
+
+## Where Tapsmith is different
+
+- **A programming language as the suite grows.** Tapsmith tests are TypeScript functions, so helpers, loops, [screen objects](/writing-tests/#screen-object-pattern) and [fixtures](/writing-tests/#custom-fixtures-with-testextend) are ordinary code with type checking. Maestro reuses steps with [`runFlow`](https://docs.maestro.dev/maestro-flows/flow-control-and-logic/nested-flows) and [JavaScript](https://docs.maestro.dev/maestro-flows/javascript/javascript-overview) for logic YAML can't express.
+- **Network mocking in the test.** [`device.route()`](/guides/network/) fulfils, changes or aborts the app's HTTP and HTTPS requests, with no mock server. On an Android emulator, HTTPS needs a Google APIs or AOSP [system image](/guides/network/#android-emulator-image-requirements). Maestro's current docs have no network mocking, and its [changelog](https://github.com/mobile-dev-inc/maestro/blob/main/CHANGELOG.md) deprecates the earlier mocking feature.
+- **Sign in once.** A setup project signs in and [saves the app's state](/writing-tests/#authentication-patterns); each test file restores it instead of signing in again (or each test, with [`appResetScope: "test"`](/writing-tests/#test-isolation)). Maestro can [clear an app's state](https://docs.maestro.dev/reference/commands-available/clearstate) but not save or restore it.
+- **Traces of every action.** The [trace viewer](/guides/trace-viewer/) shows each step with a screenshot, the view hierarchy and the network calls, on one timeline. Maestro's [`--analyze` run](https://docs.maestro.dev/maestro-flows/workspace-management/test-reports-and-artifacts) keeps a screenshot and the view hierarchy of every step and a recording, but no network calls, and it needs a [Maestro Cloud account](https://docs.maestro.dev/maestro-flows/workspace-management/ai-test-analysis).
+- **Real iPhones and two-device tests.** Tapsmith runs on [physical iOS devices](/platform/ios-physical-devices/) and can drive [two phones from one test](/guides/multi-device/) (a chat, a call). Maestro's [README](https://github.com/mobile-dev-inc/maestro) says physical iOS devices are not yet supported, and a flow drives one device (the [request for more](https://github.com/mobile-dev-inc/maestro/issues/2957) was closed with a reply that it isn't planned).
+
+## Which one to choose
+
+**Maestro is likely the better fit when:**
+
+- the people writing tests don't write code, or you want tests that read as plain steps;
+- you also want to test a website from the same tool;
+- you want a vendor to host the devices;
+- your team works on Windows.
+
+**Tapsmith is likely the better fit when:**
+
+- your team writes TypeScript, or already knows Playwright (see [Playwright for mobile apps](/guides/playwright-for-mobile/));
+- tests need to mock the network, start signed in, or run on two devices at once;
+- you debug CI failures from traces;
+- you test on physical iPhones.
+
+## Speed
+
+We timed Tapsmith, Maestro and other tools on the same app and the same scenarios, on Android and iOS. The [benchmarks](/benchmarks/) page has the results, the method, every suite and the raw data, so you can rerun them.
+
+## Moving from Maestro
+
+The [migration guide](/guides/migrating-from-maestro/) maps Maestro commands to Tapsmith code, ports a flow side by side, and lists what Tapsmith doesn't do yet. You can run both while you move over. For the other tools, see [Tapsmith vs Detox](/compare/tapsmith-vs-detox/) and [Tapsmith vs Appium](/compare/tapsmith-vs-appium/).

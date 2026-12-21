@@ -23,6 +23,7 @@ const problems = seoProblems({
   home: read('index.html'),
   notFound: read('404.html'),
   docsPage: read('guides/locators/index.html'),
+  comparePage: read('compare/tapsmith-vs-maestro/index.html'),
   sitemap: read('sitemap-0.xml'),
   robots: read('robots.txt'),
   fullHistory: hasFullHistory(),

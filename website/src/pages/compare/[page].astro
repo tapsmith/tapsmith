@@ -1,0 +1,34 @@
+---
+// /compare/tapsmith-vs-<tool>/: Tapsmith against one other tool. The body is src/compare/<tool>.mdx,
+// the table, titles and dates src/lib/comparison.ts (the table is shared with the homepage).
+import ComparePage from '../../components/ComparePage.astro'
+import { COMPARE_PAGES, type ComparedTool } from '../../lib/comparison'
+import * as Maestro from '../../compare/maestro.mdx'
+import * as Detox from '../../compare/detox.mdx'
+import * as Appium from '../../compare/appium.mdx'
+
+export function getStaticPaths() {
+  const bodies: Record<ComparedTool, typeof Maestro> = {
+    maestro: Maestro,
+    detox: Detox,
+    appium: Appium,
+  }
+  return (Object.keys(bodies) as ComparedTool[]).map((tool) => ({
+    params: { page: `tapsmith-vs-${tool}` },
+    props: { tool, body: bodies[tool], ...COMPARE_PAGES[tool] },
+  }))
+}
+
+const { tool, body, title, seoTitle, description } = Astro.props
+const Body = body.default
+---
+
+<ComparePage
+  tool={tool}
+  title={title}
+  seoTitle={seoTitle}
+  description={description}
+  headings={body.getHeadings()}
+>
+  <Body />
+</ComparePage>

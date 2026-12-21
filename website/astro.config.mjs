@@ -106,7 +106,9 @@ export default defineConfig({
       ],
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/tapsmith/tapsmith' }],
       plugins: [
-        starlightLinksValidator(),
+        // It knows only the docs pages, so links to the custom pages (the compare pages and
+        // the benchmarks) are left to scripts/check-site-links.mjs, which checks the build.
+        starlightLinksValidator({ exclude: ['/compare/**', '/benchmarks/'] }),
         starlightImageZoom(),
         // /llms.txt, /llms-full.txt and /llms-small.txt. Coding agents read the
         // site before the installed docs, so llms.txt opens with the setup they
@@ -148,6 +150,8 @@ export default defineConfig({
           items: [
             { label: 'Installation & First Test', slug: 'getting-started' },
             { label: 'Writing Tests', slug: 'writing-tests' },
+            { label: 'Playwright for Mobile Apps', slug: 'guides/playwright-for-mobile' },
+            { label: 'Testing React Native Apps', slug: 'guides/react-native-e2e-testing' },
           ],
         },
         {
@@ -174,6 +178,14 @@ export default defineConfig({
             { label: 'From Maestro', slug: 'guides/migrating-from-maestro' },
             { label: 'From Detox', slug: 'guides/migrating-from-detox' },
             { label: 'From Appium', slug: 'guides/migrating-from-appium' },
+          ],
+        },
+        {
+          label: 'Compare',
+          items: [
+            { label: 'Tapsmith vs Maestro', link: '/compare/tapsmith-vs-maestro/' },
+            { label: 'Tapsmith vs Detox', link: '/compare/tapsmith-vs-detox/' },
+            { label: 'Tapsmith vs Appium', link: '/compare/tapsmith-vs-appium/' },
           ],
         },
         {

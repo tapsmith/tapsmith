@@ -171,7 +171,16 @@ describe('lastmodFor and withLastmod', () => {
 
 describe('sourcesFor', () => {
   it('maps the pages that are not synced docs', () => {
-    assert.deepEqual(sourcesFor('/'), ['website/src/pages/index.astro'])
+    assert.deepEqual(sourcesFor('/'), [
+      'website/src/pages/index.astro',
+      'website/src/lib/comparison.ts',
+    ])
+    assert.deepEqual(sourcesFor('/compare/tapsmith-vs-detox/'), [
+      'website/src/compare/detox.mdx',
+      'website/src/lib/comparison.ts',
+      'website/src/components/ComparisonTable.astro',
+      'website/src/components/ComparePage.astro',
+    ])
     assert.ok(sourcesFor('/benchmarks/')?.includes('website/src/pages/benchmarks.astro'))
   })
 
@@ -352,9 +361,14 @@ describe('seoProblems (the built-site check)', () => {
     docsPage:
       '<link rel="canonical" href="https://tapsmith.dev/guides/locators/"/>' +
       ld({ '@type': 'BreadcrumbList' }),
+    comparePage:
+      '<link rel="canonical" href="https://tapsmith.dev/compare/tapsmith-vs-maestro/"/>' +
+      ld({ '@type': 'TechArticle' }) +
+      ld({ '@type': 'BreadcrumbList' }),
     sitemap:
       '<url><loc>https://tapsmith.dev/</loc><lastmod>2026-12-21T12:23:16.000Z</lastmod></url>' +
-      '<url><loc>https://tapsmith.dev/getting-started/</loc><lastmod>2026-12-11T14:10:54.000Z</lastmod></url>',
+      '<url><loc>https://tapsmith.dev/getting-started/</loc><lastmod>2026-12-11T14:10:54.000Z</lastmod></url>' +
+      '<url><loc>https://tapsmith.dev/compare/tapsmith-vs-maestro/</loc><lastmod>2026-12-21T15:00:00.000Z</lastmod></url>',
     robots: 'User-agent: *\nAllow: /\n\nSitemap: https://tapsmith.dev/sitemap-index.xml\n',
     fullHistory: true,
   }
@@ -378,6 +392,15 @@ describe('seoProblems (the built-site check)', () => {
     }
     assert.match(seoProblems({ ...good, docsPage: '<p>x</p>' })[0], /BreadcrumbList/)
     assert.match(seoProblems({ ...good, robots: 'User-agent: *\n' })[0], /Sitemap/)
+    const noArticle = good.comparePage.replace('TechArticle', 'WebPage')
+    assert.match(
+      seoProblems({ ...good, comparePage: noArticle })[0],
+      /compare page has no TechArticle/,
+    )
+    assert.match(
+      seoProblems({ ...good, comparePage: good.comparePage.replace(/<link[^>]*>/, '') })[0],
+      /compare page needs exactly one canonical/,
+    )
   })
 
   it('wants lastmod with full history, and tolerates none in a shallow clone', () => {

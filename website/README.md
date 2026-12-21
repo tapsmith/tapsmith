@@ -57,6 +57,18 @@ Byte budgets are per page (mobile, transfer size). They live in `BUDGETS` in `li
 
 A new page is not audited until it is added to `PAGES` with its own budgets. In CI each report is uploaded to Lighthouse CI's temporary public storage (kept 7 days) and its link printed in the job log; locally they are written to `.lighthouseci/reports/`. To see why an audit fails, open the report and expand that audit.
 
+## Comparison pages
+
+The homepage comparison table and the `/compare/tapsmith-vs-<tool>/` pages (Maestro, Detox, Appium) share one data file, `src/lib/comparison.ts`: a mark and a one-line note per tool for each feature, and the primary source (the tool's own docs, repository, releases or issues) that each note was checked against. Each page's prose is `src/compare/<tool>.mdx`, and every claim it makes about the other tool links its source too. A claim that can't be checked against a primary source is left out.
+
+The pages show when each tool's column was last verified, and against which release; the homepage shows the oldest of those dates. To refresh a tool, every few months or when it ships a major release:
+
+1. Check its latest release and update `version` in `TOOLS`.
+2. Open every `source` for that tool in `COMPARISON_ROWS` and every link in its `.mdx` page, and re-check each mark, note and sentence against it. Fix or remove what no longer holds; a changed mark changes the homepage table too.
+3. Set `verified` to the day you finished. Only bump it after re-checking the whole column.
+
+`npm test` (`scripts/comparison.test.mjs`) checks that every row has a mark, a note and a source for each tool, and that the pages' titles and descriptions stay in range. `npm run build` ends with `scripts/check-site-links.mjs`, which checks every link to the compare pages and `/benchmarks/`, and every link on them and on the homepage (the links validator only knows the docs pages).
+
 ## Deployment
 
 Deployed to Cloudflare Pages by the "Deploy Website" workflow (`deploy-website.yml`). It runs when a release is published (`release.yml` starts it) and when the promo video is published, and can be run by hand from GitHub Actions. A merge to `main` alone does not deploy.

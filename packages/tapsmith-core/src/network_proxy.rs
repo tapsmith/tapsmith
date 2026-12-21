@@ -620,7 +620,7 @@ impl NetworkProxy {
 
         let mut root_store = rustls::RootCertStore::empty();
         root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let mut tls_client_config = ClientConfig::builder()
+        let mut tls_client_config = crate::mitm_ca::client_config_builder()
             .with_root_certificates(root_store.clone())
             .with_no_client_auth();
         // The HTTP/1.1 path re-serializes everything as HTTP/1.1, so make that
@@ -632,7 +632,7 @@ impl NetworkProxy {
         // HTTP/2 pipeline upstream config (PILOT-245): offer h2 first, then
         // http/1.1 so we can detect (and fall back for) an origin that only
         // speaks HTTP/1.1.
-        let mut h2_client_config = ClientConfig::builder()
+        let mut h2_client_config = crate::mitm_ca::client_config_builder()
             .with_root_certificates(root_store)
             .with_no_client_auth();
         h2_client_config.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
@@ -5883,7 +5883,7 @@ mod tests {
             root_store.add(cert.unwrap()).unwrap();
         }
         let client_config = Arc::new(
-            ClientConfig::builder()
+            crate::mitm_ca::client_config_builder()
                 .with_root_certificates(root_store)
                 .with_no_client_auth(),
         );
@@ -6624,7 +6624,7 @@ mod tests {
     fn drain_client_hello(alpn: &[&[u8]], sni: &str) -> Vec<u8> {
         let mut root_store = rustls::RootCertStore::empty();
         root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let mut config = ClientConfig::builder()
+        let mut config = crate::mitm_ca::client_config_builder()
             .with_root_certificates(root_store)
             .with_no_client_auth();
         config.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
@@ -6690,7 +6690,7 @@ mod tests {
         let cert_der = cert.der().clone();
         let key_der: rustls::pki_types::PrivateKeyDer<'static> =
             rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()).into();
-        let mut config = rustls::ServerConfig::builder()
+        let mut config = crate::mitm_ca::server_config_builder()
             .with_no_client_auth()
             .with_single_cert(vec![cert_der.clone()], key_der)
             .unwrap();
@@ -6706,7 +6706,7 @@ mod tests {
     ) -> Arc<ClientConfig> {
         let mut root_store = rustls::RootCertStore::empty();
         root_store.add(cert.clone()).unwrap();
-        let mut config = ClientConfig::builder()
+        let mut config = crate::mitm_ca::client_config_builder()
             .with_root_certificates(root_store)
             .with_no_client_auth();
         config.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
@@ -6735,7 +6735,7 @@ mod tests {
         let mut root_store = rustls::RootCertStore::empty();
         root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         let client_config = Arc::new(
-            ClientConfig::builder()
+            crate::mitm_ca::client_config_builder()
                 .with_root_certificates(root_store)
                 .with_no_client_auth(),
         );
@@ -7570,7 +7570,7 @@ mod tests {
         for cert in rustls_pemfile::certs(&mut reader) {
             root_store.add(cert.unwrap()).unwrap();
         }
-        let mut config = ClientConfig::builder()
+        let mut config = crate::mitm_ca::client_config_builder()
             .with_root_certificates(root_store)
             .with_no_client_auth();
         config.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
@@ -8524,7 +8524,7 @@ mod tests {
         let mut root_store = rustls::RootCertStore::empty();
         root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         let cfg = Arc::new(
-            ClientConfig::builder()
+            crate::mitm_ca::client_config_builder()
                 .with_root_certificates(root_store)
                 .with_no_client_auth(),
         );

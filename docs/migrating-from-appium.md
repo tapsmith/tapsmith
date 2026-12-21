@@ -6,6 +6,8 @@ Appium has clients in many languages. The examples here use [WebdriverIO](https:
 
 > Written against **Appium 3.8**, the **UiAutomator2 driver 8.7** and **XCUITest driver 12.16**, and **WebdriverIO 10**, and their documentation as of October 2026. Check [Appium's docs](https://appium.io/docs/en/latest/) for the versions you run.
 
+Still deciding whether to switch? [Tapsmith vs Appium](https://tapsmith.dev/compare/tapsmith-vs-appium/) compares the two feature by feature, with sources, and says where Appium is the better fit.
+
 ## The big differences
 
 - **No server to run.** Appium is a WebDriver server: you install it and its drivers, start it, and your tests talk to it over HTTP through a client library. Tapsmith is one npm package. Its test runner starts a local daemon for you, which installs an agent on the device: UIAutomator2 on Android and XCUITest on iOS, the same frameworks Appium's main drivers use underneath.
