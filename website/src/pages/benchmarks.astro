@@ -24,8 +24,6 @@ import {
   scenariosOfKind,
   shortName,
   speedRank,
-  suiteMembers,
-  suiteRows,
   timedResults,
   tracingCost,
   type Edge,
@@ -43,9 +41,19 @@ import {
 // fs, not an import, so `astro check` works on a checkout that has not run the
 // sync. astro build runs with the website directory as cwd (npm run build).
 const dataFile = resolve(process.cwd(), 'src', 'data', 'benchmarks.json')
-const summary: Summary | null = existsSync(dataFile)
+const synced: Summary | null = existsSync(dataFile)
   ? JSON.parse(readFileSync(dataFile, 'utf8'))
   : null
+// The suite run (M1) is left out of the page for now: inside its one command Tapsmith clears the
+// app's data before each file while the other tools only relaunch, so the tools don't do the same
+// work. Its results stay in the raw data.
+const summary: Summary | null = synced && {
+  ...synced,
+  scenarios: synced.scenarios.filter((s) => s.kind !== 'suite'),
+  results: synced.results.filter((r) =>
+    synced.scenarios.some((s) => s.id === r.scenario && s.kind !== 'suite'),
+  ),
+}
 
 const SITE_URL = 'https://tapsmith.dev'
 const PAGE_URL = `${SITE_URL}/benchmarks/`
@@ -72,9 +80,6 @@ const scenarioById = new Map<string, Scenario>((summary?.scenarios ?? []).map((s
 const journey = summary?.scenarios.find((s) => s.id === 'J1')
 const speedScenarios: Scenario[] = summary ? scenariosOfKind(summary, 'speed') : []
 const stressScenarios: Scenario[] = summary ? scenariosOfKind(summary, 'reliability') : []
-const suiteScenario: Scenario | undefined = summary
-  ? scenariosOfKind(summary, 'suite')[0]
-  : undefined
 
 // The names for the title and H1: "Maestro, Appium, Detox, e2e and Mobilewright".
 const DEFAULT_COMPETITORS = ['Maestro', 'Appium', 'Detox', 'e2e', 'Mobilewright']
@@ -471,34 +476,6 @@ const stressRowsFor = (card: (typeof stressCards)[number]) =>
   }))
 const stressRows = new Map(stressCards.map((c) => [c.scenario.id, stressRowsFor(c)]))
 
-// Six tests in one run (M1): the one-command time against the same tests run one per command.
-// Fastest first, like the charts; a time from too few passing runs after them, then no time.
-const suiteSortKey = ({ result }: { result: MeasuredResult | UnsupportedResult }) =>
-  result.status !== 'measured' || result.medianMs == null
-    ? Infinity
-    : result.lowPassRate
-      ? 1e12 + result.medianMs
-      : result.medianMs
-const suiteMemberIds =
-  summary && suiteScenario ? suiteMembers(summary, suiteScenario).map((s) => s.id) : []
-const suiteTables =
-  summary && suiteScenario
-    ? platforms
-        .map((platform) => ({
-          platform,
-          rows: suiteRows(summary, platform, suiteScenario)
-            .sort((a, b) => suiteSortKey(a) - suiteSortKey(b))
-            .map((row) => ({
-              ...row,
-              note:
-                row.result.status === 'unsupported'
-                  ? unsupportedNote(row.result)
-                  : failureNote(row.result),
-            })),
-        }))
-        .filter((t) => t.rows.length > 0)
-    : []
-
 // A card's notes, in number order, ready for <BenchmarkNotes>.
 type NoteRef = { id: string; n: number } | null | undefined
 function cardNotes(refs: NoteRef[]): BenchmarkNote[] {
@@ -537,12 +514,11 @@ const lowIn = (results: (MeasuredResult | UnsupportedResult | undefined)[]) =>
 const speedRuns = summary ? runsPerScenario(summary, 'speed') : null
 const journeyRuns = summary ? runsPerScenario(summary, 'journey') : null
 const stressRuns = summary ? runsPerScenario(summary, 'reliability') : null
-const suiteRuns = summary ? runsPerScenario(summary, 'suite') : null
 // Without results, Method states the harness defaults (benchmarks/run.mjs: --runs 10,
-// --reliability-runs 25, --suite-runs 5); with them, the counts the results were measured with.
+// --reliability-runs 25); with them, the counts the results were measured with.
 const methodRuns = summary
-  ? { speed: speedRuns, journey: journeyRuns, stress: stressRuns, suite: suiteRuns }
-  : { speed: 10, journey: 10, stress: 25, suite: 5 }
+  ? { speed: speedRuns, journey: journeyRuns, stress: stressRuns }
+  : { speed: 10, journey: 10, stress: 25 }
 
 // Tapsmith vs each competitor: where it was faster or tied, where its runs failed, its licence.
 const versus = own
@@ -899,7 +875,6 @@ const githubMark =
               {journey && charts.length > 0 && <a href="#shop-journey">Shop journey</a>}
               {speedCards.length > 0 && <a href="#speed">Speed</a>}
               {stressCards.length > 0 && <a href="#stress">Stress</a>}
-              {suiteTables.length > 0 && <a href="#suite">Six tests in one run</a>}
               {versus.length > 0 && <a href="#versus">Tool by tool</a>}
               <a href="#method">Method</a>
               <a href="#environment">Environment</a>
@@ -1552,105 +1527,6 @@ const githubMark =
       }
 
       {
-        suiteScenario && suiteTables.length > 0 && (
-          <section class="bm-section" id="suite" aria-labelledby="suite-title">
-            <div class="tp-container">
-              <h2 class="tp-h2-medium" id="suite-title">
-                Six tests in one run
-              </h2>
-              {/* prettier-ignore */}
-              <p class="bm-section-desc">
-                Every other number on this page is one test file per command, so each one includes
-                the tool's startup. {suiteScenario.id} runs{' '}
-                {suiteMemberIds.length > 0 ? listJoin(suiteMemberIds) : 'several tests'} with one
-                command, the way a suite usually runs, so startup is paid once{suiteRuns != null && ` (${suiteRuns} timed runs per tool)`}.
-                The harness resets
-                the app once, before the command, and lists {journey?.id ?? 'the journey'} last.{' '}
-                {ownName}, Maestro and Appium keep that order; Detox, e2e and Mobilewright choose
-                their own, so there the journey can run, and sign in, before the other tests.
-              </p>
-              {suiteTables.map((table) => (
-                <div
-                  class="bm-table-wrap"
-                  role="region"
-                  aria-label={`${suiteScenario.title}, ${PLATFORM_NAMES[table.platform]}`}
-                  tabindex="0"
-                >
-                  <table class="bm-table">
-                    <caption>{PLATFORM_NAMES[table.platform]}</caption>
-                    <thead>
-                      <tr>
-                        <th scope="col">Tool</th>
-                        <th scope="col">One command (median)</th>
-                        <th scope="col">One command per test (sum of medians)</th>
-                        <th scope="col">Difference</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {table.rows.map(({ tool, result, separateMs, note }) => (
-                        <tr class:list={{ 'bm-hl': tool.highlight }}>
-                          <th scope="row" class="bm-tool-cell">
-                            {tool.name}
-                          </th>
-                          <td>
-                            {result.status === 'unsupported' ? (
-                              <span class="bm-unsupported">Not supported</span>
-                            ) : result.medianMs == null ? (
-                              <span class="bm-primary bm-fail">No passing run</span>
-                            ) : (
-                              <>
-                                <span class:list={['bm-primary', { 'bm-low': result.lowPassRate }]}>
-                                  {formatSeconds(result.medianMs)}
-                                </span>
-                                {rangeText(result) && (
-                                  <span class="bm-secondary">{rangeText(result)}</span>
-                                )}
-                              </>
-                            )}
-                            {result.status === 'measured' && result.passed < result.runs && (
-                              <span class="bm-secondary bm-warn">
-                                {passCount(result)} passed
-                                {note && (
-                                  <sup>
-                                    <a href={`#${note.id}`} aria-label={`Note ${note.n}`}>
-                                      {note.n}
-                                    </a>
-                                  </sup>
-                                )}
-                              </span>
-                            )}
-                          </td>
-                          <td>{formatSeconds(separateMs)}</td>
-                          <td>
-                            {result.status === 'measured' &&
-                            result.medianMs != null &&
-                            !result.lowPassRate &&
-                            separateMs != null ? (
-                              formatDelta(result.medianMs - separateMs)
-                            ) : (
-                              <span class="bm-muted">—</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              ))}
-              <BenchmarkNotes
-                notes={cardNotes(suiteTables.flatMap((t) => t.rows.map((row) => row.note)))}
-                lowPassRate={lowIn(suiteTables.flatMap((t) => t.rows.map((row) => row.result)))}
-              />
-              <p class="bm-fineprint">
-                The sum adds up each test's median from the tables above, where every test ran in
-                its own command. It is a reference point, not a measurement of its own.
-              </p>
-            </div>
-          </section>
-        )
-      }
-
-      {
         versus.length > 0 && (
           <section class="bm-section" id="versus" aria-labelledby="versus-title">
             <div class="tp-container">
@@ -1796,8 +1672,6 @@ const githubMark =
                         `${methodRuns.speed} timed runs per speed scenario`,
                       methodRuns.journey != null && `${methodRuns.journey} for the journey`,
                       methodRuns.stress != null && `${methodRuns.stress} per stress scenario`,
-                      methodRuns.suite != null &&
-                        `${methodRuns.suite} for ${suiteScenario?.id ?? 'the suite run'}`,
                     ].filter((x): x is string => typeof x === 'string'),
                   ) +
                   '.'
@@ -1833,16 +1707,8 @@ const githubMark =
               tuned setup will all move the numbers, and maybe the gaps between tools.
             </li>
             <li>
-              Most scenarios run one test file per command, so startup is in every number and
-              dominates the short ones.
-              {
-                suiteTables.length > 0 && (
-                  <>
-                    {' '}
-                    <a href="#suite">Six tests in one run</a> shows what a suite pays only once.
-                  </>
-                )
-              }
+              Every scenario runs one test file per command, so startup is in every number and
+              dominates the short ones. In a real suite most tools start once and run many tests.
             </li>
             {
               multiSession && (
