@@ -3,7 +3,7 @@
 // which a Starlight or Astro upgrade could break while the build stays green.
 // Run by scripts/check-seo-build.mjs after `astro build`.
 
-const CANONICAL = /<link\s+rel="canonical"[^>]*>/g
+const CANONICAL = /<link\b[^>]*\brel=["']?canonical["']?[^>]*>/g
 const LD_JSON = /<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g
 
 /** @param {string} html @returns {string[]} the hrefs of every canonical link */
@@ -55,10 +55,15 @@ export function seoProblems({ home, notFound, docsPage, sitemap, robots, fullHis
   if (lastmods.some((date) => Number.isNaN(Date.parse(date)))) {
     problems.push('the sitemap has a <lastmod> that is not a date')
   }
-  if (fullHistory && !/<loc>https:\/\/tapsmith\.dev\/<\/loc><lastmod>/.test(sitemap)) {
-    problems.push(
-      'the sitemap has no <lastmod> for / although git history is complete (is the sitemap integration wired in, and does the checkout fetch full history?)',
-    )
+  if (fullHistory) {
+    // The homepage is dated from its own file, a docs page from the doc it is synced from.
+    for (const path of ['/', '/getting-started/']) {
+      if (!sitemap.includes(`<loc>https://tapsmith.dev${path}</loc><lastmod>`)) {
+        problems.push(
+          `the sitemap has no <lastmod> for ${path} although git history is complete (is the sitemap integration wired in, does the checkout fetch full history, does the page's source file still exist?)`,
+        )
+      }
+    }
   }
   return problems
 }

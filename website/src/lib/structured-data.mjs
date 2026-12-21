@@ -81,9 +81,12 @@ function trail(entries) {
     }
     const inner = trail(entry.entries)
     if (inner) {
-      // A group has no page of its own; it links to the first page inside it.
+      // A group has no page of its own; it links to the first page inside it. On that page
+      // itself the crumb would point at the page it is the parent of, so it is left out.
       const first = firstLink(entry.entries)
-      return [{ label: entry.label, href: first?.href ?? '' }, ...inner]
+      const here = inner[inner.length - 1]
+      if (!first || first.href === here.href) return inner
+      return [{ label: entry.label, href: first.href }, ...inner]
     }
   }
   return undefined

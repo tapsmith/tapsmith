@@ -270,12 +270,39 @@ describe('breadcrumbList', () => {
       {
         type: 'group',
         label: 'API',
-        entries: [{ type: 'group', label: 'Nested', entries: [link('Deep', '/deep/', true)] }],
+        entries: [
+          link('Intro', '/intro/'),
+          {
+            type: 'group',
+            label: 'Nested',
+            entries: [link('Shallow', '/shallow/'), link('Deep', '/deep/', true)],
+          },
+        ],
       },
     ])
     assert.deepEqual(
       deep.itemListElement.map((i) => i.name),
       ['Home', 'API', 'Nested', 'Deep'],
+    )
+  })
+
+  it('leaves out the group crumb on the first page of its group, which it would point at itself', () => {
+    const first = breadcrumbList([
+      {
+        type: 'group',
+        label: 'Guides',
+        entries: [
+          link('Locators', '/guides/locators/', true),
+          link('Watch Mode', '/guides/watch-mode/'),
+        ],
+      },
+    ])
+    assert.deepEqual(
+      first.itemListElement.map((i) => [i.name, i.item]),
+      [
+        ['Home', 'https://tapsmith.dev/'],
+        ['Locators', undefined],
+      ],
     )
   })
 
@@ -304,7 +331,8 @@ describe('seoProblems (the built-site check)', () => {
       '<link rel="canonical" href="https://tapsmith.dev/guides/locators/"/>' +
       ld({ '@type': 'BreadcrumbList' }),
     sitemap:
-      '<url><loc>https://tapsmith.dev/</loc><lastmod>2026-12-21T12:23:16.000Z</lastmod></url>',
+      '<url><loc>https://tapsmith.dev/</loc><lastmod>2026-12-21T12:23:16.000Z</lastmod></url>' +
+      '<url><loc>https://tapsmith.dev/getting-started/</loc><lastmod>2026-12-11T14:10:54.000Z</lastmod></url>',
     robots: 'User-agent: *\nAllow: /\n\nSitemap: https://tapsmith.dev/sitemap-index.xml\n',
     fullHistory: true,
   }
@@ -322,6 +350,10 @@ describe('seoProblems (the built-site check)', () => {
     )
     assert.ok(seoProblems({ ...good, home: dup }).some((p) => /no Organization/.test(p)))
     assert.match(seoProblems({ ...good, notFound: dup })[0], /404 page/)
+    // attribute order and quoting do not hide a canonical
+    for (const tag of ['<link href="/404/" rel="canonical">', '<link rel=canonical href=/404/>']) {
+      assert.match(seoProblems({ ...good, notFound: tag })[0], /404 page/)
+    }
     assert.match(seoProblems({ ...good, docsPage: '<p>x</p>' })[0], /BreadcrumbList/)
     assert.match(seoProblems({ ...good, robots: 'User-agent: *\n' })[0], /Sitemap/)
   })
@@ -329,6 +361,8 @@ describe('seoProblems (the built-site check)', () => {
   it('wants lastmod with full history, and tolerates none in a shallow clone', () => {
     const undated = { ...good, sitemap: '<url><loc>https://tapsmith.dev/</loc></url>' }
     assert.match(seoProblems(undated)[0], /no <lastmod>/)
+    const noDocs = { ...good, sitemap: good.sitemap.split('<url>').slice(0, 2).join('<url>') }
+    assert.match(seoProblems(noDocs)[0], /getting-started/)
     assert.deepEqual(seoProblems({ ...undated, fullHistory: false }), [])
     assert.match(
       seoProblems({ ...good, sitemap: '<lastmod>not a date</lastmod>' })[0],
