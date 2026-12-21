@@ -39,6 +39,24 @@ pub fn crypto_provider() -> rustls::crypto::CryptoProvider {
     rustls::crypto::ring::default_provider()
 }
 
+/// A `ServerConfig` builder on [`crypto_provider`] with rustls' safe default
+/// protocol versions: what the deprecated `ServerConfig::builder()` gave from
+/// the provider `main` installs, without depending on that process default.
+pub fn server_config_builder() -> rustls::ConfigBuilder<rustls::ServerConfig, rustls::WantsVerifier>
+{
+    rustls::ServerConfig::builder_with_provider(Arc::new(crypto_provider()))
+        .with_safe_default_protocol_versions()
+        .expect("the ring provider supports rustls' default protocol versions")
+}
+
+/// The `ClientConfig` counterpart of [`server_config_builder`].
+pub fn client_config_builder() -> rustls::ConfigBuilder<rustls::ClientConfig, rustls::WantsVerifier>
+{
+    rustls::ClientConfig::builder_with_provider(Arc::new(crypto_provider()))
+        .with_safe_default_protocol_versions()
+        .expect("the ring provider supports rustls' default protocol versions")
+}
+
 /// MITM certificate authority that generates per-host TLS certificates.
 pub struct MitmAuthority {
     /// DER of the CA certificate exactly as persisted in `ca.pem` (the one
@@ -135,7 +153,7 @@ impl MitmAuthority {
         let cert_der = cert.der().clone();
         let key_der = rustls::pki_types::PrivatePkcs8KeyDer::from(host_key.serialize_der()).into();
 
-        let mut config = ServerConfig::builder()
+        let mut config = server_config_builder()
             .with_no_client_auth()
             .with_single_cert(vec![cert_der], key_der)
             .context("Failed to build rustls ServerConfig for host")?;
@@ -353,7 +371,7 @@ mod tests {
         for cert in rustls_pemfile::certs(&mut pem.as_slice()) {
             roots.add(cert.unwrap()).unwrap();
         }
-        let client_config = rustls::ClientConfig::builder()
+        let client_config = client_config_builder()
             .with_root_certificates(roots)
             .with_no_client_auth();
         let server_name = rustls::pki_types::ServerName::try_from(host.to_string()).unwrap();
