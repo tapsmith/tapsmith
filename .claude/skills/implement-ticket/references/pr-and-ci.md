@@ -3,8 +3,9 @@
 Facts about this repo that shape every rule below:
 
 - **CI runs only on PRs** (and pushes to `main`/`release/**`). A pushed branch with no PR
-  gets no CI at all. Every workflow runs on a PR to any base, so a stacked PR that
-  targets the branch below it gets the full pipeline, `E2E iOS` included.
+  gets no CI at all. Every workflow is triggered on a PR to any base, so a stacked PR
+  that targets the branch below it gets the same pipeline as one targeting `main`
+  (filtered by its paths against that base, as below).
 - **Every push cancels the in-flight run** of each workflow (`cancel-in-progress: true`).
   The E2E workflows take tens of minutes; pushing in the middle throws that away.
 - **A PR runs only what its paths can affect.** `ci.yml`'s `changes` job (*Changed
@@ -305,8 +306,7 @@ coordinator launches a fresh worker too: diagnosing a stuck run is the worker's 
 Before the Phase 7 gate passes, merge the base in only when GitHub reports a conflict, or
 when the branch needs something that has since landed on it. After the gate passes, only
 on a conflict (Phase 8). Never merge it just because it moved: every push re-runs every
-workflow on the PR (iOS E2E included unless its `paths` exclude the PR, on the scarce
-macOS runners), and `main`'s own CI tests the combination after the squash-merge.
+workflow and job the PR's paths reach (iOS E2E included, on the scarce macOS runners), and `main`'s own CI tests the combination after the squash-merge.
 
 ```bash
 gh pr view <n> --json mergeable,mergeStateStatus   # CONFLICTING → merge the base in

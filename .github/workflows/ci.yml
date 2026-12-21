@@ -26,9 +26,10 @@ concurrency:
 # changes start.
 #
 # A job skipped by its `if:` reports as skipped, which GitHub counts as
-# passing, so any of these can become a required status check. If the
-# `changes` job itself fails, the gated jobs are skipped but `changes` stays
-# red, so a broken filter never looks green.
+# passing, so any of these can become a required status check: require
+# `Changed paths` alongside them. If the `changes` job itself fails, the gated
+# jobs are skipped but `changes` stays red, so a broken filter never looks
+# green.
 jobs:
   changes:
     name: Changed paths

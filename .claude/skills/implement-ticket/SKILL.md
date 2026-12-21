@@ -667,7 +667,7 @@ its head** — never a `best-effort`, `ready-stacked` or `blocked` PR, and never
    The head must be the SHA the gate passed on; no "changes requested"; no new
    unresolved thread since the gate (re-run the Phase 6 thread query).
 2. **No conflict with the base.** Do not merge `origin/<base>` in just because it has
-   moved: that push re-runs every workflow on the PR, and `main`'s own CI tests the
+   moved: that push re-runs every workflow and job the PR's paths reach, and `main`'s own CI tests the
    combination after the squash-merge. Only if GitHub reports a conflict
    (`mergeable: CONFLICTING`) merge it in (Keeping up with the base), push, and run the
    gate again on the new head.
