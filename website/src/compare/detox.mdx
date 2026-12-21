@@ -1,0 +1,51 @@
+import ComparisonTable from '../components/ComparisonTable.astro'
+
+Detox and Tapsmith both test React Native apps end to end from JavaScript or TypeScript, with `describe` and `expect`. They work in different ways. Detox is a [gray-box framework](https://github.com/wix/Detox/blob/master/docs/articles/how-detox-works.md): it runs inside the app and waits until the app is idle before each step. Tapsmith drives the app from outside, through the same UIAutomator2 and XCUITest the platforms' own UI tests use, and waits for the element each step needs. It tests any iOS or Android build: React Native, Expo, Flutter or native.
+
+This page compares the two feature by feature, says where each one fits better, and links the source for every claim about Detox.
+
+## Feature comparison
+
+<ComparisonTable tool="detox" />
+
+## Where Detox is strong
+
+- **It knows when the app is busy.** Detox [synchronizes](https://github.com/wix/Detox/blob/master/docs/articles/how-detox-works.md) with network requests, timers, animations, layout and React Native's JavaScript thread, so most tests need no waits at all. Tapsmith can't see inside the app: it waits for elements and retries assertions instead.
+- **Built for React Native.** Detox targets React Native first, and its docs state [full compatibility with the New Architecture](https://github.com/wix/Detox/blob/master/docs/introduction/partials/_getting-started-rn.md) for React Native 0.77 to 0.84.
+- **Jest.** Detox [runs on Jest](https://github.com/wix/Detox/blob/master/docs/config/testRunner.mdx), which many React Native teams already use for unit tests.
+- **Device options on Android.** Besides emulators, Detox runs on attached Android devices and Genymotion cloud devices ([device types](https://github.com/wix/Detox/blob/master/docs/config/devices.mdx)).
+- **Steps in plain language.** [Pilot](https://github.com/wix/Detox/blob/master/docs/api/pilot.md) runs steps written in natural language with an LLM you supply. Its docs mark it work in progress. Tapsmith tests are always code; its AI support is an [MCP server](/guides/mcp-server/) that helps an agent write that code.
+
+## Where Tapsmith is different
+
+- **No native changes to your app.** On Android, Detox needs [Gradle changes, a `DetoxTest` class and a test APK](https://github.com/wix/Detox/blob/master/docs/introduction/project-setup.mdx), and on iOS, [applesimutils](https://github.com/wix/Detox/blob/master/docs/introduction/environment-setup.md). Tapsmith installs and tests the build you already have.
+- **Expo and non-React Native apps.** Detox's docs say its Expo support is [community-driven](https://github.com/wix/Detox/blob/master/docs/introduction/partials/_getting-started-expo.md), and that it [does not support apps without React Native on Android](https://github.com/wix/Detox/blob/master/docs/introduction/partials/_getting-started-other.mdx). Tapsmith tests [Expo builds](/guides/react-native/), including development builds on Metro, the same way it tests any other app.
+- **Screens that never go idle.** A looping animation or a polling request keeps an app busy, which Detox suites work around with [`setURLBlacklist` or by turning synchronization off](https://github.com/wix/Detox/blob/master/docs/api/device.md). Tapsmith doesn't wait for idle, so those screens need nothing special.
+- **Network mocking at run time.** [`device.route()`](/guides/network/) mocks or changes requests from inside the test. In Detox, [mocks](https://github.com/wix/Detox/blob/master/docs/guide/mocking.md) are swapped in when Metro bundles the app.
+- **Fast, isolated tests.** React Native apps that add the [warm reset hooks](/guides/warm-reset/) reset their state in-process in about a second, and a setup project can [sign in once](/writing-tests/#authentication-patterns) for every test.
+- **Debugging and scale.** A [trace viewer](/guides/trace-viewer/) with network calls, [UI mode](/guides/ui-mode/), sharding with merged reports, [two-device tests](/guides/multi-device/) and [physical iPhones](/platform/ios-physical-devices/), which Detox doesn't support yet ([issue #95](https://github.com/wix/Detox/issues/95)).
+
+## Which one to choose
+
+**Detox is likely the better fit when:**
+
+- you test a bare React Native app and want synchronization with its JavaScript thread;
+- your team already runs everything on Jest;
+- you want to try natural-language steps with Pilot.
+
+**Tapsmith is likely the better fit when:**
+
+- you build with Expo, or also test apps without React Native;
+- you'd rather not change your native projects for testing;
+- tests need to mock the network, start signed in, or run on physical iPhones or two devices;
+- your team knows Playwright (see [Playwright for mobile apps](/guides/playwright-for-mobile/)).
+
+New to end-to-end testing in React Native? [Testing React Native and Expo apps](/guides/react-native-e2e-testing/) walks through a first suite with Tapsmith.
+
+## Speed
+
+We timed Tapsmith, Detox and other tools on the same React Native app and the same scenarios, on Android and iOS. The [benchmarks](/benchmarks/) page has the results, the method, every suite and the raw data, so you can rerun them.
+
+## Moving from Detox
+
+The [migration guide](/guides/migrating-from-detox/) maps matchers to locators and synchronization to auto-waiting, ports a test side by side, and lists the Detox APIs Tapsmith doesn't have yet. Both can test the same build while you move over. For the other tools, see [Tapsmith vs Maestro](/compare/tapsmith-vs-maestro/) and [Tapsmith vs Appium](/compare/tapsmith-vs-appium/).

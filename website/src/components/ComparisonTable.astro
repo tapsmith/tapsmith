@@ -1,0 +1,111 @@
+---
+// The feature table on a /compare/tapsmith-vs-<tool>/ page: Tapsmith and one other tool, a note
+// on each cell, and the source each note about the other tool was checked against. The data is
+// the homepage table's (src/lib/comparison.ts).
+import { COMPARISON_ROWS, TOOLS, dayLabel, type ComparedTool, type Mark } from '../lib/comparison'
+
+interface Props {
+  tool: ComparedTool
+}
+
+const { tool } = Astro.props
+const profile = TOOLS[tool]
+
+const SYMBOL: Record<Mark, string> = { Y: '✓', P: '◐', N: '—' }
+const SPOKEN: Record<Mark, string> = { Y: 'Yes.', P: 'Partly.', N: 'No.' }
+---
+
+<div class="tp-cmp-wrap">
+  <table class="tp-cmp">
+    <thead>
+      <tr>
+        <th scope="col">Feature</th>
+        <th scope="col">Tapsmith</th>
+        <th scope="col">{profile.name}</th>
+      </tr>
+    </thead>
+    <tbody>
+      {
+        COMPARISON_ROWS.map((row) => {
+          const mark = row.marks[tool]
+          const note = row.notes[tool]
+          return (
+            <tr>
+              <th scope="row">{row.feature}</th>
+              <td>
+                <span class={`tp-cmp-mark tp-cmp-${row.tapsmith}`} aria-hidden="true">
+                  {SYMBOL[row.tapsmith]}
+                </span>
+                <span class="sr-only">{SPOKEN[row.tapsmith]}</span> {row.tapsmithNote.text}{' '}
+                <a
+                  href={row.tapsmithNote.href}
+                  class="tp-cmp-source"
+                  aria-label={`Tapsmith docs: ${row.feature}`}
+                >
+                  Docs
+                </a>
+              </td>
+              <td>
+                <span class={`tp-cmp-mark tp-cmp-${mark}`} aria-hidden="true">
+                  {SYMBOL[mark]}
+                </span>
+                <span class="sr-only">{SPOKEN[mark]}</span> {note.text}{' '}
+                <a
+                  href={note.source}
+                  class="tp-cmp-source"
+                  rel="noopener"
+                  aria-label={`${profile.name} source: ${row.feature}`}
+                >
+                  Source
+                </a>
+              </td>
+            </tr>
+          )
+        })
+      }
+    </tbody>
+  </table>
+</div>
+<p class="tp-cmp-legend">
+  ✓ supported · ◐ partial or through a plugin · — not available. The {profile.name} column was last verified
+  on {dayLabel(profile.verified)}, against <a href={profile.versionSource}>{profile.version}</a> and its
+  documentation. Each note links the page it was checked against.
+</p>
+
+<style>
+  .tp-cmp-wrap {
+    overflow-x: auto;
+  }
+  .tp-cmp {
+    width: 100%;
+    font-size: var(--sl-text-sm);
+  }
+  .tp-cmp th[scope='row'] {
+    font-weight: 600;
+    min-width: 9rem;
+  }
+  .tp-cmp td {
+    min-width: 14rem;
+  }
+  .tp-cmp-mark {
+    font-weight: 700;
+    margin-inline-end: 0.25rem;
+  }
+  .tp-cmp-Y {
+    color: var(--sl-color-green);
+  }
+  .tp-cmp-P {
+    color: var(--sl-color-orange);
+  }
+  .tp-cmp-N {
+    color: var(--sl-color-gray-3);
+  }
+  .tp-cmp-source {
+    white-space: nowrap;
+    font-size: var(--sl-text-xs);
+  }
+  .tp-cmp-legend {
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+  }
+</style>

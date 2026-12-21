@@ -6,7 +6,7 @@ export default {
     'analytics/*.test.mjs',
   ],
   project: [
-    'src/**/*.{astro,ts,mjs}',
+    'src/**/*.{astro,ts,mjs,mdx}',
     'scripts/**/*.mjs',
     'functions/**/*.ts',
     'analytics/**/*.{ts,mjs}',

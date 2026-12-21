@@ -8,7 +8,7 @@
     "sync": "npm run sync-docs && npm run sync-releases && npm run sync-promo && npm run sync-benchmarks",
     "dev": "npm run sync && astro dev",
     "start": "npm run sync && astro dev",
-    "build": "npm run sync && astro build",
+    "build": "npm run sync && astro build && node scripts/check-site-links.mjs",
     "preview": "astro preview",
     "typecheck": "astro check",
     "lint": "eslint .",
