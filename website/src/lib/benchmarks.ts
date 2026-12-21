@@ -455,3 +455,27 @@ export function suiteRows(summary: Summary, platform: Platform, suite: Scenario)
   }
   return rows
 }
+
+// "18 December 2026"; the input unchanged when it isn't a date.
+export function dayLabel(
+  day: string,
+  parts: 'full' | 'day' | 'dayMonth' | 'monthYear' = 'full',
+): string {
+  const d = new Date(`${day.slice(0, 10)}T00:00:00Z`)
+  if (Number.isNaN(d.getTime())) return day
+  return d.toLocaleDateString('en-GB', {
+    ...(parts !== 'monthYear' ? { day: 'numeric' } : {}),
+    ...(parts !== 'day' ? { month: 'long' } : {}),
+    ...(parts === 'full' || parts === 'monthYear' ? { year: 'numeric' } : {}),
+    timeZone: 'UTC',
+  })
+}
+
+// "12–18 December 2026", "30 November – 2 December 2026" or "18 December 2026".
+export function dayRangeLabel(from: string, to: string): string {
+  if (from.slice(0, 10) === to.slice(0, 10)) return dayLabel(from)
+  const sameYear = from.slice(0, 4) === to.slice(0, 4)
+  const sameMonth = sameYear && from.slice(5, 7) === to.slice(5, 7)
+  if (sameMonth) return `${dayLabel(from, 'day')}–${dayLabel(to)}`
+  return `${dayLabel(from, sameYear ? 'dayMonth' : 'full')} – ${dayLabel(to)}`
+}

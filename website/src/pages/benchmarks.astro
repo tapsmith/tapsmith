@@ -9,6 +9,8 @@ import {
   findResult,
   formatDelta,
   formatPassRate,
+  dayLabel,
+  dayRangeLabel,
   formatSeconds,
   isSafeAssetName,
   isTie,
@@ -86,30 +88,9 @@ const competitorList = listJoin(
 )
 const heading = `Mobile E2E testing benchmarks: ${ownName} vs ${competitorList}`
 
-// "18 December 2026"; the input unchanged when it isn't a date.
-function dayLabel(day: string, parts: 'full' | 'day' | 'dayMonth' | 'monthYear' = 'full'): string {
-  const d = new Date(`${day.slice(0, 10)}T00:00:00Z`)
-  if (Number.isNaN(d.getTime())) return day
-  return d.toLocaleDateString('en-GB', {
-    ...(parts !== 'monthYear' ? { day: 'numeric' } : {}),
-    ...(parts !== 'day' ? { month: 'long' } : {}),
-    ...(parts === 'full' || parts === 'monthYear' ? { year: 'numeric' } : {}),
-    timeZone: 'UTC',
-  })
-}
-
-// "12–18 December 2026", "30 November – 2 December 2026" or "18 December 2026".
 /** The text, ending in a full stop unless it already ends a sentence. */
 function sentence(text: string): string {
   return /[.!?]$/.test(text) ? text : `${text}.`
-}
-
-function dayRangeLabel(from: string, to: string): string {
-  if (from.slice(0, 10) === to.slice(0, 10)) return dayLabel(from)
-  const sameYear = from.slice(0, 4) === to.slice(0, 4)
-  const sameMonth = sameYear && from.slice(5, 7) === to.slice(5, 7)
-  if (sameMonth) return `${dayLabel(from, 'day')}–${dayLabel(to)}`
-  return `${dayLabel(from, sameYear ? 'dayMonth' : 'full')} – ${dayLabel(to)}`
 }
 
 const measured = summary ? measuredBetween(summary) : null
@@ -597,7 +578,16 @@ const ownFastestJourney =
 // Search and social metadata. Keywords come first, so a search result that cuts the title
 // (about 60 characters show) loses only the end of the tool list; the description stays under
 // about 155 characters.
-const title = `Mobile E2E benchmarks: ${ownName} vs ${competitorList}`
+// Search results cut a title at about 60 characters: name the first three tools here, and every
+// tool in the H1 and the description.
+const titleTools =
+  competitors.length > 0 ? competitors.slice(0, 3).map(shortName) : DEFAULT_COMPETITORS.slice(0, 3)
+const title = `Mobile E2E testing benchmarks: ${ownName} vs ${titleTools.join(', ')}`
+// The link preview: the journey chart, drawn at build time (src/pages/benchmarks/og.png.ts).
+const ogImage = summary ? `${SITE_URL}/benchmarks/og.png` : `${SITE_URL}/og-image.jpg`
+const ogImageAlt = summary
+  ? `Shop journey median times for ${ownName} and ${competitorList} on Android and iOS`
+  : `${ownName}: the web testing experience, on mobile`
 const description = summary
   ? `${ownName}, ${competitorList} timed on ${summary.scenarios.length} scenarios, measured ${measuredLabel}, with the method, suites and raw data.`
   : `Speed and reliability benchmarks of ${ownName} against ${competitorList}, coming soon. The method and every suite are on GitHub.`
@@ -665,12 +655,13 @@ const githubMark =
     <meta property="og:site_name" content="Tapsmith" />
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
-    <meta property="og:image" content="https://tapsmith.dev/og-image.jpg" />
+    <meta property="og:image" content={ogImage} />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
-    <meta property="og:image:alt" content="Tapsmith: the web testing experience, on mobile" />
+    <meta property="og:image:alt" content={ogImageAlt} />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:image" content="https://tapsmith.dev/og-image.jpg" />
+    <meta name="twitter:image" content={ogImage} />
+    <meta name="twitter:image:alt" content={ogImageAlt} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     {jsonLd && <script type="application/ld+json" is:inline set:html={jsonLdText} />}
     <link rel="preconnect" href="https://fonts.googleapis.com" />

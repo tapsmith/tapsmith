@@ -1,10 +1,16 @@
 export default {
-  entry: ['src/pages/**/*.astro', 'scripts/*.mjs', 'functions/**/*.ts', 'analytics/*.test.mjs'],
+  entry: [
+    'src/pages/**/*.{astro,ts}',
+    'scripts/*.mjs',
+    'functions/**/*.ts',
+    'analytics/*.test.mjs',
+  ],
   project: [
     'src/**/*.{astro,ts,mjs}',
     'scripts/**/*.mjs',
     'functions/**/*.ts',
     'analytics/**/*.{ts,mjs}',
   ],
-  ignoreDependencies: ['tailwindcss'],
+  // @fontsource/inter: read by file path (require.resolve) for the benchmarks preview image.
+  ignoreDependencies: ['tailwindcss', '@fontsource/inter'],
 }

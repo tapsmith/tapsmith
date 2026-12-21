@@ -41,13 +41,14 @@ describe('_routes.json', () => {
     for (const name of files) assert.equal(runsFunction(`/${name}`), false, name)
   })
 
-  it('skips the function for generated sitemaps, llms.txt and hashed assets', () => {
+  it('skips the function for generated sitemaps, llms.txt, images and hashed assets', () => {
     for (const path of [
       '/sitemap-index.xml',
       '/sitemap-0.xml',
       '/llms.txt',
       '/llms-full.txt',
       '/_astro/index.abc123.css',
+      '/benchmarks/og.png',
       '/pagefind/pagefind.js',
     ]) {
       assert.equal(runsFunction(path), false, path)
