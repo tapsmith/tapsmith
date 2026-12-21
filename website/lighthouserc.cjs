@@ -64,9 +64,10 @@ module.exports = {
         {
           matchingUrlPattern: '.*',
           assertions: {
-            // Deterministic: the same build gives the same answer every run, so these fail the job
+            // Deterministic: the same build gives the same answer every run
             'categories:seo': pass,
             'categories:accessibility': pass,
+            'categories:best-practices': pass,
             'unsized-images': pass,
             'render-blocking-insight': pass,
             'image-delivery-insight': pass,
@@ -80,13 +81,16 @@ module.exports = {
             // Fonts (fonts.googleapis.com, fonts.gstatic.com) from coming back.
             'resource-summary:third-party:count': ['error', { maxNumericValue: 0, ...median }],
 
-            // Timing varies between runs on shared runners, so these only warn.
-            // TODO(PILOT-1667 follow-up): promote CLS and LCP to error once a week or
-            // two of CI logs shows how much they vary.
-            'categories:performance': ['warn', { minScore: 0.9, ...median }],
-            'largest-contentful-paint': ['warn', { maxNumericValue: 2500, ...median }],
-            'cumulative-layout-shift': ['warn', { maxNumericValue: 0.1, ...median }],
-            'total-blocking-time': ['warn', { maxNumericValue: 200, ...median }],
+            // Timing: these fail the job too. They vary between runs on shared
+            // runners, which the median of 3 runs smooths. If one proves flaky, first
+            // ask whether the page has crept close to the limit and fix the page;
+            // loosen a threshold only when the variance is the runner's, and never by
+            // going back to a warning.
+            'categories:performance': ['error', { minScore: 0.9, ...median }],
+            'first-contentful-paint': ['error', { maxNumericValue: 1800, ...median }],
+            'largest-contentful-paint': ['error', { maxNumericValue: 2500, ...median }],
+            'cumulative-layout-shift': ['error', { maxNumericValue: 0.1, ...median }],
+            'total-blocking-time': ['error', { maxNumericValue: 200, ...median }],
           },
         },
         ...Object.entries(PAGES).map(([page, path]) => ({
