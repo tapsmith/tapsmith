@@ -38,8 +38,8 @@ export const TOOLS: Record<ComparedTool, ToolProfile> = {
   detox: {
     id: 'detox',
     name: 'Detox',
-    version: 'Detox 20.51.3',
-    versionSource: 'https://github.com/wix/Detox/releases',
+    version: 'Detox 20.51.4',
+    versionSource: 'https://www.npmjs.com/package/detox',
     verified: '2026-12-21',
   },
   appium: {
@@ -119,7 +119,7 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
       },
       maestro: {
         text: 'Flows are YAML files; JavaScript runs through runScript and evalScript.',
-        sources: ['https://docs.maestro.dev/maestro-flows/javascript/javascript-overview'],
+        sources: ['https://docs.maestro.dev/maestro-flows/javascript/run-and-debug-javascript'],
       },
       detox: {
         text: 'JavaScript or TypeScript on Jest, with its own element(by.id(…)) matchers and expect().',
@@ -143,7 +143,10 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
       },
       maestro: {
         text: 'runFlow, repeat and conditions reuse steps; anything else is JavaScript.',
-        sources: ['https://docs.maestro.dev/maestro-flows/flow-control-and-logic/nested-flows'],
+        sources: [
+          'https://docs.maestro.dev/maestro-flows/flow-control-and-logic/nested-flows',
+          'https://docs.maestro.dev/maestro-flows/flow-control-and-logic/loops',
+        ],
       },
       detox: {
         text: 'Tests are JavaScript on Jest, so helpers and loops are ordinary code.',

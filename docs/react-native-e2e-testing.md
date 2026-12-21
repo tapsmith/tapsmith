@@ -20,6 +20,8 @@ npx expo run:android --variant release
 npx expo run:ios --configuration Release
 ```
 
+The iOS command leaves the app in Xcode's DerivedData folder, a path on your machine only. For a build CI can make the same way, run `npx expo prebuild` and then the `xcodebuild … -derivedDataPath build` command from [Build the app under test](getting-started.md#react-native-and-expo).
+
 A bare React Native project builds with Gradle and `xcodebuild`. [Build the app under test](getting-started.md#react-native-and-expo) has the commands for both kinds of project and both build types, and [React Native and Expo](react-native.md) covers EAS builds, build variants, over-the-air updates and why Expo Go can't be tested.
 
 ## 2. Install Tapsmith
