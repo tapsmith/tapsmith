@@ -1,9 +1,9 @@
 /**
  * Which workflows and CI jobs a pull request's changed files start. GitHub
  * can't share one path list between workflows, so the lists live in the
- * workflow files and this module holds what they must agree on. The
- * `typescript` job's E2E helper tests (`utils/__tests__/ci-paths.test.mjs`)
- * fail when they drift apart, when a tracked file is not classified by any
+ * workflow files and this module holds what they must agree on. Its test
+ * (`utils/__tests__/ci-paths.test.mjs`, run by ci.yml's ungated
+ * `path-filters` job on every pull request) fails when they drift apart, when a tracked file is not classified by any
  * CI job on purpose, or when a typical change starts the wrong jobs.
  *
  *   - The device E2E workflows (`e2e-android.yml`, `e2e-ios.yml`) take every
@@ -88,7 +88,8 @@ export const NO_CI_JOB = [
   // filter takes tools/**/*.md, which cli-docs.test.ts reads.
   "tools/**",
   // Other workflows and repo settings have their own triggers. The typescript
-  // filter takes .github/**/*.md and actionlint.yaml; every filter takes ci.yml.
+  // filter takes .github/**/*.md, actionlint.yaml and the device E2E
+  // workflows (its E2E helper tests read them); every filter takes ci.yml.
   ".github/**",
   // Local developer settings.
   ".githooks/**",

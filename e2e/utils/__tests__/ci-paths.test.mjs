@@ -57,9 +57,17 @@ test("githubPathsInclude follows GitHub's last-match-wins rule", () => {
 
 // ─── ci.yml's changes job ───
 
-test("every ci.yml job but changes is gated on its own filter, and pushes run them all", () => {
+// Jobs that run on every event: the filter itself, and this test, which has to
+// run on changes no filter matches (a new top-level directory).
+const UNGATED = ["changes", "path-filters"]
+
+test("every other ci.yml job is gated on its own filter, and pushes run them all", () => {
   const { jobs } = parse(CI_YAML)
-  const gated = Object.keys(jobs).filter((id) => id !== "changes").sort()
+  for (const id of UNGATED) {
+    assert.equal(jobs[id].if, undefined, `${id}: if`)
+    assert.equal(jobs[id].needs, undefined, `${id}: needs`)
+  }
+  const gated = Object.keys(jobs).filter((id) => !UNGATED.includes(id)).sort()
   assert.deepEqual(gated, ALL_JOBS)
   assert.deepEqual(Object.keys(FILTERS).sort(), ALL_JOBS)
   for (const id of gated) {
@@ -75,6 +83,11 @@ test("every ci.yml job but changes is gated on its own filter, and pushes run th
 
 test("a change to ci.yml itself runs every job", () => {
   assert.deepEqual(started(".github/workflows/ci.yml").ci, ALL_JOBS)
+})
+
+test("the path-filters job runs this test file", () => {
+  const { steps } = parse(CI_YAML).jobs["path-filters"]
+  assert.ok(steps.some((step) => step["working-directory"] === "e2e" && /node --test utils\/__tests__\/ci-paths\.test\.mjs/.test(step.run ?? "")))
 })
 
 test("every tracked file starts a ci.yml job or is listed in NO_CI_JOB", () => {
@@ -170,7 +183,20 @@ test("web-tests, benchmark results and promo changes start only their own jobs",
   assert.deepEqual(started("tools/promo/film/index.html"), { ci: [], e2eAndroid: false, e2eIos: false })
 })
 
-test("a device workflow change runs that workflow only", () => {
-  assert.deepEqual(started(".github/workflows/e2e-android.yml"), { ci: [], e2eAndroid: true, e2eIos: false })
-  assert.deepEqual(started(".github/workflows/e2e-ios.yml"), { ci: [], e2eAndroid: false, e2eIos: true })
+test("a device workflow change runs that workflow and the E2E helper tests that read it", () => {
+  assert.deepEqual(started(".github/workflows/e2e-android.yml"), { ci: ["typescript"], e2eAndroid: true, e2eIos: false })
+  assert.deepEqual(started(".github/workflows/e2e-ios.yml"), { ci: ["typescript"], e2eAndroid: false, e2eIos: true })
+})
+
+test("a shared SDK test fixture runs every job whose tests read it", () => {
+  // Replayed by the Android and iOS agents' unit tests (rust-macos runs the iOS ones).
+  assert.deepEqual(started("packages/tapsmith/src/__tests__/fixtures/label-conformance.json").ci, [
+    "android",
+    "rust",
+    "rust-macos",
+    "typescript",
+    "ui-web",
+  ])
+  // include_str! in packages/tapsmith-core/src/ios/device.rs.
+  assert.ok(started("packages/tapsmith/src/__tests__/fixtures/devicectl-list-devices-xcode27.json").ci.includes("rust"))
 })

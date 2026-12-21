@@ -65,8 +65,9 @@ GitHub Actions runs 9 parallel jobs: `proto-lint`, `typescript`, `rust`, `rust-m
 (dorny/paths-filter) gates each job on a filter listing what that job builds, tests or reads; pushes
 to `main` and `release/**` run every job. The device E2E workflows take `paths` lists that exclude
 docs, the website, tooling and the other platform's files. `e2e/utils/ci-paths.mjs` holds what those
-lists must be, and its test fails when they drift or when a tracked file starts no `ci.yml` job
-without being listed as such on purpose, so a new top-level directory has to be classified. When a
+lists must be, and its test (the ungated `path-filters` job, on every PR) fails when they drift or
+when a tracked file starts no `ci.yml` job without being listed as such on purpose, so a new
+top-level directory has to be classified. When a
 job's inputs change (a test starts reading another directory), update its filter. **Every job and
 workflow that runs must pass**; one that did not start, or reads *skipped*, because the PR's paths
 exclude it is satisfied, and a PR need not wait for it to merge.

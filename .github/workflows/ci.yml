@@ -21,8 +21,9 @@ concurrency:
 # The filters are inclusion lists of what each job builds, tests or reads
 # (the typescript job's tests read docs and sources across the repo). Each
 # names this file, so a change here runs everything. e2e/utils/ci-paths.mjs
-# and its test check that every tracked file is in some filter or listed as
-# starting no job on purpose, and what typical changes start.
+# and its test (the ungated path-filters job) check that every tracked file is
+# in some filter or listed as starting no job on purpose, and what typical
+# changes start.
 #
 # A job skipped by its `if:` reports as skipped, which GitHub counts as
 # passing, so any of these can become a required status check. If the
@@ -74,6 +75,10 @@ jobs:
               - .cursor-plugin/**
               - .github/**/*.md
               - .github/actionlint.yaml
+              # The E2E helper tests check these workflows' paths lists and
+              # step timeouts.
+              - .github/workflows/e2e-android.yml
+              - .github/workflows/e2e-ios.yml
               - tools/**/*.md
               - web-tests/**/*.md
               # cli-docs.test.ts and no-ticket-refs.test.ts read the site's
@@ -81,20 +86,26 @@ jobs:
               - website/*.md
               - website/src/**
               - website/astro.config.mjs
+            # The SDK's test fixtures are shared: the daemon's tests
+            # include_str! the devicectl fixture, and the Android and iOS
+            # agents' unit tests replay the conformance fixtures.
             rust:
               - *ci
               - packages/tapsmith-core/**
               - proto/**
+              - &fixtures packages/tapsmith/src/__tests__/fixtures/**
             rust-macos:
               - *ci
               - packages/tapsmith-core/**
               - proto/**
+              - *fixtures
               # It also runs the iOS agent's host-side unit tests.
               - ios-agent/**
             android:
               - *ci
               - agent/**
               - proto/**
+              - *fixtures
             website:
               - *ci
               - website/**
@@ -114,6 +125,27 @@ jobs:
               - web-tests/**
               - packages/tapsmith/**
               - proto/**
+
+  # Runs on every pull request, ungated, so the filters' own check runs on a
+  # change that matches no filter: a new top-level directory, or a device
+  # workflow whose paths list drifted from e2e/utils/ci-paths.mjs.
+  path-filters:
+    name: CI path filters
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - name: Check the path filters
+        working-directory: e2e
+        run: |
+          npm ci
+          node --test utils/__tests__/ci-paths.test.mjs
 
   proto-lint:
     name: Proto Lint
