@@ -9,7 +9,7 @@ import {
   hasFullHistory,
   lastCommitDate,
   lastmodFor,
-  latestReleaseDate,
+  changelogDate,
   sourcesFor,
   withLastmod,
 } from '../src/lib/lastmod.mjs'
@@ -87,7 +87,6 @@ describe('lastCommitDate', () => {
     execFileSync('git', ['clone', '-q', '--depth', '1', `file://${repo}`, shallow])
     assert.equal(hasFullHistory(shallow), false)
     assert.equal(lastCommitDate(['docs/b.md'], shallow), undefined)
-    assert.equal(latestReleaseDate(shallow), undefined)
     assert.equal(lastmodFor('https://tapsmith.dev/guides/b/', shallow), undefined)
     assert.equal(hasFullHistory(repo), true)
   })
@@ -100,22 +99,37 @@ describe('lastCommitDate', () => {
   })
 })
 
-describe('latestReleaseDate', () => {
-  it('is the newest v* tag, ignoring other tags', () => {
-    assert.equal(latestReleaseDate(makeRepo()), '2026-03-06T00:00:00.000Z')
+describe('changelogDate', () => {
+  const page = (body) => {
+    const root = mkdtempSync(join(scratch, 'changelog-'))
+    const dir = join(root, 'website', 'src', 'content', 'docs')
+    mkdirSync(dir, { recursive: true })
+    if (body !== undefined) writeFileSync(join(dir, 'changelog.md'), body)
+    return root
+  }
+
+  it('is the newest release date on the page, as a UTC midnight', () => {
+    const root = page(
+      '## v0.10.0\n\n_Released December 21, 2026_\n\n## v0.9.2\n\n_Released December 8, 2026_\n\n## v0.9.0\n\n_Released March 3, 2026_\n',
+    )
+    assert.equal(changelogDate(root), '2026-12-21T00:00:00.000Z')
   })
 
-  it('is undefined with no release tags', () => {
-    const root = mkdtempSync(join(scratch, 'untagged-'))
-    git(root, ['init', '-q', '-b', 'main'], '2026-01-01T00:00:00Z')
-    writeFileSync(join(root, 'f'), 'x')
-    git(root, ['add', '.'], '2026-01-01T00:00:00Z')
-    git(
-      root,
-      ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'm'],
-      '2026-01-01T00:00:00Z',
+  it('does not depend on the order of the releases', () => {
+    const root = page('_Released March 3, 2026_\n\n_Released November 30, 2026_\n')
+    assert.equal(changelogDate(root), '2026-11-30T00:00:00.000Z')
+  })
+
+  it('is undefined for the placeholder page, and when there is no page', () => {
+    assert.equal(
+      changelogDate(page('Release notes will appear here once the first version is published.\n')),
+      undefined,
     )
-    assert.equal(latestReleaseDate(root), undefined)
+    assert.equal(changelogDate(page()), undefined)
+  })
+
+  it('ignores a date in release notes that is not a release heading', () => {
+    assert.equal(changelogDate(page('Shipped on _Released June 1, 2020_ in text\n')), undefined)
   })
 })
 
@@ -127,7 +141,10 @@ describe('lastmodFor and withLastmod', () => {
     assert.equal(lastmodFor('https://tapsmith.dev/b/', repo), '2026-01-10T10:00:00.000Z')
   })
 
-  it('dates the changelog from the newest release', () => {
+  it('dates the changelog from the releases it lists', () => {
+    const dir = join(repo, 'website', 'src', 'content', 'docs')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'changelog.md'), '_Released March 6, 2026_\n')
     assert.equal(lastmodFor('https://tapsmith.dev/changelog/', repo), '2026-03-06T00:00:00.000Z')
   })
 

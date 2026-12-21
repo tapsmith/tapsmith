@@ -9,7 +9,15 @@ import { hasFullHistory } from '../src/lib/lastmod.mjs'
 import { seoProblems } from '../src/lib/seo-build-checks.mjs'
 
 const dist = resolve(import.meta.dirname, '..', 'dist')
-const read = (path) => readFileSync(join(dist, path), 'utf-8')
+const read = (path) => {
+  try {
+    return readFileSync(join(dist, path), 'utf-8')
+  } catch (err) {
+    if (err.code !== 'ENOENT') throw err
+    console.error(`SEO check failed: ${path} is missing from dist/ (run \`npm run build\` first)`)
+    process.exit(1)
+  }
+}
 
 const problems = seoProblems({
   home: read('index.html'),

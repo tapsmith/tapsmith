@@ -7,7 +7,7 @@
 // The workflows that build the site fetch full history for this reason.
 
 import { execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const REPO_ROOT = resolve(import.meta.dirname, '..', '..', '..')
@@ -58,22 +58,28 @@ export function lastCommitDate(paths, repoRoot = REPO_ROOT) {
 }
 
 /**
- * The date of the newest release tag (`v1.2.3`), which is when the changelog last changed.
+ * The date of the newest release the changelog page shows. The page is generated at build
+ * time from the published GitHub Releases (scripts/sync-releases.mjs), each headed
+ * `_Released December 21, 2026_`, so its newest such date is when its content last changed,
+ * and the placeholder page, which lists none, has no date. Not from git: a tag exists before
+ * its release is published, and the page says the release date.
  * @param {string} [repoRoot]
  */
-export function latestReleaseDate(repoRoot = REPO_ROOT) {
-  if (!hasFullHistory(repoRoot)) return undefined
-  const line = git(
-    [
-      'for-each-ref',
-      '--sort=-creatordate',
-      '--count=1',
-      '--format=%(creatordate:iso-strict)',
-      'refs/tags/v[0-9]*',
-    ],
-    repoRoot,
-  )
-  return toIso(line)
+export function changelogDate(repoRoot = REPO_ROOT) {
+  let page
+  try {
+    page = readFileSync(
+      join(repoRoot, 'website', 'src', 'content', 'docs', 'changelog.md'),
+      'utf-8',
+    )
+  } catch {
+    return undefined
+  }
+  const times = [...page.matchAll(/^_Released ([A-Z][a-z]+ \d{1,2}, \d{4})_$/gm)]
+    // Dates are rendered in UTC; Date.parse reads this form in local time, so pin it.
+    .map((m) => Date.parse(`${m[1]} UTC`))
+    .filter((time) => !Number.isNaN(time))
+  return times.length > 0 ? new Date(Math.max(...times)).toISOString() : undefined
 }
 
 /**
@@ -92,6 +98,7 @@ export function sourcesFor(pathname, exists = (p) => existsSync(join(REPO_ROOT, 
     return [
       'website/src/pages/benchmarks.astro',
       'website/src/lib/benchmarks.ts',
+      'website/src/components/BenchmarkNotes.astro',
       'benchmarks/results',
     ]
   }
@@ -113,7 +120,7 @@ export function sourcesFor(pathname, exists = (p) => existsSync(join(REPO_ROOT, 
  */
 export function lastmodFor(url, repoRoot = REPO_ROOT) {
   const { pathname } = new URL(url)
-  if (pathname === '/changelog/') return latestReleaseDate(repoRoot)
+  if (pathname === '/changelog/') return changelogDate(repoRoot)
   const sources = sourcesFor(pathname, (p) => existsSync(join(repoRoot, p)))
   return sources && lastCommitDate(sources, repoRoot)
 }
