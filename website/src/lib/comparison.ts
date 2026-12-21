@@ -329,7 +329,10 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
       },
       maestro: {
         text: 'clearState and clearKeychain reset the app; there is no command to save or restore its state.',
-        sources: ['https://docs.maestro.dev/reference/commands-available/clearstate'],
+        sources: [
+          'https://docs.maestro.dev/reference/commands-available/clearstate',
+          'https://docs.maestro.dev/reference/commands-available/clearkeychain',
+        ],
       },
       detox: {
         text: 'launchApp({ delete: true }) and resetAppState() reset the app; nothing saves or restores it.',
@@ -354,9 +357,10 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
         sources: ['https://webdriver.io/docs/devtools/wdio'],
       },
       maestro: {
-        text: 'With --analyze, a screenshot before every step and a recording of the whole test, plus an HTML report that lists the steps; no network calls.',
+        text: 'With --analyze (an AI feature that needs a free Maestro Cloud account), a screenshot and the view hierarchy for every step and a recording of the whole test, plus an HTML report that lists the steps; no network calls.',
         sources: [
           'https://docs.maestro.dev/maestro-flows/workspace-management/test-reports-and-artifacts',
+          'https://docs.maestro.dev/maestro-flows/workspace-management/ai-test-analysis',
         ],
       },
       detox: {
@@ -480,11 +484,11 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
       text: 'Tests are deterministic code; the AI support is the MCP server, which writes that code.',
       href: '/guides/agents/',
     },
-    marks: { appium: 'N', maestro: 'P', detox: 'Y', e2e: 'Y' },
+    marks: { appium: 'P', maestro: 'P', detox: 'Y', e2e: 'Y' },
     notes: {
       appium: {
-        text: 'Not part of Appium or WebdriverIO.',
-        sources: ['https://appium.io/docs/en/latest/ecosystem/plugins/'],
+        text: 'WebdriverIO’s AI service runs a plain-language step with a model you supply, caches the commands and heals failing steps; in native apps it doesn’t check the step’s effects.',
+        sources: ['https://webdriver.io/docs/ai-steps', 'https://webdriver.io/docs/ai-service'],
       },
       maestro: {
         text: 'assertWithAI and assertNoDefectsWithAI, marked experimental; they need a (free) Maestro Cloud account.',
