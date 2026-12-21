@@ -593,8 +593,10 @@ Work these until both are clean (`references/pr-and-ci.md` has the commands). Wh
 what is left is a wait, that is a hand-off point (*Context hand-off*):
 
 - **CI** — every check on the PR's **head SHA** green, including `E2E Android`, not just
-  the required DCO check. `E2E iOS` reads *skipped* while the PR is a draft; it runs
-  once Phase 7 marks the PR ready. A red job: read the failed log, decide
+  the required DCO check. A PR starts only the jobs and workflows its paths can affect
+  (CLAUDE.md *CI*): a `ci.yml` job skipped by the `changes` job, or an E2E workflow that
+  never started, is satisfied, not missing. `E2E iOS` reads *skipped* while the PR is a
+  draft; it runs once Phase 7 marks the PR ready. A red job: read the failed log, decide
   branch-caused vs flake vs infra, and act (fix test-first; re-run failed jobs once for a
   flake with evidence; never paper over).
 - **Review threads** — from humans, and from whatever review bot the repo has installed
@@ -622,9 +624,11 @@ checklist with evidence:
       `git diff <its clean-round SHA>..HEAD` is a recorded trivial skip or a conflict-free
       merge of `<base>` (for a ticket that is trivial throughout, the recorded skip stands
       in for the loop). `max-rounds` never passes this item;
-- [ ] every CI check on head is green, the `CI` and `E2E Android` workflows actually ran
-      on head (zero checks is not green), and no job is green only because a step is
-      advisory;
+- [ ] every CI check on head is green, the `CI` workflow actually ran on head (zero
+      checks is not green; its `Changed paths` job always runs), `E2E Android` ran on head
+      unless the PR touches none of its `paths` (no `E2E Android` run for head at all; say
+      so in the PR), a `ci.yml` job reads *skipped* only because the `changes` job's
+      filter excluded it, and no job is green only because a step is advisory;
 - [ ] `E2E iOS` ran on head **after the PR was marked ready** and passed — or never runs
       for this PR because it touches none of the workflow's `paths` (there is no `E2E iOS`
       run for head at all, not even a skipped draft one; say so in the PR);

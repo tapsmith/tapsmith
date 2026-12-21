@@ -177,7 +177,9 @@ in the row.
 
 Status `checking`. Run the cheapest checks that cover the files you touched — package
 typecheck, lint, and unit tests as the project's CLAUDE.md lists them. Never device or e2e
-suites; never the full CI matrix. A failure is fixed in this round. Record the commands and
+suites; never the full CI matrix. A failure is fixed in this round. CI runs only the jobs
+whose path filters the branch's diff matches (CLAUDE.md *CI*), so when a fix reaches a
+path a job reads but its filter does not list, add that path to the filter in the same fix. Record the commands and
 results in the ledger. If `commit` was given, commit now.
 
 ### 5. Close the round

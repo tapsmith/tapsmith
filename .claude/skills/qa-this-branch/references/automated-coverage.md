@@ -17,9 +17,15 @@ nothing.** So:
   PR).
 - **PR open** → CI runs on each push to it. Check it covers *HEAD* (below).
 
-## CI on every PR (`.github/workflows/ci.yml`, 9 parallel jobs)
+## CI on PRs (`.github/workflows/ci.yml`, 9 parallel jobs, path-filtered)
 
 Workflows change — skim `ci.yml` at HEAD if the branch touches `.github/`.
+
+A PR runs only the jobs its paths can affect: the `changes` job (*Changed paths*) holds
+one filter per job, and a job outside its filter reads *skipped*. A skipped job covers
+nothing, but it is not a gap either: its filter says the diff cannot affect it. If you
+think a skipped job's checks do reach the change, that is a finding (the filter is
+missing a path), not a cell to hand-run.
 
 | Job | Runs | So never hand-run |
 |---|---|---|
@@ -36,11 +42,16 @@ Workflows change — skim `ci.yml` at HEAD if the branch touches `.github/`.
 Also on PRs, path-filtered: **iOS Agent** (`ios.yml`, on `ios-agent/**`,
 `tapsmith-core/src/ios/**`, `agent_comms.rs`) — a simulator build of the agent.
 
-## Device E2E on every PR
+## Device E2E on PRs that can reach a device run
+
+`e2e-android.yml` and `e2e-ios.yml` take `paths` lists (`e2e/utils/ci-paths.mjs` holds
+both): a PR touching only docs, the website, tooling, other workflows or the other
+platform's files starts no run of that workflow at all. Then that platform's E2E cells
+are not `pending-ci`: say "outside the workflow's paths".
 
 | Workflow | Coverage |
 |---|---|
-| `e2e-android.yml` | KVM emulator, **5 shards**, `tapsmith.config.android-ci.mjs`, `--workers 1`; shard 1 also runs `verify-trace-archive.mjs`; plus a **Multi-device** job (two emulators, `use.devices` project) |
+| `e2e-android.yml` | KVM emulator, **5 shards**, not on PRs touching only docs, the website, tooling, the iOS agent or iOS-only e2e files, or other workflows (its `paths` list), `tapsmith.config.android-ci.mjs`, `--workers 1`; shard 1 also runs `verify-trace-archive.mjs`; plus a **Multi-device** job (two emulators, `use.devices` project) |
 | `e2e-ios.yml` | macOS simulators, **3 shards**, **not on draft PRs** (it starts when the PR is marked ready) nor on PRs touching only docs, the website, the Android agent, Android-only e2e files, tooling or other workflows (its `paths` lists); `tapsmith.config.ios-ci.mjs`, `--workers 1`; shard 1 runs `verify-trace-archive.mjs`. Its **Multi-device** job runs only on `workflow_dispatch`, and its test step is `continue-on-error` — **no iOS multi-device coverage on a PR** |
 | `e2e-android-hookless.yml` | the hook-less reset path; on PRs only when they touch `app_reset.rs`, `app-reset.ts`, `session-preflight.ts`, `enabled.ts`, `app-reset.hookless.ts`, its config or workflow |
 

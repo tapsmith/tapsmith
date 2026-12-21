@@ -35,8 +35,8 @@ after its own gate (implement-ticket Phase 8); you never merge anything yourself
 
 Each worker builds the SDK, possibly the Rust daemon and an agent, in its own worktree
 (gigabytes each; builds contend for CPU), leases devices for device tests and QA, and
-opens a PR whose CI runs eight device-E2E shards, three of them on macOS runners that are
-the scarce resource (5 concurrent jobs org-wide; iOS E2E waits until the PR leaves draft).
+opens a PR whose CI can run eight device-E2E shards (each E2E workflow runs only when the
+PR's paths can reach it), three of them on macOS runners that are the scarce resource (5 concurrent jobs org-wide; iOS E2E waits until the PR leaves draft).
 Past about three workers, parallel tickets mostly queue behind each other. Raise
 `max-parallel` only for batches that are mostly device-free.
 

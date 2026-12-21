@@ -7,6 +7,11 @@ Facts about this repo that shape every rule below:
   targets the branch below it gets the full pipeline, `E2E iOS` included.
 - **Every push cancels the in-flight run** of each workflow (`cancel-in-progress: true`).
   The E2E workflows take tens of minutes; pushing in the middle throws that away.
+- **A PR runs only what its paths can affect.** `ci.yml`'s `changes` job (*Changed
+  paths*) gates each job on a path filter, so jobs the diff cannot affect read *skipped*;
+  `E2E Android` has no run at all for a PR outside its `paths` (docs, the website, tooling,
+  iOS-only files). Both are satisfied, not missing. A change to `.github/workflows/ci.yml`
+  runs every `ci.yml` job. Pushes to `main` run everything.
 - **`E2E iOS` skips draft PRs** (its checks read *skipped*) and starts when the PR is
   marked ready (`ready_for_review`). It also never runs on a PR that touches only docs,
   the website, the Android agent, Android-only e2e files, tooling or other workflows (the
@@ -96,7 +101,10 @@ recipes below (*Waiting recipes*) — never a bare `gh pr checks --watch`: it al
 review bots' checks, whose status can sit at pending forever.
 
 Judge only runs on the **head SHA** (`gh pr view <n> --json headRefOid`) — older runs are
-history. For any job you rely on that has `continue-on-error` steps, check the step
+history. A `ci.yml` job that reads *skipped* (bucket `skipping`) was excluded by its path
+filter: read the `Changed paths` job's filter step if you need to know why. If
+`Changed paths` itself failed, every gated job reads skipped and the run is red: treat
+it as a red job (usually infra; re-run). For any job you rely on that has `continue-on-error` steps, check the step
 conclusions (qa-this-branch `references/automated-coverage.md` has the command).
 
 **A red job — triage before acting:**
