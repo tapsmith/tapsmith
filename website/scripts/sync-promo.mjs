@@ -60,3 +60,4 @@ try {
   console.warn(`[sync-promo] Could not fetch promo video (${err.message}). Building without it.`)
 }
 writeVersion()
+// throwaway PILOT-1674 path-filter proof
