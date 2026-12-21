@@ -343,18 +343,32 @@ const ratioText = (ratio: number) => `${ratio < 10 ? ratio.toFixed(1) : Math.rou
 
 type CompareBar = {
   tool: Tool
+  /** A tool shown beside the ranking but not in it (Tapsmith with tracing on). */
+  aside: boolean
   result: MeasuredResult | UnsupportedResult
   widthPct: number
   /** 'fastest', 'tie' (within 5% of the fastest), or how many times the fastest median, "2.4×". */
   rel: string | null
+  /** For an aside bar: its median against Tapsmith's own, "+54%". */
+  delta: string | null
   note: { id: string; n: number } | null
 }
 
-/** One scenario's bars on one platform, compared tools only, scaled to the slowest of them. */
+// How a chart names a tool: the short name, except for Tapsmith with tracing on, which would
+// otherwise read as a second "Tapsmith".
+const chartName = (tool: Tool) =>
+  tool.id === 'tapsmith-trace' ? 'Tapsmith traced' : shortName(tool)
+
+/**
+ * One scenario's bars on one platform, scaled to the slowest. Compared tools are ranked against the
+ * fastest; Tapsmith with tracing on is drawn too, but only measured against Tapsmith itself.
+ */
 function compareBars(platform: Platform, scenario: Scenario): CompareBar[] {
-  const bars = scenarioBars(summary!, platform, scenario.id).filter(
-    (b) => !NOT_COMPARED.includes(b.tool.id),
-  )
+  const bars = scenarioBars(summary!, platform, scenario.id)
+  const ownMedian = (() => {
+    const r = own ? findResult(summary!, own.id, platform, scenario.id) : undefined
+    return r?.status === 'measured' ? r.medianMs : null
+  })()
   const medians = bars.flatMap((b) =>
     b.result.status === 'measured' && b.result.medianMs != null ? [b.result.medianMs] : [],
   )
@@ -363,17 +377,23 @@ function compareBars(platform: Platform, scenario: Scenario): CompareBar[] {
   const max = Math.max(0, ...medians)
   const min = ranked.length > 0 ? Math.min(...ranked) : 0
   return bars.map(({ tool, result }) => {
+    const aside = NOT_COMPARED.includes(tool.id)
     const median = result.status === 'measured' ? result.medianMs : null
     const widthPct = median != null && max > 0 ? Math.max(2, (median / max) * 100) : 0
     let rel: string | null = null
-    const isRanked = result.status === 'measured' && !result.lowPassRate
+    let delta: string | null = null
+    if (aside && median != null && ownMedian != null) {
+      const pct = Math.round((median / ownMedian - 1) * 100)
+      delta = `${pct < 0 ? '−' : '+'}${Math.abs(pct)}%`
+    }
+    const isRanked = !aside && result.status === 'measured' && !result.lowPassRate
     if (median != null && isRanked && ranked.length > 1) {
       if (median === min) rel = 'fastest'
       else if (isTie(min, median)) rel = 'tie'
       else rel = ratioText(median / min)
     }
     const note = result.status === 'unsupported' ? unsupportedNote(result) : failureNote(result)
-    return { tool, result, widthPct, rel, note }
+    return { tool, aside, result, widthPct, rel, delta, note }
   })
 }
 
@@ -449,7 +469,7 @@ const stressCards = summary
   ? stressScenarios.map((scenario) => ({
       scenario,
       detail: detailOf(scenario),
-      tools: comparedTools.filter((t) =>
+      tools: (summary.tools ?? []).filter((t) =>
         platforms.some((p) => findResult(summary, t.id, p, scenario.id)),
       ),
     }))
@@ -586,6 +606,21 @@ const tracing = summary
   ? platforms.map((p) => tracingCost(summary, p)).filter((t) => t !== null)
   : []
 const tracingTool = summary?.tools.find((t) => t.id === 'tapsmith-trace')
+
+// The lowest and highest tracing overhead over the speed scenarios, for the tracing panel.
+const speedTraceDeltas = speedCards
+  .flatMap((card) =>
+    card.charts.flatMap(({ platform, bars }) =>
+      bars.flatMap((b) => {
+        if (!b.aside || !b.delta) return []
+        const pct = Number(b.delta.replace('−', '-').replace('%', ''))
+        return [{ pct, label: `${PLATFORM_NAMES[platform]} ${card.scenario.id}`, text: b.delta }]
+      }),
+    ),
+  )
+  .sort((a, b) => a.pct - b.pct)
+const traceRange =
+  speedTraceDeltas.length > 1 ? { low: speedTraceDeltas[0], high: speedTraceDeltas.at(-1)! } : null
 
 const anyLowPassRate = (summary?.results ?? []).some(
   (r) => r.status === 'measured' && r.lowPassRate && r.medianMs != null,
@@ -1164,6 +1199,13 @@ const githubMark =
                       </li>
                     ))}
                   </ul>
+                  {traceRange && (
+                    <p>
+                      The cost depends on the work. Across the speed tests it runs from{' '}
+                      {traceRange.low.text} ({traceRange.low.label}) to {traceRange.high.text} (
+                      {traceRange.high.label}); each speed chart shows it as a striped bar.
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -1251,9 +1293,16 @@ const githubMark =
                             {PLATFORM_NAMES[platform]}<span class="bm-sr">, median {scenario.id} time per tool, shorter is better</span>
                           </figcaption>
                           <ol class="bm-bars bm-bars-sm">
-                            {bars.map(({ tool, result, widthPct, rel, note }) => (
-                              <li class:list={['bm-bar-row', { 'bm-hl': tool.highlight }]}>
-                                <span class="bm-bar-label">{shortName(tool)}</span>
+                            {bars.map(({ tool, aside, result, widthPct, rel, delta, note }) => (
+                              <li
+                                class:list={[
+                                  'bm-bar-row',
+                                  { 'bm-hl': tool.highlight, 'bm-bar-aside': aside },
+                                ]}
+                              >
+                                <span class="bm-bar-label" title={aside ? tool.name : undefined}>
+                                  {chartName(tool)}
+                                </span>
                                 {result.status === 'unsupported' ? (
                                   <span class="bm-bar-track bm-bar-empty">
                                     <span title={result.reason}>Not supported</span>
@@ -1307,6 +1356,12 @@ const githubMark =
                                   )}
                                 </span>
                                 <span class="bm-rel">
+                                  {delta && (
+                                    <>
+                                      {delta}
+                                      <span class="bm-sr"> against {ownName} without tracing</span>
+                                    </>
+                                  )}
                                   {rel === 'fastest' && <span class="bm-rel-best">fastest</span>}
                                   {rel === 'tie' && <span class="bm-rel-tie">within 5%</span>}
                                   {rel && rel !== 'fastest' && rel !== 'tie' && (
@@ -1343,6 +1398,8 @@ const githubMark =
                 “2.4×” means 2.4 times the fastest median on that platform; “within 5%” counts as a
                 tie. Hover a bar for the range of runs. A time with a † came from fewer than 80% of
                 the runs, so it isn't ranked.
+                {tracingTool &&
+                  ` The striped bar, “${chartName(tracingTool)}”, is the same ${ownName} build with tracing on; it isn't ranked, and its percentage is against ${ownName} without tracing.`}
               </p>
             </div>
           </section>
@@ -1417,8 +1474,15 @@ const githubMark =
                           <tr>
                             <td />
                             {card.tools.map((tool) => (
-                              <th scope="col" class:list={{ 'bm-hl': tool.highlight }}>
-                                {shortName(tool)}
+                              <th
+                                scope="col"
+                                class:list={{
+                                  'bm-hl': tool.highlight,
+                                  'bm-aside': NOT_COMPARED.includes(tool.id),
+                                }}
+                                title={NOT_COMPARED.includes(tool.id) ? tool.name : undefined}
+                              >
+                                {chartName(tool)}
                               </th>
                             ))}
                           </tr>
@@ -3609,6 +3673,9 @@ const githubMark =
       .bm-pills thead th.bm-hl {
         color: var(--tp-accent);
         font-weight: 600;
+      }
+      .bm-pills thead th.bm-hl.bm-aside {
+        font-weight: 400;
       }
       .bm-pills tbody th {
         width: 5.5em;
