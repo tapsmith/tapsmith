@@ -1747,65 +1747,68 @@ const githubMark =
       </section>
 
       <section class="bm-section" id="questions" aria-labelledby="questions-title">
-        <div class="tp-container bm-qa">
-          <h2 class="tp-h2-medium" id="questions-title">Questions</h2>
-          <h3>Who ran these?</h3>
-          <p>
-            We did: the team that makes {ownName}{
-              summary &&
-                // prettier-ignore
-                <>, on the machine listed under <a href="#environment">Environment</a>, {measuredLabel}</>
-            }. No other project has reviewed them yet.
-          </p>
-          <h3>
+        <div class="tp-container">
+          <div class="bm-qa">
+            <h2 class="tp-h2-medium" id="questions-title">Questions</h2>
+            <h3>Who ran these?</h3>
+            <p>
+              We did: the team that makes {ownName}{
+                summary &&
+                  // prettier-ignore
+                  <>, on the machine listed under <a href="#environment">Environment</a>, {measuredLabel}</>
+              }. No other project has reviewed them yet.
+            </p>
+            <h3>
+              {
+                ownFastestJourney
+                  ? `Why is ${ownName} fastest in your own benchmark?`
+                  : `Can I trust a benchmark the ${ownName} team ran?`
+              }
+            </h3>
+            <p>
+              {
+                edges.length > 0
+                  ? `It isn't fastest everywhere: the speed charts show where another tool was faster or tied. `
+                  : ''
+              }
+              We can't fully separate {ownName}'s design from our familiarity with it: we know it
+              best and wrote its suite, and the other suites are our reading of each tool's docs.
+              That's why every suite is public. If one of them is slower than it should be, a pull
+              request will show it, and we'll rerun.
+            </p>
+            <h3>Can I rerun them?</h3>
+            <p>
+              Yes. The commands are under <a href="#rerun">Rerun it</a>, and a full run of every
+              tool takes many hours per platform. Your machine will give different absolute times,
+              so compare the tools with each other rather than with our numbers.
+            </p>
             {
-              ownFastestJourney
-                ? `Why is ${ownName} fastest in your own benchmark?`
-                : `Can I trust a benchmark the ${ownName} team ran?`
+              stressWipeouts.length > 0 && (
+                <>
+                  <h3>Why do some tools fail every run of a stress scenario?</h3>
+                  <p>
+                    {stressWipeouts.map((w) => w.text).join('; ')}. Those suites follow each tool's
+                    docs and add no explicit wait or workaround, because these scenarios measure
+                    default behaviour. A team that knows about the problem can often wait for it
+                    explicitly.
+                    {stressNotes &&
+                      " Where we know the cause, it's in the note under the result."}{' '}
+                    If you know an idiomatic fix, please open a pull request.
+                  </p>
+                </>
+              )
             }
-          </h3>
-          <p>
-            {
-              edges.length > 0
-                ? `It isn't fastest everywhere: the speed charts show where another tool was faster or tied. `
-                : ''
-            }
-            We can't fully separate {ownName}'s design from our familiarity with it: we know it best
-            and wrote its suite, and the other suites are our reading of each tool's docs. That's
-            why every suite is public. If one of them is slower than it should be, a pull request
-            will show it, and we'll rerun.
-          </p>
-          <h3>Can I rerun them?</h3>
-          <p>
-            Yes. The commands are under <a href="#rerun">Rerun it</a>, and a full run of every tool
-            takes many hours per platform. Your machine will give different absolute times, so
-            compare the tools with each other rather than with our numbers.
-          </p>
-          {
-            stressWipeouts.length > 0 && (
-              <>
-                <h3>Why do some tools fail every run of a stress scenario?</h3>
-                <p>
-                  {stressWipeouts.map((w) => w.text).join('; ')}. Those suites follow each tool's
-                  docs and add no explicit wait or workaround, because these scenarios measure
-                  default behaviour. A team that knows about the problem can often wait for it
-                  explicitly.
-                  {stressNotes && " Where we know the cause, it's in the note under the result."} If
-                  you know an idiomatic fix, please open a pull request.
-                </p>
-              </>
-            )
-          }
-          <h3>How often are they rerun?</h3>
-          <p>
-            There's no fixed schedule. We'll rerun when a tool here ships a fix for a failure shown
-            on this page, or a {ownName} release changes its numbers. Each published run is committed
-            to{' '}
-            <a href={RESULTS_URL} target="_blank" rel="noopener">
-              <code>benchmarks/results/</code>
-            </a>{' '}
-            with its raw data.
-          </p>
+            <h3>How often are they rerun?</h3>
+            <p>
+              There's no fixed schedule. We'll rerun when a tool here ships a fix for a failure
+              shown on this page, or a {ownName} release changes its numbers. Each published run is committed
+              to{' '}
+              <a href={RESULTS_URL} target="_blank" rel="noopener">
+                <code>benchmarks/results/</code>
+              </a>{' '}
+              with its raw data.
+            </p>
+          </div>
         </div>
       </section>
     </main>
