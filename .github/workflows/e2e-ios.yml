@@ -8,9 +8,11 @@ name: E2E iOS
 #   `ready_for_review` starts it when the PR is marked ready. Drafts are where
 #   most pushes land, and each one used to start a run the next push cancelled.
 # - Not on changes that cannot reach an iOS run. The `paths` lists below
-#   (keep the two in sync) include everything, then exclude docs, the website,
-#   the Android agent and Android-only e2e files, other tooling, and other
-#   workflows. A later positive pattern re-includes a path.
+#   include everything, then exclude docs, the website, other tooling, the
+#   Android agent and Android-only e2e files, and other workflows. A later
+#   positive pattern re-includes a path. The shared part matches
+#   e2e-android.yml's list; e2e/utils/ci-paths.mjs holds what both must be,
+#   and its test (run by ci.yml's typescript job) fails when they drift.
 on:
   push:
     branches: [ main ]
@@ -19,14 +21,20 @@ on:
       - '!**.md'
       - '!docs/**'
       - '!website/**'
-      - '!agent/**'
       - '!tools/**'
       - '!web-tests/**'
       - '!npm-packages/**'
+      - '!benchmarks/**'
+      - '!plugins/**'
       - '!.claude/**'
       - '!.agents/**'
+      - '!.claude-plugin/**'
+      - '!.cursor-plugin/**'
+      - '!.githooks/**'
+      - '!.vscode/**'
       - '!LICENSE'
       - '!DCO'
+      - '!agent/**'
       - '!e2e/**/*.android.test.ts'
       - '!e2e/tapsmith.config.android*.mjs'
       - '!.github/**'
@@ -39,14 +47,20 @@ on:
       - '!**.md'
       - '!docs/**'
       - '!website/**'
-      - '!agent/**'
       - '!tools/**'
       - '!web-tests/**'
       - '!npm-packages/**'
+      - '!benchmarks/**'
+      - '!plugins/**'
       - '!.claude/**'
       - '!.agents/**'
+      - '!.claude-plugin/**'
+      - '!.cursor-plugin/**'
+      - '!.githooks/**'
+      - '!.vscode/**'
       - '!LICENSE'
       - '!DCO'
+      - '!agent/**'
       - '!e2e/**/*.android.test.ts'
       - '!e2e/tapsmith.config.android*.mjs'
       - '!.github/**'

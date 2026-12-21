@@ -1,0 +1,176 @@
+import test from "node:test"
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+import picomatch from "picomatch"
+import { parse } from "yaml"
+import {
+  NO_CI_JOB,
+  ciFilters,
+  e2ePaths,
+  githubPathsInclude,
+  matchingFilters,
+  workflowRuns,
+} from "../ci-paths.mjs"
+
+const REPO = resolve(import.meta.dirname, "..", "..", "..")
+const workflow = (name) => readFileSync(resolve(REPO, ".github", "workflows", name), "utf8")
+const CI_YAML = workflow("ci.yml")
+const FILTERS = ciFilters(CI_YAML)
+const ANDROID = parse(workflow("e2e-android.yml")).on
+const IOS = parse(workflow("e2e-ios.yml")).on
+
+/** What a pull request changing `files` starts: ci.yml's jobs and the device E2E workflows. */
+function started(...files) {
+  return {
+    ci: matchingFilters(FILTERS, files),
+    e2eAndroid: workflowRuns(ANDROID.pull_request.paths, files),
+    e2eIos: workflowRuns(IOS.pull_request.paths, files),
+  }
+}
+
+const ALL_JOBS = ["android", "proto-lint", "react-native", "rust", "rust-macos", "test-app", "typescript", "ui-web", "website"]
+
+// ─── The device E2E workflows' path lists ───
+
+test("e2e-android.yml filters pull requests with the shared list; pushes to main run everything", () => {
+  assert.deepEqual(ANDROID.pull_request.paths, e2ePaths("android"))
+  assert.equal(ANDROID.push.paths, undefined)
+  assert.equal(ANDROID.push["paths-ignore"], undefined)
+})
+
+test("e2e-ios.yml carries the shared list on both events", () => {
+  assert.deepEqual(IOS.pull_request.paths, e2ePaths("ios"))
+  assert.deepEqual(IOS.push.paths, e2ePaths("ios"))
+})
+
+test("githubPathsInclude follows GitHub's last-match-wins rule", () => {
+  const paths = e2ePaths("ios")
+  assert.equal(githubPathsInclude(paths, "packages/tapsmith/src/cli.ts"), true)
+  assert.equal(githubPathsInclude(paths, "packages/tapsmith/README.md"), false)
+  assert.equal(githubPathsInclude(paths, ".github/workflows/ci.yml"), false)
+  assert.equal(githubPathsInclude(paths, ".github/workflows/e2e-ios.yml"), true)
+  assert.equal(githubPathsInclude(paths, "e2e/tests/hooks-marker.android.test.ts"), false)
+  assert.equal(githubPathsInclude(paths, "e2e/tests/typing.ios.test.ts"), true)
+})
+
+// ─── ci.yml's changes job ───
+
+test("every ci.yml job but changes is gated on its own filter, and pushes run them all", () => {
+  const { jobs } = parse(CI_YAML)
+  const gated = Object.keys(jobs).filter((id) => id !== "changes").sort()
+  assert.deepEqual(gated, ALL_JOBS)
+  assert.deepEqual(Object.keys(FILTERS).sort(), ALL_JOBS)
+  for (const id of gated) {
+    assert.deepEqual([jobs[id].needs].flat(), ["changes"], `${id}: needs`)
+    assert.equal(
+      jobs[id].if,
+      `github.event_name != 'pull_request' || needs.changes.outputs.${id} == 'true'`,
+      `${id}: if`,
+    )
+    assert.equal(jobs.changes.outputs[id], `\${{ steps.filter.outputs.${id} }}`, `changes.outputs.${id}`)
+  }
+})
+
+test("a change to ci.yml itself runs every job", () => {
+  assert.deepEqual(started(".github/workflows/ci.yml").ci, ALL_JOBS)
+})
+
+test("every tracked file starts a ci.yml job or is listed in NO_CI_JOB", () => {
+  const tracked = execFileSync("git", ["ls-files"], { cwd: REPO, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 })
+    .split("\n")
+    .filter(Boolean)
+  assert.ok(tracked.length > 1000, `git ls-files found ${tracked.length} files`)
+  const unlisted = picomatch(NO_CI_JOB, { dot: true })
+  const unclassified = tracked.filter((file) => matchingFilters(FILTERS, [file]).length === 0 && !unlisted(file))
+  assert.deepEqual(unclassified, [], "add these paths to a ci.yml filter, or to NO_CI_JOB with the reason")
+})
+
+// ─── What typical pull requests start ───
+
+test("a website-only change starts the website job (and typescript for the sources its tests read), no E2E", () => {
+  assert.deepEqual(started("website/scripts/sync-docs.mjs", "website/package.json"), {
+    ci: ["website"],
+    e2eAndroid: false,
+    e2eIos: false,
+  })
+  // no-ticket-refs.test.ts and cli-docs.test.ts read the site's pages and sources.
+  assert.deepEqual(started("website/src/pages/index.astro", "website/astro.config.mjs"), {
+    ci: ["typescript", "website"],
+    e2eAndroid: false,
+    e2eIos: false,
+  })
+})
+
+test("a docs-only change starts website and typescript, no E2E", () => {
+  assert.deepEqual(started("docs/locators.md", "docs/images/trace.png"), {
+    ci: ["typescript", "website"],
+    e2eAndroid: false,
+    e2eIos: false,
+  })
+})
+
+test("an SDK change starts typescript, ui-web and both E2E workflows", () => {
+  assert.deepEqual(started("packages/tapsmith/src/cli.ts"), {
+    ci: ["typescript", "ui-web"],
+    e2eAndroid: true,
+    e2eIos: true,
+  })
+})
+
+test("a daemon change starts both Rust jobs, typescript and both E2E workflows", () => {
+  assert.deepEqual(started("packages/tapsmith-core/src/main.rs"), {
+    ci: ["rust", "rust-macos", "typescript"],
+    e2eAndroid: true,
+    e2eIos: true,
+  })
+})
+
+test("a proto change starts every job that compiles or reads it, and both E2E workflows", () => {
+  assert.deepEqual(started("proto/tapsmith.proto"), {
+    ci: ["android", "proto-lint", "rust", "rust-macos", "typescript", "ui-web"],
+    e2eAndroid: true,
+    e2eIos: true,
+  })
+})
+
+test("agent changes start their own platform's jobs", () => {
+  assert.deepEqual(started("agent/app/src/main/kotlin/dev/tapsmith/agent/ElementFinder.kt"), {
+    ci: ["android", "typescript"],
+    e2eAndroid: true,
+    e2eIos: false,
+  })
+  assert.deepEqual(started("ios-agent/TapsmithAgent/RoleName.swift"), {
+    ci: ["rust-macos", "typescript"],
+    e2eAndroid: false,
+    e2eIos: true,
+  })
+})
+
+test("test-app, React Native hooks and e2e changes start both E2E workflows", () => {
+  assert.deepEqual(started("test-app/app/index.tsx"), { ci: ["test-app"], e2eAndroid: true, e2eIos: true })
+  assert.deepEqual(started("packages/tapsmith-react-native/src/enabled.ts"), {
+    ci: ["react-native", "test-app", "typescript"],
+    e2eAndroid: true,
+    e2eIos: true,
+  })
+  assert.deepEqual(started("e2e/tests/app-state.test.ts"), { ci: ["typescript"], e2eAndroid: true, e2eIos: true })
+  assert.deepEqual(started("e2e/tests/typing.ios.test.ts"), { ci: ["typescript"], e2eAndroid: false, e2eIos: true })
+  assert.deepEqual(started("e2e/tests/hooks-marker.android.test.ts"), {
+    ci: ["typescript"],
+    e2eAndroid: true,
+    e2eIos: false,
+  })
+})
+
+test("web-tests, benchmark results and promo changes start only their own jobs", () => {
+  assert.deepEqual(started("web-tests/ui-mode/run.spec.ts"), { ci: ["ui-web"], e2eAndroid: false, e2eIos: false })
+  assert.deepEqual(started("benchmarks/results/2026-12-01.json"), { ci: ["website"], e2eAndroid: false, e2eIos: false })
+  assert.deepEqual(started("tools/promo/film/index.html"), { ci: [], e2eAndroid: false, e2eIos: false })
+})
+
+test("a device workflow change runs that workflow only", () => {
+  assert.deepEqual(started(".github/workflows/e2e-android.yml"), { ci: [], e2eAndroid: true, e2eIos: false })
+  assert.deepEqual(started(".github/workflows/e2e-ios.yml"), { ci: [], e2eAndroid: false, e2eIos: true })
+})
