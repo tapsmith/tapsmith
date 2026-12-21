@@ -27,10 +27,11 @@ The release workflow (`.github/workflows/release.yml`) builds and publishes:
 **One-time setup (per package).** A maintainer with 2FA, logged in to npm (`npm login`, with an npm recent enough to have `npm trust`: `npm trust --help`), runs:
 
 ```bash
-for pkg in tapsmith @tapsmith/react-native @tapsmith/agent-android \
+for pkg in @tapsmith/react-native @tapsmith/agent-android \
   @tapsmith/agent-ios-simulator-arm64 @tapsmith/agent-ios-simulator-x64 \
   @tapsmith/core-darwin-arm64 @tapsmith/core-darwin-x64 \
-  @tapsmith/core-linux-arm64 @tapsmith/core-linux-x64; do
+  @tapsmith/core-linux-arm64 @tapsmith/core-linux-x64 \
+  "tapsmith"; do
   npm trust github "$pkg" --file release.yml --repository tapsmith/tapsmith --allow-publish
 done
 ```
