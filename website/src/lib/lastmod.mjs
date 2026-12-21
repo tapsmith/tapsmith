@@ -80,8 +80,8 @@ export function latestReleaseDate(repoRoot = REPO_ROOT) {
  * Source files (relative to the repo root) whose changes change the page at `pathname`, or
  * undefined for a page this does not know how to date. The docs pages are synced from docs/
  * by scripts/sync-docs.mjs, which names each page after its source file (`/guides/locators/`
- * comes from docs/locators.md, a test holds it to that) and splits api-reference.md into the
- * pages under /reference/api/.
+ * comes from docs/locators.md, a test holds it to that). The pages under /reference/api/ are
+ * slices of one file, so they have no source of their own and no date.
  * @param {string} pathname e.g. `/guides/locators/`
  * @param {(path: string) => boolean} [exists]
  * @returns {string[] | undefined}
@@ -95,7 +95,8 @@ export function sourcesFor(pathname, exists = (p) => existsSync(join(REPO_ROOT, 
       'benchmarks/results',
     ]
   }
-  if (pathname.startsWith('/reference/api/')) return ['docs/api-reference.md']
+  // One source file, split into eleven pages: a commit to any section would re-date them all.
+  if (pathname.startsWith('/reference/api/')) return undefined
   const slug = pathname
     .replace(/^\/|\/$/g, '')
     .split('/')

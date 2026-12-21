@@ -27,6 +27,9 @@ function git(cwd, args, date) {
       ...process.env,
       GIT_AUTHOR_DATE: date,
       GIT_COMMITTER_DATE: date,
+      // annotated tags need a committer identity; CI runners have no usable default
+      GIT_COMMITTER_NAME: 't',
+      GIT_COMMITTER_EMAIL: 't@example.com',
       GIT_CONFIG_GLOBAL: '/dev/null',
       GIT_CONFIG_SYSTEM: '/dev/null',
     },
@@ -147,7 +150,19 @@ describe('sourcesFor', () => {
   it('maps the pages that are not synced docs', () => {
     assert.deepEqual(sourcesFor('/'), ['website/src/pages/index.astro'])
     assert.ok(sourcesFor('/benchmarks/')?.includes('website/src/pages/benchmarks.astro'))
-    assert.deepEqual(sourcesFor('/reference/api/device/'), ['docs/api-reference.md'])
+  })
+
+  // api-reference.md is split into the /reference/api/* pages; a commit to one section would
+  // re-date all of them, so they get no date rather than a wrong one.
+  it('gives the pages split out of one source file no source', () => {
+    assert.equal(
+      sourcesFor('/reference/api/device/', () => true),
+      undefined,
+    )
+    assert.equal(
+      sourcesFor('/reference/api/assertions/', () => true),
+      undefined,
+    )
   })
 
   // lastmod finds a docs page's source by its URL's last segment; sync-docs.mjs chooses the URL.
