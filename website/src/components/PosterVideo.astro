@@ -1,9 +1,11 @@
 ---
 // A <video> whose poster is sized to the player. `poster` has no srcset, so the
-// page lists WebP renditions in data-poster-srcset and the inline script right
-// after the element picks the smallest one that covers the player at the
-// device's pixel ratio, before the browser has fetched anything. Without
-// JavaScript there is no poster and the browser shows the first frame instead.
+// page lists WebP renditions in data-poster-srcset and the inline script after
+// the element picks the smallest one that covers the player at the device's
+// pixel ratio. It measures once the whole page is parsed (DOMContentLoaded):
+// earlier, a player in a grid can be measured before its siblings exist, at a
+// width it won't have. Without JavaScript there is no poster: the player shows
+// its first frame if it preloads one (preload="metadata"), else stays empty.
 import type { HTMLAttributes } from 'astro/types'
 import type { ImageMetadata } from 'astro'
 import { getImage } from 'astro:assets'
@@ -29,15 +31,22 @@ const candidates = await Promise.all(
 <video {...attrs} data-poster-srcset={JSON.stringify(candidates)}></video>
 <script is:inline>
   ;(function (video) {
-    var candidates = JSON.parse(video.getAttribute('data-poster-srcset'))
-    var needed = video.getBoundingClientRect().width * (window.devicePixelRatio || 1)
-    var pick = candidates[candidates.length - 1]
-    for (var i = 0; i < candidates.length; i++) {
-      if (candidates[i].width >= needed) {
-        pick = candidates[i]
-        break
+    function pickPoster() {
+      var candidates = JSON.parse(video.getAttribute('data-poster-srcset'))
+      var needed = video.getBoundingClientRect().width * (window.devicePixelRatio || 1)
+      var pick = candidates[candidates.length - 1]
+      for (var i = 0; i < candidates.length; i++) {
+        if (candidates[i].width >= needed) {
+          pick = candidates[i]
+          break
+        }
       }
+      video.poster = pick.src
     }
-    video.poster = pick.src
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', pickPoster)
+    } else {
+      pickPoster()
+    }
   })(document.currentScript.previousElementSibling)
 </script>
