@@ -10,6 +10,6 @@
     "scripts/fetch-bezels.mjs",
     "scripts/rotate-bezels.mjs"
   ],
-  "ignore": ["scripts/clean-install-checks.d.mts", "scripts/docs-bundle.d.mts", "scripts/npm-dist-tag.d.mts"],
+  "ignore": ["scripts/clean-install-checks.d.mts", "scripts/docs-bundle.d.mts", "scripts/npm-dist-tag.d.mts", "scripts/npm-trust-check.d.mts"],
   "ignoreExportsUsedInFile": true
 }

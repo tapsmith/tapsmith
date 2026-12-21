@@ -3,6 +3,9 @@ name: Release
 on:
   push:
     tags: ['v*']
+  # Runs only the npm-trust job: checks the npm trusted-publisher setup
+  # (.github/releasing.md) without building or publishing anything.
+  workflow_dispatch:
 
 concurrency:
   group: release
@@ -12,9 +15,35 @@ permissions:
   contents: read
 
 jobs:
+  # ─── Check that npm trusts this workflow to publish every package ───
+  # Packages publish with npm trusted publishing (no stored token): npm swaps
+  # each publish job's GitHub OIDC token for a short-lived publish token. When
+  # that swap fails npm silently falls back to a placeholder token and fails
+  # with a misleading E404, after earlier packages have published. This job
+  # makes the same swap for every package first, and every publish job waits
+  # for it, so a missing trusted publisher publishes nothing.
+  npm-trust:
+    name: Check npm trusted publishing
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+
+      - name: Ask npm for a publish token for every package
+        run: node packages/tapsmith/scripts/npm-trust-check.mjs
+
   # ─── Build Rust daemon for all platforms ───
   build-daemon:
     name: Build daemon (${{ matrix.npm-pkg }})
+    # Builds (and so every publish job, which needs them) run only for a tag
+    # push; a manual run of this workflow is the npm-trust check alone.
+    if: github.event_name == 'push'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -110,6 +139,7 @@ jobs:
   # ─── Build Android agent APKs ───
   build-android-agent:
     name: Build Android agent
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -167,6 +197,7 @@ jobs:
   # one job per Xcode builds both packages.
   build-ios-simulator-agent:
     name: Build iOS simulator agent (Xcode ${{ matrix.xcode }}, SDK ${{ matrix.sdk }})
+    if: github.event_name == 'push'
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -262,8 +293,14 @@ jobs:
     # Every publish job waits for every build, so a failing build (say, an
     # Xcode a build-ios-simulator-agent row names that the runner image has
     # since dropped) publishes nothing rather than half a release.
-    needs: [build-daemon, build-android-agent, build-ios-simulator-agent]
+    needs: [npm-trust, build-daemon, build-android-agent, build-ios-simulator-agent]
     runs-on: ubuntu-latest
+    # id-token: write lets npm publish exchange this job's OIDC token (trusted
+    # publishing). Keep third-party code (npm install, builds) out of any job
+    # that has it.
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       max-parallel: 1
       matrix:
@@ -356,14 +393,18 @@ jobs:
           else
             npm publish --access public --tag "$DIST_TAG"
           fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   # ─── Publish iOS simulator agent packages ───
   publish-ios-simulator-packages:
     name: Publish @tapsmith/agent-ios-simulator-*
-    needs: [build-daemon, build-android-agent, build-ios-simulator-agent]
+    needs: [npm-trust, build-daemon, build-android-agent, build-ios-simulator-agent]
     runs-on: ubuntu-latest
+    # id-token: write lets npm publish exchange this job's OIDC token (trusted
+    # publishing). Keep third-party code (npm install, builds) out of any job
+    # that has it.
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       max-parallel: 1
       matrix:
@@ -455,15 +496,13 @@ jobs:
           else
             npm publish --access public --tag "$DIST_TAG"
           fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
-  # ─── Publish in-app reset hooks package ───
-  publish-react-native:
-    name: Publish @tapsmith/react-native
-    # No build artifacts are consumed, but nothing should reach npm while the
-    # release's builds are failing (skip-if-exists makes a re-run safe).
-    needs: [build-daemon, build-android-agent, build-ios-simulator-agent]
+  # ─── Pack the in-app reset hooks package ───
+  # npm ci and the build run third-party code, so they happen here, in a job
+  # with no id-token permission; the publish job only publishes the tarball.
+  pack-react-native:
+    name: Pack @tapsmith/react-native
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -474,7 +513,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 26
-          registry-url: https://registry.npmjs.org
           cache: npm
           cache-dependency-path: packages/tapsmith-react-native/package-lock.json
 
@@ -493,6 +531,46 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Pack
+        run: npm pack --pack-destination "$RUNNER_TEMP/tarball"
+
+      - name: Upload tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: npm-tarball-react-native
+          path: ${{ runner.temp }}/tarball/*.tgz
+          if-no-files-found: error
+
+  # ─── Publish in-app reset hooks package ───
+  publish-react-native:
+    name: Publish @tapsmith/react-native
+    # Nothing should reach npm while the release's builds are failing
+    # (skip-if-exists makes a re-run safe).
+    needs: [npm-trust, build-daemon, build-android-agent, build-ios-simulator-agent, pack-react-native]
+    runs-on: ubuntu-latest
+    # id-token: write lets npm publish exchange this job's OIDC token (trusted
+    # publishing). Keep third-party code (npm install, builds) out of any job
+    # that has it.
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: packages/tapsmith-react-native
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+
+      - name: Download tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-tarball-react-native
+          path: ${{ runner.temp }}/tarball
 
       - name: Check if package version already exists
         id: rn_exists
@@ -513,21 +591,26 @@ jobs:
         # `latest` is left implicit: an explicit `--tag latest` turns off npm's
         # refusal to move latest to a lower version (a hand-tagged backport).
         run: |
+          TARBALL=("$RUNNER_TEMP"/tarball/*.tgz)
           DIST_TAG=$(node "$GITHUB_WORKSPACE/packages/tapsmith/scripts/npm-dist-tag.mjs" "${GITHUB_REF_NAME#v}")
-          echo "Publishing ${GITHUB_REF_NAME#v} under dist-tag '$DIST_TAG'."
+          echo "Publishing ${TARBALL[0]##*/} under dist-tag '$DIST_TAG'."
           if [ "$DIST_TAG" = latest ]; then
-            npm publish --access public
+            npm publish "${TARBALL[0]}" --access public
           else
-            npm publish --access public --tag "$DIST_TAG"
+            npm publish "${TARBALL[0]}" --access public --tag "$DIST_TAG"
           fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   # ─── Publish Android agent package ───
   publish-android-agent:
     name: Publish @tapsmith/agent-android
-    needs: [build-daemon, build-android-agent, build-ios-simulator-agent]
+    needs: [npm-trust, build-daemon, build-android-agent, build-ios-simulator-agent]
     runs-on: ubuntu-latest
+    # id-token: write lets npm publish exchange this job's OIDC token (trusted
+    # publishing). Keep third-party code (npm install, builds) out of any job
+    # that has it.
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -587,12 +670,14 @@ jobs:
           else
             npm publish --access public --tag "$DIST_TAG"
           fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
-  # ─── Publish main tapsmith package ───
-  publish-tapsmith:
-    name: Publish tapsmith
+  # ─── Pack main tapsmith package ───
+  # Waits for the @tapsmith/* packages: pinning optionalDependencies to this
+  # version (npm install --package-lock-only) needs them on npm. npm install
+  # and the build run third-party code, so they happen here, in a job with no
+  # id-token permission; the publish job only publishes the tarball.
+  pack-tapsmith:
+    name: Pack tapsmith
     needs: [publish-platform-packages, publish-ios-simulator-packages, publish-android-agent, publish-react-native]
     runs-on: ubuntu-latest
     defaults:
@@ -604,7 +689,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 26
-          registry-url: https://registry.npmjs.org
           cache: npm
           cache-dependency-path: packages/tapsmith/package-lock.json
 
@@ -640,6 +724,41 @@ jobs:
           # Compiled unit tests must not ship (PILOT-438)
           test ! -e dist/__tests__ || (echo "dist/__tests__ must not be published" && exit 1)
 
+      - name: Pack
+        run: npm pack --pack-destination "$RUNNER_TEMP/tarball"
+
+      - name: Upload tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: npm-tarball-tapsmith
+          path: ${{ runner.temp }}/tarball/*.tgz
+          if-no-files-found: error
+
+  # ─── Publish main tapsmith package ───
+  publish-tapsmith:
+    name: Publish tapsmith
+    needs: [npm-trust, pack-tapsmith]
+    runs-on: ubuntu-latest
+    # id-token: write lets npm publish exchange this job's OIDC token (trusted
+    # publishing). Keep third-party code (npm install, builds) out of any job
+    # that has it.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+
+      - name: Download tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-tarball-tapsmith
+          path: ${{ runner.temp }}/tarball
+
       - name: Check if tapsmith version already exists
         id: tapsmith_exists
         run: |
@@ -658,15 +777,14 @@ jobs:
         # `latest` is left implicit: an explicit `--tag latest` turns off npm's
         # refusal to move latest to a lower version (a hand-tagged backport).
         run: |
+          TARBALL=("$RUNNER_TEMP"/tarball/*.tgz)
           DIST_TAG=$(node "$GITHUB_WORKSPACE/packages/tapsmith/scripts/npm-dist-tag.mjs" "${GITHUB_REF_NAME#v}")
-          echo "Publishing ${GITHUB_REF_NAME#v} under dist-tag '$DIST_TAG'."
+          echo "Publishing ${TARBALL[0]##*/} under dist-tag '$DIST_TAG'."
           if [ "$DIST_TAG" = latest ]; then
-            npm publish --access public
+            npm publish "${TARBALL[0]}" --access public
           else
-            npm publish --access public --tag "$DIST_TAG"
+            npm publish "${TARBALL[0]}" --access public --tag "$DIST_TAG"
           fi
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   # ─── Create GitHub Release with generated notes ───
   github-release:
