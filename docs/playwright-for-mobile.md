@@ -55,7 +55,7 @@ The differences are the ones a phone makes: the fixture is `device` rather than 
 | `page.route()`, `route.fulfill()`, `continue()`, `abort()`, `fetch()` | `device.route()` with the same `Route` methods | Works on the app's own HTTP and HTTPS traffic; Android emulators need a Google APIs or AOSP image for HTTPS ([requirements](network.md#android-emulator-image-requirements)). [Network interception](network.md) |
 | `page.waitForRequest()`, `waitForResponse()` | `device.waitForRequest()`, `waitForResponse()` | |
 | `request` fixture | `request` fixture | Call your backend from a test to seed data. [API testing](writing-tests.md#api-testing-with-the-request-fixture) |
-| `storageState` | `device.saveAppState()` and `test.use({ appState })` | Sign in once in a setup project, restore the app's data in every test. [Authentication patterns](writing-tests.md#authentication-patterns) |
+| `storageState` | `device.saveAppState()` and `test.use({ appState })` | Sign in once in a setup project, restore the app's data before each test file, or each test with `appResetScope: "test"`. [Authentication patterns](writing-tests.md#authentication-patterns) |
 | Frames | `device.webview()` | Switches into a WebView, where CSS selectors work. [WebView testing](webview.md) |
 | `trace: 'retain-on-failure'`, `show-trace` | Same modes, `npx tapsmith show-trace` | Each action has a screenshot, the view hierarchy and the network calls. [Trace viewer](trace-viewer.md) |
 | UI mode (`--ui`), the locator picker | `npx tapsmith test --ui`, with a live device mirror and a locator picker | [UI mode](ui-mode.md) |
@@ -68,7 +68,7 @@ The differences are the ones a phone makes: the fixture is `device` rather than 
 
 **Tests in a file share the app.** Playwright gives every test a fresh browser context. Starting a native app from nothing takes seconds, not milliseconds, so Tapsmith resets the app once per test file by default and the tests in a file run in order against the same app. Add `test.use({ appResetScope: "test" })` to a file whose tests each need a fresh app. React Native apps that mount the warm reset hooks reset in-process in about a second ([Warm app reset](warm-reset.md)). [Test isolation](writing-tests.md#test-isolation) has the details.
 
-**Locators read the accessibility tree.** There is no DOM, so there are no CSS or XPath selectors for native screens. The `getBy*` locators match the roles, labels and text that iOS and Android expose to assistive technologies, so they also check that your app is accessible. Inside a WebView, CSS selectors work as usual.
+**Locators read the accessibility tree.** There is no DOM, so there are no CSS selectors for native screens, and XPath (`locator({ xpath })`) is an Android-only last resort ([Locators](locators.md#priority-4--xpath-discouraged-android-only)). The `getBy*` locators match the roles, labels and text that iOS and Android expose to assistive technologies, so they also check that your app is accessible. Inside a WebView, CSS selectors work as usual.
 
 **Workers are devices.** A worker in Playwright is a process with a browser; in Tapsmith it also holds a device. `workers: 4` means four emulators or simulators, which Tapsmith can launch for you, and each project can target its own device or platform.
 

@@ -78,7 +78,7 @@ export const COMPARE_PAGES: Record<
 }
 
 /** The e2e column on the homepage, checked against its docs and source (Nov 2026). */
-const E2E_VERIFIED = '2026-11-30'
+export const E2E_VERIFIED = '2026-11-30'
 
 interface Note {
   text: string
@@ -108,7 +108,7 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
     homepage: true,
     tapsmith: 'Y',
     tapsmithNote: {
-      text: 'Playwright’s test runner, locators and web-first assertions, for native apps.',
+      text: 'A Playwright-style test runner, locators and web-first assertions, for native apps.',
       href: '/guides/playwright-for-mobile/',
     },
     marks: { appium: 'N', maestro: 'N', detox: 'P', e2e: 'Y' },
@@ -321,7 +321,7 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
     homepage: true,
     tapsmith: 'Y',
     tapsmithNote: {
-      text: 'Sign in once in a setup project; every test restores the saved app data.',
+      text: 'Sign in once in a setup project; each test file (or each test) restores the saved app data.',
       href: '/writing-tests/#authentication-patterns',
     },
     marks: { appium: 'P', maestro: 'N', detox: 'N', e2e: 'N' },
@@ -540,7 +540,13 @@ export function dayLabel(date: string): string {
   })
 }
 
-/** The homepage table's "last verified" month: its oldest column. */
-export const homepageVerified = monthLabel(
-  [...Object.values(TOOLS).map((t) => t.verified), E2E_VERIFIED].sort()[0],
-)
+/** The month of the oldest of these YYYY-MM-DD dates. */
+export function oldestMonth(dates: string[]): string {
+  return monthLabel([...dates].sort()[0])
+}
+
+/** The homepage table's "last verified" month: its oldest column, e2e included. */
+export const homepageVerified = oldestMonth([
+  ...Object.values(TOOLS).map((t) => t.verified),
+  E2E_VERIFIED,
+])

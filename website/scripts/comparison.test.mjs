@@ -7,11 +7,13 @@ import { describe, it } from 'node:test'
 import {
   COMPARE_PAGES,
   COMPARISON_ROWS,
+  E2E_VERIFIED,
   TOOLS,
   homepageColumns,
   homepageRows,
   homepageVerified,
   monthLabel,
+  oldestMonth,
 } from '../src/lib/comparison.ts'
 
 const TOOL_IDS = Object.keys(TOOLS)
@@ -60,13 +62,15 @@ describe('comparison data', () => {
     }
   })
 
-  it('shows the oldest column date on the homepage', () => {
+  it('shows the oldest column date on the homepage, e2e included', () => {
     assert.equal(monthLabel('2026-12-21'), 'Dec 2026')
-    const oldest = Object.values(TOOLS)
-      .map((t) => t.verified)
-      .sort()[0]
-    // The homepage month is never newer than any compared tool's check.
-    assert.ok(new Date(`1 ${homepageVerified}`) <= new Date(`${oldest}T00:00:00Z`))
+    // e2e older than every compared tool, and newer than one of them.
+    assert.equal(oldestMonth(['2026-12-21', '2026-12-01', '2026-11-30']), 'Nov 2026')
+    assert.equal(oldestMonth(['2026-11-30', '2026-10-02', '2026-12-21']), 'Oct 2026')
+    assert.equal(
+      homepageVerified,
+      oldestMonth([...Object.values(TOOLS).map((t) => t.verified), E2E_VERIFIED]),
+    )
   })
 })
 

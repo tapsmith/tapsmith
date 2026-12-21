@@ -75,7 +75,7 @@ test("adds a product to the cart", async ({ device }) => {
 });
 ```
 
-Run it with `npx tapsmith test`. There are no sleeps and no waits: each action waits for its element, a tap also waits until the element is enabled and not covered by the keyboard or a sheet, and each `expect()` retries until it passes. The app is reset before the file runs, so the cart starts empty; tests added to the same file share the app after that, until you reset before each test (step 5). [Writing tests](writing-tests.md) covers test structure, screen objects and fixtures.
+Rebuild the app first if you added accessibility props or a `testID` in step 3 after building it in step 1: Tapsmith tests the installed build, and a Release build only picks up your changes when you build it again. A Debug build loads JavaScript changes from Metro without a rebuild ([After you change the app](getting-started.md#after-you-change-the-app)). Then run it with `npx tapsmith test`. There are no sleeps and no waits: each action waits for its element, a tap also waits until the element is enabled and not covered by the keyboard or a sheet, and each `expect()` retries until it passes. The app is reset before the file runs, so the cart starts empty; tests added to the same file share the app after that, until you reset before each test (step 5). [Writing tests](writing-tests.md) covers test structure, screen objects and fixtures.
 
 If you've used Playwright for the web, this API will look familiar: [Playwright for mobile apps](playwright-for-mobile.md) maps one to the other.
 
