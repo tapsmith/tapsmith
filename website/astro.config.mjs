@@ -4,8 +4,10 @@ import starlight from '@astrojs/starlight'
 import starlightLinksValidator from 'starlight-links-validator'
 import starlightImageZoom from 'starlight-image-zoom'
 import starlightLlmsTxt from 'starlight-llms-txt'
+import sitemap from '@astrojs/sitemap'
 import tailwindcss from '@tailwindcss/vite'
 import emailOff from './integrations/email-off.mjs'
+import { withLastmod } from './src/lib/lastmod.mjs'
 
 export default defineConfig({
   site: 'https://tapsmith.dev',
@@ -66,6 +68,8 @@ export default defineConfig({
           promote: ['guides/agents', 'getting-started'],
         }),
       ],
+      // Breadcrumb structured data, and no canonical on the 404 page
+      routeMiddleware: './src/starlightRouteData.ts',
       customCss: ['./src/styles/global.css'],
       expressiveCode: {
         themes: ['github-dark', 'github-light'],
@@ -155,6 +159,8 @@ export default defineConfig({
         { label: 'Benchmarks', link: '/benchmarks/' },
       ],
     }),
+    // Starlight adds this integration itself; declaring it here is how <lastmod> gets in
+    sitemap({ serialize: withLastmod() }),
     emailOff(),
   ],
   vite: {

@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Code } from 'astro:components'
 import type { ComponentProps } from 'astro/types'
+import { homepageGraph, jsonLdScript } from '../lib/structured-data.mjs'
 
 // Every code block on the page is highlighted at build time by Astro's <Code>
 // (Shiki) with this small theme drawn from the site palette, so the hero, the
@@ -274,6 +275,9 @@ const threeThings = [
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:image" content="https://tapsmith.dev/og-image.jpg" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <!-- www.tapsmith.dev and the Pages hostname serve this page too; this names the real one -->
+    <link rel="canonical" href="https://tapsmith.dev/" />
+    <script type="application/ld+json" is:inline set:html={jsonLdScript(homepageGraph())} />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
