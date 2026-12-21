@@ -20,7 +20,7 @@ const median = { aggregationMethod: 'median' }
 const pass = ['error', { minScore: 1, ...median }]
 
 // Byte budgets, in bytes of transfer, per page. Set with headroom above what
-// the pages weigh after PILOT-1667 (README.md § Lighthouse CI has the numbers).
+// the pages weigh after PILOT-1667 (README.md § Lighthouse CI lists both).
 // Raise one deliberately in the PR that needs it, not to make a red run green.
 const KB = 1024
 const BUDGETS = {

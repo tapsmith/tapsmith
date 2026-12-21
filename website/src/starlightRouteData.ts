@@ -24,10 +24,13 @@ export const onRequest = defineRouteMiddleware((context) => {
   // API reference pages are sections of docs/api-reference.md, whose headings sync-docs
   // re-levels so the outline goes h1 -> h2 -> h3 (scripts/sync-docs.mjs, rebaseHeadings).
   // Most were a level deeper before: show each a size smaller, as they were, and keep the
-  // table of contents to the h2s (the methods), as it was.
+  // table of contents to the h2s (the methods), as it was. The TOC's scroll tracking reads
+  // maxHeadingLevel, so lowering it (not only dropping the entries) keeps the h2 a reader is
+  // in highlighted while they are in one of its h3s.
   if (route.id.startsWith('reference/api/')) {
     route.head.push({ tag: 'style', content: API_HEADING_SIZES })
     if (route.toc) {
+      route.toc.maxHeadingLevel = 2
       route.toc.items = route.toc.items.map((item) => ({ ...item, children: [] }))
     }
   }
