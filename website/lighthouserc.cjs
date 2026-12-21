@@ -23,6 +23,7 @@ const PAGES = {
   docs: '/getting-started/',
   apiReference: '/reference/api/locators/',
   benchmarks: '/benchmarks/',
+  compare: '/compare/tapsmith-vs-maestro/',
 }
 
 const median = { aggregationMethod: 'median' }
@@ -37,6 +38,7 @@ const BUDGETS = {
   docs: { total: 260 * KB, image: 25 * KB, font: 100 * KB },
   apiReference: { total: 260 * KB, image: 25 * KB, font: 100 * KB },
   benchmarks: { total: 250 * KB, image: 80 * KB, font: 100 * KB },
+  compare: { total: 260 * KB, image: 25 * KB, font: 100 * KB },
 }
 
 const budgetAssertions = ({ total, image, font }) => ({

@@ -41,19 +41,20 @@ This runs automatically as part of `npm run dev` and `npm run build`. Do not edi
 
 ### Lighthouse CI
 
-`npm run lighthouse` runs [Lighthouse CI](https://github.com/GoogleChrome/lighthouse-ci) on the built site, so run `npm run build` first. It serves `dist/`, audits `/`, `/getting-started/`, `/reference/api/locators/` and `/benchmarks/` three times each as a mid-range phone on a throttled mobile network, and checks the median run against `lighthouserc.cjs`. It needs Chrome installed. The CI `website` job runs it after the build.
+`npm run lighthouse` runs [Lighthouse CI](https://github.com/GoogleChrome/lighthouse-ci) on the built site, so run `npm run build` first. It serves `dist/`, audits `/`, `/getting-started/`, `/reference/api/locators/`, `/benchmarks/` and `/compare/tapsmith-vs-maestro/` (the three compare pages share one template) three times each as a mid-range phone on a throttled mobile network, and checks the median run against `lighthouserc.cjs`. It needs Chrome installed. The CI `website` job runs it after the build.
 
 - **Fail the job:** the accessibility and SEO scores below 100; a failing `unsized-images`, `render-blocking-insight`, `image-delivery-insight` (oversized or old-format images), `canonical`, `meta-description`, `document-title`, `image-alt`, `heading-order` or `color-contrast` audit; any request to another origin (this is what keeps Google Fonts out); a page over its byte budget for everything, images or fonts.
 - **Warn only:** the performance score below 90, LCP over 2.5 s, CLS over 0.1, TBT over 200 ms. Timings vary between runs on shared CI runners; the warnings show in the job log.
 
 Byte budgets are per page (mobile, transfer size). They live in `BUDGETS` in `lighthouserc.cjs`; each has headroom over what the page weighed when it was set, shown in brackets:
 
-| Page                       | Total           | Images        | Fonts          |
-| :------------------------- | :-------------- | :------------ | :------------- |
-| `/`                        | 200 KB (129 KB) | 60 KB (21 KB) | 100 KB (87 KB) |
-| `/getting-started/`        | 260 KB (181 KB) | 25 KB (13 KB) | 100 KB (87 KB) |
-| `/reference/api/locators/` | 260 KB (178 KB) | 25 KB (13 KB) | 100 KB (87 KB) |
-| `/benchmarks/`             | 250 KB (153 KB) | 80 KB (37 KB) | 100 KB (87 KB) |
+| Page                            | Total           | Images        | Fonts          |
+| :------------------------------ | :-------------- | :------------ | :------------- |
+| `/`                             | 200 KB (129 KB) | 60 KB (21 KB) | 100 KB (87 KB) |
+| `/getting-started/`             | 260 KB (181 KB) | 25 KB (13 KB) | 100 KB (87 KB) |
+| `/reference/api/locators/`      | 260 KB (178 KB) | 25 KB (13 KB) | 100 KB (87 KB) |
+| `/benchmarks/`                  | 250 KB (153 KB) | 80 KB (37 KB) | 100 KB (87 KB) |
+| `/compare/tapsmith-vs-maestro/` | 260 KB (163 KB) | 25 KB (13 KB) | 100 KB (87 KB) |
 
 A new page is not audited until it is added to `PAGES` with its own budgets. In CI each report is uploaded to Lighthouse CI's temporary public storage (kept 7 days) and its link printed in the job log; locally they are written to `.lighthouseci/reports/`. To see why an audit fails, open the report and expand that audit.
 
