@@ -289,6 +289,9 @@ jobs:
       - name: Build (includes doc sync + link validation)
         run: npm run build
 
+      - name: SEO output check (canonical, JSON-LD, robots.txt, sitemap lastmod)
+        run: npm run check-seo
+
   test-app:
     name: Test App
     runs-on: ubuntu-latest

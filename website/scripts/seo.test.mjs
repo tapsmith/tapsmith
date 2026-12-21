@@ -13,6 +13,7 @@ import {
   sourcesFor,
   withLastmod,
 } from '../src/lib/lastmod.mjs'
+import { seoProblems } from '../src/lib/seo-build-checks.mjs'
 import { breadcrumbList, homepageGraph, jsonLdScript } from '../src/lib/structured-data.mjs'
 
 const WEBSITE = join(import.meta.dirname, '..')
@@ -291,5 +292,47 @@ describe('public/robots.txt', () => {
     assert.ok(lines.includes('User-agent: *'))
     assert.ok(lines.includes('Allow: /'))
     assert.ok(lines.includes('Sitemap: https://tapsmith.dev/sitemap-index.xml'))
+  })
+})
+
+describe('seoProblems (the built-site check)', () => {
+  const ld = (data) => `<script type="application/ld+json">${JSON.stringify(data)}</script>`
+  const good = {
+    home: '<link rel="canonical" href="https://tapsmith.dev/">' + ld(homepageGraph()),
+    notFound: '<title>404</title>',
+    docsPage:
+      '<link rel="canonical" href="https://tapsmith.dev/guides/locators/"/>' +
+      ld({ '@type': 'BreadcrumbList' }),
+    sitemap:
+      '<url><loc>https://tapsmith.dev/</loc><lastmod>2026-12-21T12:23:16.000Z</lastmod></url>',
+    robots: 'User-agent: *\nAllow: /\n\nSitemap: https://tapsmith.dev/sitemap-index.xml\n',
+    fullHistory: true,
+  }
+
+  it('accepts a correctly built site', () => {
+    assert.deepEqual(seoProblems(good), [])
+  })
+
+  it('names each thing that is missing', () => {
+    const dup = '<link rel="canonical" href="https://tapsmith.dev/">'
+    assert.match(seoProblems({ ...good, home: dup + good.home })[0], /exactly one canonical/)
+    assert.match(
+      seoProblems({ ...good, home: '<link rel="canonical" href="https://www.tapsmith.dev/">' })[0],
+      /exactly one canonical/,
+    )
+    assert.ok(seoProblems({ ...good, home: dup }).some((p) => /no Organization/.test(p)))
+    assert.match(seoProblems({ ...good, notFound: dup })[0], /404 page/)
+    assert.match(seoProblems({ ...good, docsPage: '<p>x</p>' })[0], /BreadcrumbList/)
+    assert.match(seoProblems({ ...good, robots: 'User-agent: *\n' })[0], /Sitemap/)
+  })
+
+  it('wants lastmod with full history, and tolerates none in a shallow clone', () => {
+    const undated = { ...good, sitemap: '<url><loc>https://tapsmith.dev/</loc></url>' }
+    assert.match(seoProblems(undated)[0], /no <lastmod>/)
+    assert.deepEqual(seoProblems({ ...undated, fullHistory: false }), [])
+    assert.match(
+      seoProblems({ ...good, sitemap: '<lastmod>not a date</lastmod>' })[0],
+      /not a date/,
+    )
   })
 })

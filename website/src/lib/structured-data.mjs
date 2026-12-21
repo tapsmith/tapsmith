@@ -41,7 +41,7 @@ export function homepageGraph() {
           'Tapsmith is a mobile app testing framework for iOS and Android with a Playwright-style TypeScript API: locators, auto-waiting, assertions, network mocking, a trace viewer, UI mode and an MCP server for coding agents.',
         url: `${SITE}/`,
         applicationCategory: 'DeveloperApplication',
-        // The machines it runs on: it drives iOS and Android devices from macOS or Linux.
+        // The platforms it covers: it drives iOS and Android devices from macOS or Linux hosts.
         operatingSystem: 'iOS, Android, macOS, Linux',
         offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
         publisher: { '@id': `${SITE}/#organization` },

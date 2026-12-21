@@ -18,7 +18,8 @@
     "test": "node --test 'analytics/*.test.mjs' 'scripts/*.test.mjs'",
     "astro": "astro",
     "sync-promo": "node scripts/sync-promo.mjs",
-    "sync-benchmarks": "node scripts/sync-benchmarks.mjs"
+    "sync-benchmarks": "node scripts/sync-benchmarks.mjs",
+    "check-seo": "node scripts/check-seo-build.mjs"
   },
   "dependencies": {
     "@astrojs/sitemap": "^3.7.8",
