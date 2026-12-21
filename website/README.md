@@ -40,6 +40,13 @@ Every PR that changes `website/` or `docs/` gets a preview deployment (`preview-
 
 `wrangler.toml` holds the Pages project's settings, including its bindings.
 
+## Search
+
+- **Canonicals.** The homepage and `/benchmarks/` carry their own `<link rel="canonical">` to `tapsmith.dev`; docs pages get theirs from Starlight, and the 404 page none (`src/starlightRouteData.ts`). `www.tapsmith.dev` and the `pages.dev` hostname serve the same site, so these are what tell search engines which copy is the real one.
+- **Structured data.** The homepage has an Organization, WebSite and SoftwareApplication graph, docs pages a BreadcrumbList from the sidebar group, `/benchmarks/` a TechArticle (`src/lib/structured-data.mjs`).
+- **robots.txt.** `public/robots.txt` allows everything and names `sitemap-index.xml`. With Cloudflare's managed robots.txt on (Bot Preference Sync), Cloudflare prepends its content-signals comments to this file instead of replacing it, so the `Sitemap:` line survives.
+- **Sitemap `<lastmod>`.** Each page's date is the last git commit of its source (`src/lib/lastmod.mjs`): the `docs/` file a docs page is synced from, the page's own source for `/` and `/benchmarks/`, the newest `v*` tag for `/changelog/`. In a shallow clone git cannot give those dates, so a page gets no `<lastmod>` rather than a wrong one; the workflows that build the site check out full history (`fetch-depth: 0`) for this.
+
 ## Analytics
 
 `functions/_middleware.ts` logs each HTML page view to [Workers Analytics Engine](https://developers.cloudflare.com/analytics/analytics-engine/). It runs on the server, so ad and tracker blockers don't hide visits as they do from Cloudflare Web Analytics' browser script. Requests under `/_astro/` and `/pagefind/`, and for images, video, `.xml` and `.txt` files, skip it (`public/_routes.json`), so they don't use up the daily Functions request allowance. Every other response that isn't an HTML page is ignored by the middleware.

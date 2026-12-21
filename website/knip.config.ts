@@ -4,6 +4,8 @@ export default {
     'scripts/*.mjs',
     'functions/**/*.ts',
     'analytics/*.test.mjs',
+    // Named by `routeMiddleware` in astro.config.mjs
+    'src/starlightRouteData.ts',
   ],
   project: [
     'src/**/*.{astro,ts,mjs}',

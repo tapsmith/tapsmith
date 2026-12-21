@@ -1,0 +1,280 @@
+// The search-facing outputs of the site: sitemap <lastmod> dates, structured data, robots.txt.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
+import { after, describe, it } from 'node:test'
+import {
+  hasFullHistory,
+  lastCommitDate,
+  lastmodFor,
+  latestReleaseDate,
+  sourcesFor,
+  withLastmod,
+} from '../src/lib/lastmod.mjs'
+import { breadcrumbList, homepageGraph, jsonLdScript } from '../src/lib/structured-data.mjs'
+
+const WEBSITE = join(import.meta.dirname, '..')
+const scratch = mkdtempSync(join(tmpdir(), 'tapsmith-seo-'))
+after(() => rmSync(scratch, { recursive: true, force: true }))
+
+function git(cwd, args, date) {
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf-8',
+    env: {
+      ...process.env,
+      GIT_AUTHOR_DATE: date,
+      GIT_COMMITTER_DATE: date,
+      GIT_CONFIG_GLOBAL: '/dev/null',
+      GIT_CONFIG_SYSTEM: '/dev/null',
+    },
+  })
+}
+
+/** A repo with docs/a.md changed on 2026-01-10 then 2026-03-05, docs/b.md only on 2026-01-10. */
+function makeRepo() {
+  const root = mkdtempSync(join(scratch, 'repo-'))
+  const run = (args, date) => git(root, args, date)
+  const commit = (message, date) =>
+    run(
+      ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', message],
+      date,
+    )
+  run(['init', '-q', '-b', 'main'], '2026-01-01T00:00:00Z')
+  mkdirSync(join(root, 'docs'))
+  writeFileSync(join(root, 'docs', 'a.md'), 'a1')
+  writeFileSync(join(root, 'docs', 'b.md'), 'b1')
+  run(['add', '.'], '2026-01-10T12:00:00Z')
+  commit('first', '2026-01-10T12:00:00+02:00')
+  run(['tag', 'v1.0.0'], '2026-01-10T12:00:00Z')
+  writeFileSync(join(root, 'docs', 'a.md'), 'a2')
+  run(['add', '.'], '2026-03-05T08:30:00Z')
+  commit('second', '2026-03-05T08:30:00Z')
+  run(['tag', '-a', '-m', 'v1.1.0', 'v1.1.0'], '2026-03-06T00:00:00Z')
+  run(['tag', 'not-a-release'], '2026-04-01T00:00:00Z')
+  return root
+}
+
+describe('lastCommitDate', () => {
+  const repo = makeRepo()
+
+  it('is the date of the newest commit touching the file, in UTC', () => {
+    assert.equal(lastCommitDate(['docs/a.md'], repo), '2026-03-05T08:30:00.000Z')
+    assert.equal(lastCommitDate(['docs/b.md'], repo), '2026-01-10T10:00:00.000Z')
+  })
+
+  it('takes the newest across several paths', () => {
+    assert.equal(lastCommitDate(['docs/b.md', 'docs/a.md'], repo), '2026-03-05T08:30:00.000Z')
+  })
+
+  it('is undefined for a path that does not exist', () => {
+    assert.equal(lastCommitDate(['docs/missing.md'], repo), undefined)
+  })
+
+  it('is undefined for a file git has never committed', () => {
+    writeFileSync(join(repo, 'docs', 'new.md'), 'x')
+    assert.equal(lastCommitDate(['docs/new.md'], repo), undefined)
+  })
+
+  it('is undefined in a shallow clone, where every file would get the one fetched commit date', () => {
+    const shallow = join(scratch, 'shallow')
+    execFileSync('git', ['clone', '-q', '--depth', '1', `file://${repo}`, shallow])
+    assert.equal(hasFullHistory(shallow), false)
+    assert.equal(lastCommitDate(['docs/b.md'], shallow), undefined)
+    assert.equal(latestReleaseDate(shallow), undefined)
+    assert.equal(lastmodFor('https://tapsmith.dev/guides/b/', shallow), undefined)
+    assert.equal(hasFullHistory(repo), true)
+  })
+
+  it('is undefined outside a git repository', () => {
+    const plain = mkdtempSync(join(scratch, 'plain-'))
+    mkdirSync(join(plain, 'docs'))
+    writeFileSync(join(plain, 'docs', 'a.md'), 'x')
+    assert.equal(lastCommitDate(['docs/a.md'], plain), undefined)
+  })
+})
+
+describe('latestReleaseDate', () => {
+  it('is the newest v* tag, ignoring other tags', () => {
+    assert.equal(latestReleaseDate(makeRepo()), '2026-03-06T00:00:00.000Z')
+  })
+
+  it('is undefined with no release tags', () => {
+    const root = mkdtempSync(join(scratch, 'untagged-'))
+    git(root, ['init', '-q', '-b', 'main'], '2026-01-01T00:00:00Z')
+    writeFileSync(join(root, 'f'), 'x')
+    git(root, ['add', '.'], '2026-01-01T00:00:00Z')
+    git(
+      root,
+      ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'm'],
+      '2026-01-01T00:00:00Z',
+    )
+    assert.equal(latestReleaseDate(root), undefined)
+  })
+})
+
+describe('lastmodFor and withLastmod', () => {
+  const repo = makeRepo()
+
+  it('dates a docs page from the doc it is synced from', () => {
+    assert.equal(lastmodFor('https://tapsmith.dev/guides/a/', repo), '2026-03-05T08:30:00.000Z')
+    assert.equal(lastmodFor('https://tapsmith.dev/b/', repo), '2026-01-10T10:00:00.000Z')
+  })
+
+  it('dates the changelog from the newest release', () => {
+    assert.equal(lastmodFor('https://tapsmith.dev/changelog/', repo), '2026-03-06T00:00:00.000Z')
+  })
+
+  it('gives a page it cannot date no lastmod', () => {
+    assert.equal(lastmodFor('https://tapsmith.dev/guides/unknown/', repo), undefined)
+  })
+
+  it('adds lastmod to a sitemap item, and leaves an undatable one untouched', () => {
+    const serialize = withLastmod(repo)
+    assert.deepEqual(serialize({ url: 'https://tapsmith.dev/guides/a/', priority: 1 }), {
+      url: 'https://tapsmith.dev/guides/a/',
+      priority: 1,
+      lastmod: '2026-03-05T08:30:00.000Z',
+    })
+    const item = { url: 'https://tapsmith.dev/guides/unknown/' }
+    assert.deepEqual(serialize(item), item)
+  })
+})
+
+describe('sourcesFor', () => {
+  it('maps the pages that are not synced docs', () => {
+    assert.deepEqual(sourcesFor('/'), ['website/src/pages/index.astro'])
+    assert.ok(sourcesFor('/benchmarks/')?.includes('website/src/pages/benchmarks.astro'))
+    assert.deepEqual(sourcesFor('/reference/api/device/'), ['docs/api-reference.md'])
+  })
+
+  // lastmod finds a docs page's source by its URL's last segment; sync-docs.mjs chooses the URL.
+  // Read from its text (it runs the sync on import), without depending on how the table is laid out.
+  it('holds for every page scripts/sync-docs.mjs syncs: the URL is named after the source file', () => {
+    const syncDocs = readFileSync(join(WEBSITE, 'scripts', 'sync-docs.mjs'), 'utf-8')
+    const pairs = [...syncDocs.matchAll(/src:\s*'([^']+\.md)',\s*dest:\s*'([^']+\.md)'/g)]
+    assert.ok(pairs.length >= 20, `found only ${pairs.length} src/dest pairs in sync-docs.mjs`)
+    for (const [, src, dest] of pairs) {
+      assert.equal(basename(dest), basename(src), `${src} is synced to ${dest}`)
+      const pathname = `/${dest.replace(/\.md$/, '')}/`
+      assert.deepEqual(
+        sourcesFor(pathname, () => true),
+        [`docs/${src}`],
+      )
+    }
+  })
+})
+
+describe('homepage structured data', () => {
+  const graph = homepageGraph()
+  const byType = (type) => graph['@graph'].find((node) => node['@type'] === type)
+
+  it('has an Organization, a WebSite and a SoftwareApplication', () => {
+    assert.deepEqual(
+      graph['@graph'].map((node) => node['@type']),
+      ['Organization', 'WebSite', 'SoftwareApplication'],
+    )
+    assert.equal(graph['@context'], 'https://schema.org')
+  })
+
+  it('describes the application as free developer tooling', () => {
+    const app = byType('SoftwareApplication')
+    assert.equal(app.applicationCategory, 'DeveloperApplication')
+    assert.equal(app.operatingSystem, 'iOS, Android, macOS, Linux')
+    assert.equal(app.offers.price, '0')
+    assert.equal(app.url, 'https://tapsmith.dev/')
+    assert.ok(app.sameAs.includes('https://github.com/tapsmith/tapsmith'))
+    assert.ok(app.sameAs.includes('https://www.npmjs.com/package/tapsmith'))
+  })
+
+  it('gives the Organization a name, url and logo, and cross-references by @id', () => {
+    const org = byType('Organization')
+    assert.deepEqual(
+      [org.name, org.url, org.logo],
+      ['Tapsmith', 'https://tapsmith.dev/', 'https://tapsmith.dev/logo.png'],
+    )
+    assert.equal(byType('WebSite').publisher['@id'], org['@id'])
+  })
+
+  it('round-trips through JSON, with < escaped so a string cannot close the script', () => {
+    const text = jsonLdScript({ name: '</script><b>' })
+    assert.ok(!text.includes('<'))
+    assert.deepEqual(JSON.parse(text), { name: '</script><b>' })
+  })
+})
+
+describe('breadcrumbList', () => {
+  const link = (label, href, isCurrent = false) => ({ type: 'link', label, href, isCurrent })
+  const sidebar = [
+    {
+      type: 'group',
+      label: 'Guides',
+      entries: [
+        link('Locators', '/guides/locators/'),
+        link('Watch Mode', '/guides/watch-mode/', true),
+      ],
+    },
+    {
+      type: 'group',
+      label: 'API',
+      entries: [{ type: 'group', label: 'Nested', entries: [link('Deep', '/deep/')] }],
+    },
+    link('Changelog', '/changelog/'),
+  ]
+
+  it('is Home, the sidebar group, then the page; only the last crumb has no URL', () => {
+    assert.deepEqual(breadcrumbList(sidebar), {
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://tapsmith.dev/' },
+        {
+          '@type': 'ListItem',
+          position: 2,
+          name: 'Guides',
+          item: 'https://tapsmith.dev/guides/locators/',
+        },
+        { '@type': 'ListItem', position: 3, name: 'Watch Mode' },
+      ],
+    })
+  })
+
+  it('handles a top-level page', () => {
+    const top = breadcrumbList([link('Changelog', '/changelog/', true)])
+    assert.deepEqual(
+      top.itemListElement.map((i) => i.name),
+      ['Home', 'Changelog'],
+    )
+  })
+
+  it('handles nested groups', () => {
+    const deep = breadcrumbList([
+      {
+        type: 'group',
+        label: 'API',
+        entries: [{ type: 'group', label: 'Nested', entries: [link('Deep', '/deep/', true)] }],
+      },
+    ])
+    assert.deepEqual(
+      deep.itemListElement.map((i) => i.name),
+      ['Home', 'API', 'Nested', 'Deep'],
+    )
+  })
+
+  it('is undefined for a page that is not in the sidebar', () => {
+    assert.equal(breadcrumbList([link('A', '/a/')]), undefined)
+    assert.equal(breadcrumbList([]), undefined)
+  })
+})
+
+describe('public/robots.txt', () => {
+  const lines = readFileSync(join(WEBSITE, 'public', 'robots.txt'), 'utf-8').split('\n')
+
+  it('allows crawling and names the sitemap index', () => {
+    assert.ok(lines.includes('User-agent: *'))
+    assert.ok(lines.includes('Allow: /'))
+    assert.ok(lines.includes('Sitemap: https://tapsmith.dev/sitemap-index.xml'))
+  })
+})
