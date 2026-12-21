@@ -8,7 +8,7 @@ export default {
     'src/starlightRouteData.ts',
   ],
   project: [
-    'src/**/*.{astro,ts,mjs}',
+    'src/**/*.{astro,ts,mjs,mdx}',
     'scripts/**/*.mjs',
     'functions/**/*.ts',
     'analytics/**/*.{ts,mjs}',

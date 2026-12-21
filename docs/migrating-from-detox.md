@@ -4,6 +4,8 @@ This guide is for teams with a Detox suite who want to move it to Tapsmith. Of t
 
 > Written against **Detox 20.51** and its documentation as of October 2026. Check [Detox's docs](https://wix.github.io/Detox/) for the version you run.
 
+Still deciding whether to switch? [Tapsmith vs Detox](https://tapsmith.dev/compare/tapsmith-vs-detox/) compares the two feature by feature, with sources, and says where Detox is the better fit.
+
 ## The big differences
 
 - **No native code in your app.** Detox works from inside your app: on Android through Gradle changes, a `DetoxTest` instrumentation class and a separate test APK, on iOS through a library it injects into the app process at launch. Tapsmith drives the app from outside through UIAutomator2 (Android) and XCUITest (iOS), the same way the platform's own UI tests do. It installs and tests the build you already have, React Native or not.

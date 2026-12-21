@@ -62,8 +62,22 @@ const FILES = [
     src: 'react-native.md',
     dest: 'guides/react-native.md',
     title: 'React Native and Expo',
-    seoTitle: 'React Native & Expo E2E Testing',
+    seoTitle: 'React Native & Expo Test Builds, Hermes & Expo Go',
     desc: 'End-to-end test React Native and Expo apps on iOS and Android: supported versions, build variants, Hermes, over-the-air updates and Expo Go.',
+  },
+  {
+    src: 'react-native-e2e-testing.md',
+    dest: 'guides/react-native-e2e-testing.md',
+    title: 'Testing React Native and Expo Apps',
+    seoTitle: 'How to E2E Test React Native & Expo Apps',
+    desc: 'A step-by-step guide to end-to-end testing a React Native or Expo app on iOS and Android: build it, write tests, reset state, mock the API and run in CI.',
+  },
+  {
+    src: 'playwright-for-mobile.md',
+    dest: 'guides/playwright-for-mobile.md',
+    title: 'Playwright for Mobile Apps',
+    seoTitle: 'Playwright for Mobile Apps: Native iOS & Android',
+    desc: 'Coming from Playwright? See how its locators, auto-waiting, assertions, network routes, trace viewer and UI mode map to tests of native iOS and Android apps.',
   },
   {
     src: 'webview.md',
@@ -318,6 +332,8 @@ const LINK_MAP = {
   'locators.md': '/guides/locators/',
   'network.md': '/guides/network/',
   'react-native.md': '/guides/react-native/',
+  'react-native-e2e-testing.md': '/guides/react-native-e2e-testing/',
+  'playwright-for-mobile.md': '/guides/playwright-for-mobile/',
   'webview.md': '/guides/webview/',
   'trace-viewer.md': '/guides/trace-viewer/',
   'watch-mode.md': '/guides/watch-mode/',
@@ -443,6 +459,9 @@ function rewriteLinks(content) {
   for (const [pattern, replacement] of LINK_REWRITES) {
     content = content.replace(pattern, replacement)
   }
+  // Docs link the site's own pages that are not docs (the compare pages) by their full URL,
+  // since the package ships the docs to read offline; on the site they stay on the site.
+  content = content.replace(/\]\(https:\/\/tapsmith\.dev(\/[^)]*)\)/g, (_, path) => `](${path})`)
   // Docs reference images as `images/<file>` so they render on GitHub;
   // the images dir is copied flat into website/public, so serve from `/`.
   // Handles both inline `](images/...)` and reference-style `]: images/...`.
