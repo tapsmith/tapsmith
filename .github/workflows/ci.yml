@@ -292,6 +292,11 @@ jobs:
       - name: SEO output check (canonical, JSON-LD, robots.txt, sitemap lastmod)
         run: npm run check-seo
 
+      # Audits the built pages in Chrome (website/lighthouserc.cjs). Failing audits and byte
+      # budgets fail the job; timings only warn. Each report's link is printed below.
+      - name: Lighthouse CI (accessibility, SEO, images, fonts, page weight)
+        run: npm run lighthouse
+
   test-app:
     name: Test App
     runs-on: ubuntu-latest

@@ -31,6 +31,31 @@ This runs automatically as part of `npm run dev` and `npm run build`. Do not edi
 | `npm run format`       | Prettier (write)                           |
 | `npm run format:check` | Prettier (check only)                      |
 | `npm run knip`         | Unused code detection                      |
+| `npm run lighthouse`   | Lighthouse CI on the built site (`dist/`)  |
+
+## Performance and accessibility
+
+- **Fonts.** Inter and JetBrains Mono are self-hosted from the `@fontsource-variable` packages through Astro's `fonts` setting (`astro.config.mjs`): latin subset, one variable file per family. `src/components/Fonts.astro` inlines their `@font-face` rules and preloads them; docs pages get it through the `Head` override, the homepage and `/benchmarks/` render it in their own `<head>`. Astro also generates a fallback face per family, Arial or Courier New resized to the font's metrics, so text doesn't shift when the font arrives. No page requests anything from another origin.
+- **Images.** Images go through `astro:assets` (`<Image>`, `<Picture>`, `getImage`) so they get AVIF/WebP renditions, `srcset` widths and explicit dimensions: the homepage screenshots and phone, the logos (`src/components/SiteLogo.astro`, and `src/components/SiteTitle.astro` for docs pages), and the video posters (`src/components/PosterVideo.astro`, which picks a poster width for the player with a few lines of inline script, since `poster` has no `srcset`). Files in `public/` are served as they are, so put an image a page shows in `src/assets/` and import it. The homepage screenshots are imported from `docs/images/`.
+- **Stylesheets** are inlined into each page (`build.inlineStylesheets`), so none blocks the first paint.
+
+### Lighthouse CI
+
+`npm run lighthouse` runs [Lighthouse CI](https://github.com/GoogleChrome/lighthouse-ci) on the built site, so run `npm run build` first. It serves `dist/`, audits `/`, `/getting-started/`, `/reference/api/locators/` and `/benchmarks/` three times each as a mid-range phone on a throttled mobile network, and checks the median run against `lighthouserc.cjs`. It needs Chrome installed. The CI `website` job runs it after the build.
+
+- **Fail the job:** the accessibility and SEO scores below 100; a failing `unsized-images`, `render-blocking-insight`, `image-delivery-insight` (oversized or old-format images), `canonical`, `meta-description`, `document-title`, `image-alt`, `heading-order` or `color-contrast` audit; any request to another origin (this is what keeps Google Fonts out); a page over its byte budget for everything, images or fonts.
+- **Warn only:** the performance score below 90, LCP over 2.5 s, CLS over 0.1, TBT over 200 ms. Timings vary between runs on shared CI runners; the warnings show in the job log.
+
+Byte budgets are per page, with headroom over what each page weighed when they were set (mobile, transfer size):
+
+| Page                       | Total  | Images | Fonts |
+| :------------------------- | :----- | :----- | :---- |
+| `/`                        | 129 KB | 21 KB  | 87 KB |
+| `/getting-started/`        | 181 KB | 13 KB  | 87 KB |
+| `/reference/api/locators/` | 178 KB | 13 KB  | 87 KB |
+| `/benchmarks/`             | 153 KB | 37 KB  | 87 KB |
+
+A new page is not audited until it is added to `PAGES` with its own budgets. In CI each report is uploaded to Lighthouse CI's temporary public storage (kept 7 days) and its link printed in the job log; locally they are written to `.lighthouseci/reports/`. To see why an audit fails, open the report and expand that audit.
 
 ## Deployment
 
