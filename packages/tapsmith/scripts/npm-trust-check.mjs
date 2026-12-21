@@ -59,7 +59,7 @@ export function workflowFile(env) {
 
 /**
  * The command that makes this repository's workflow a trusted publisher of
- * `name` (needs npm 11.10+ and a maintainer logged in with 2FA).
+ * `name` (needs an npm with `npm trust` and a maintainer logged in with 2FA).
  * @param {string} name
  * @param {Record<string, string | undefined>} env
  * @returns {string}

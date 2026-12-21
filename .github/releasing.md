@@ -15,5 +15,32 @@ Release notes are grouped by PR label per `.github/release.yml` (Features/Bug Fi
 The release workflow (`.github/workflows/release.yml`) builds and publishes:
 
 - **`@tapsmith/core-{darwin,linux}-{arm64,x64}`**: Platform-specific packages containing only the prebuilt `tapsmith-core` binary. Listed as `optionalDependencies` so npm auto-installs only the matching platform.
+- **`@tapsmith/agent-ios-simulator-{arm64,x64}`**: Prebuilt iOS simulator agents, one build per supported simulator SDK. Also `optionalDependencies`.
 - **`@tapsmith/agent-android`**: Android agent APKs. Listed as an `optionalDependency` of the main package and auto-installed on any platform.
+- **`@tapsmith/react-native`**: The in-app reset hooks, installed by users into their app.
 - **`tapsmith`**: Main package. Bundles the TypeScript SDK, CLI, proto file (`dist/proto/`), and trace viewer/UI mode web apps.
+
+## Trusted publishing
+
+`release.yml` publishes with [npm trusted publishing](https://docs.npmjs.com/trusted-publishers): no npm token is stored anywhere. Each publish job has `id-token: write`, and `npm publish` swaps the job's GitHub OIDC token for a short-lived publish token, which only works for a package whose npm settings name this repository and `release.yml` as a trusted publisher. Packages published this way get a provenance attestation automatically.
+
+**One-time setup (per package).** A maintainer with 2FA, logged in to npm (`npm login`, with an npm recent enough to have `npm trust`: `npm trust --help`), runs:
+
+```bash
+for pkg in tapsmith @tapsmith/react-native @tapsmith/agent-android \
+  @tapsmith/agent-ios-simulator-arm64 @tapsmith/agent-ios-simulator-x64 \
+  @tapsmith/core-darwin-arm64 @tapsmith/core-darwin-x64 \
+  @tapsmith/core-linux-arm64 @tapsmith/core-linux-x64; do
+  npm trust github "$pkg" --file release.yml --repository tapsmith/tapsmith --allow-publish
+done
+```
+
+(or, per package on npmjs.com: **Settings → Trusted Publisher → GitHub Actions**, organization `tapsmith`, repository `tapsmith`, workflow `release.yml`, no environment). `npm trust list <pkg>` shows what is configured.
+
+**Check it without releasing.** Run **Release** from the Actions tab (`gh workflow run release.yml`): a manual run only runs the **Check npm trusted publishing** job, which asks npm for a publish token for every package and lists any it refuses, with the command that fixes each. It builds and publishes nothing.
+
+**On every release** that same check runs alongside the builds, and every publish job waits for it. npm itself does not report a failed token exchange: it falls back to a placeholder token and fails with a misleading `E404 Not Found - PUT`, after the packages before it have published. The check turns that into a failure before anything reaches npm.
+
+**Adding a package.** A new package directory under `npm-packages/` is picked up by the check (`packages/tapsmith/scripts/npm-trust-check.mjs`) automatically, and fails it until the package is set up. npm cannot add a trusted publisher to a package that does not exist yet, so publish its first version by hand (`npm publish --access public` from its directory), then run `npm trust github` for it as above.
+
+**Keep install and build steps out of jobs with `id-token: write`.** A dependency's install script running in such a job could request the OIDC token and publish our packages. That is why `tapsmith` and `@tapsmith/react-native` are built and packed in jobs with no id-token permission, and their publish jobs only publish the tarball.
