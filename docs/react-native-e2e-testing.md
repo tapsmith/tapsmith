@@ -103,7 +103,7 @@ test("shows an empty state when there are no orders", async ({ device }) => {
 });
 ```
 
-The same API can change a real response, fail a request or wait for one. No mock server and no change to the app are needed. [Network interception](network.md) has the details, including how to mock a request the app sends as it launches.
+The same API can change a real response, fail a request or wait for one. No mock server is needed. On an Android emulator, use a Google APIs or AOSP system image rather than a Google Play one, or HTTPS requests can't be routed ([Android emulator image requirements](network.md#android-emulator-image-requirements)). [Network interception](network.md) has the details, including how to mock a request the app sends as it launches.
 
 ## 7. Debug a failure
 

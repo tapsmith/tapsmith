@@ -224,7 +224,10 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
       },
       detox: {
         text: 'An npm package, plus Gradle changes, a DetoxTest class and a test APK on Android, and applesimutils on iOS.',
-        sources: ['https://github.com/wix/Detox/blob/master/docs/introduction/project-setup.mdx'],
+        sources: [
+          'https://github.com/wix/Detox/blob/master/docs/introduction/project-setup.mdx',
+          'https://github.com/wix/Detox/blob/master/docs/introduction/environment-setup.md',
+        ],
       },
     },
   },
@@ -286,8 +289,8 @@ export const COMPARISON_ROWS: ComparisonRow[] = [
     homepage: true,
     tapsmith: 'Y',
     tapsmithNote: {
-      text: 'device.route() fulfils, modifies or aborts the app’s HTTP and HTTPS requests.',
-      href: '/guides/network/',
+      text: 'device.route() fulfils, modifies or aborts the app’s HTTP and HTTPS requests (Android emulators need a Google APIs or AOSP image for HTTPS).',
+      href: '/guides/network/#android-emulator-image-requirements',
     },
     marks: { appium: 'P', maestro: 'N', detox: 'N', e2e: 'N' },
     notes: {

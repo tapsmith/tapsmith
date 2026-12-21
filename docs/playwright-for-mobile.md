@@ -52,7 +52,7 @@ The differences are the ones a phone makes: the fixture is `device` rather than 
 | Actionability checks before an action | Same idea: an action waits for its element to be visible, and a tap also waits for it to be enabled and not covered (by the keyboard, a sheet or another view) | [Waiting strategies](writing-tests.md#waiting-strategies) |
 | Web-first assertions: `toBeVisible()`, `toHaveText()`, `toHaveCount()`, … | Same, retried until they pass or time out | [Assertions](api-reference.md#assertions) |
 | `expect.soft()`, `expect.poll()` | Same | |
-| `page.route()`, `route.fulfill()`, `continue()`, `abort()`, `fetch()` | `device.route()` with the same `Route` methods | Works on the app's own HTTP and HTTPS traffic, with no proxy setup in the app. [Network interception](network.md) |
+| `page.route()`, `route.fulfill()`, `continue()`, `abort()`, `fetch()` | `device.route()` with the same `Route` methods | Works on the app's own HTTP and HTTPS traffic; Android emulators need a Google APIs or AOSP image for HTTPS ([requirements](network.md#android-emulator-image-requirements)). [Network interception](network.md) |
 | `page.waitForRequest()`, `waitForResponse()` | `device.waitForRequest()`, `waitForResponse()` | |
 | `request` fixture | `request` fixture | Call your backend from a test to seed data. [API testing](writing-tests.md#api-testing-with-the-request-fixture) |
 | `storageState` | `device.saveAppState()` and `test.use({ appState })` | Sign in once in a setup project, restore the app's data in every test. [Authentication patterns](writing-tests.md#authentication-patterns) |
