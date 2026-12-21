@@ -5,8 +5,9 @@
 //
 // What it does:
 //   1. Copies each docs/*.md file into src/content/docs/<target>, adding
-//      Starlight frontmatter (title + description) and stripping the
-//      leading `# Heading`.
+//      Starlight frontmatter (title, search-result title, description) and
+//      stripping the leading `# Heading`. Titles and descriptions are kept
+//      unique and in range by scripts/docs-seo.test.mjs.
 //   2. Splits api-reference.md into 11 focused sub-pages under
 //      src/content/docs/reference/api/.
 //   3. Rewrites internal cross-reference links to match Starlight's
@@ -33,157 +34,183 @@ const FILES = [
     src: 'getting-started.md',
     dest: 'getting-started.md',
     title: 'Installation & First Test',
-    desc: 'Get up and running with Tapsmith in minutes. Install, configure, and write your first mobile test.',
+    seoTitle: 'Get Started: Mobile E2E Testing for iOS & Android',
+    desc: 'Install Tapsmith, configure a project and run your first Playwright-style end-to-end test on an iOS simulator or Android emulator in minutes.',
   },
   {
     src: 'writing-tests.md',
     dest: 'writing-tests.md',
     title: 'Writing Tests',
-    desc: 'Learn how to structure tests, use screen objects, manage test state, and follow best practices.',
+    seoTitle: 'Writing Mobile Tests: Structure & Best Practices',
+    desc: 'Structure iOS and Android E2E tests with fixtures, screen objects and isolated app state, and follow the practices that keep a mobile suite reliable.',
   },
   {
     src: 'locators.md',
     dest: 'guides/locators.md',
     title: 'Locators',
-    desc: 'Choose the right locator strategy for reliable, accessible mobile element queries.',
+    seoTitle: 'Locator Guide: Find iOS & Android Elements',
+    desc: 'Pick the right locator for each mobile element: role, text, label or test ID. Write queries that stay reliable, accessible and the same on iOS and Android.',
   },
   {
     src: 'network.md',
     dest: 'guides/network.md',
     title: 'Network Interception',
-    desc: 'Mock, modify, and inspect HTTP requests with Playwright-style route handlers.',
+    seoTitle: 'Mock Network Requests in iOS & Android Tests',
+    desc: 'Mock, modify, block and inspect HTTP and HTTPS requests in iOS and Android app tests with Playwright-style route handlers and no proxy setup in your app.',
   },
   {
     src: 'react-native.md',
     dest: 'guides/react-native.md',
     title: 'React Native and Expo',
-    desc: 'Supported versions, build variants, Hermes, over-the-air updates and Expo Go when testing React Native apps.',
+    seoTitle: 'React Native & Expo E2E Testing',
+    desc: 'End-to-end test React Native and Expo apps on iOS and Android: supported versions, build variants, Hermes, over-the-air updates and Expo Go.',
   },
   {
     src: 'webview.md',
     dest: 'guides/webview.md',
     title: 'WebView Testing',
-    desc: 'Test hybrid apps by switching between native and web contexts.',
+    seoTitle: 'WebView Testing: Hybrid App E2E on iOS & Android',
+    desc: 'Test hybrid apps end to end: switch between native and WebView contexts and drive web content with CSS selectors on both iOS and Android.',
   },
   {
     src: 'trace-viewer.md',
     dest: 'guides/trace-viewer.md',
     title: 'Trace Viewer',
-    desc: 'Record and inspect step-by-step test execution with screenshots, hierarchy, and network.',
+    seoTitle: 'Trace Viewer: Debug Mobile Test Failures',
+    desc: 'Record a trace of every test action with screenshots, view hierarchy and network calls, then step through a failed mobile test in the trace viewer.',
   },
   {
     src: 'warm-reset.md',
     dest: 'guides/warm-reset.md',
     title: 'Warm App Reset',
-    desc: 'Reset app state in-process in about a second with @tapsmith/react-native and automatic per-test isolation.',
+    seoTitle: 'Fast App Reset Between Mobile Tests (React Native)',
+    desc: 'Reset React Native app state in-process in about a second with @tapsmith/react-native, so every mobile test starts clean without a slow reinstall.',
   },
   {
     src: 'watch-mode.md',
     dest: 'guides/watch-mode.md',
     title: 'Watch Mode',
-    desc: 'Fast terminal-based iteration with persistent device sessions.',
+    seoTitle: 'Watch Mode: Rerun Mobile Tests on Save',
+    desc: 'Iterate on iOS and Android tests from the terminal: watch mode keeps the daemon, device and app agent alive, so re-runs skip the slow setup.',
   },
   {
     src: 'ui-mode.md',
     dest: 'guides/ui-mode.md',
     title: 'UI Mode',
-    desc: 'Browser-based interactive test runner with MCP integration.',
+    seoTitle: 'UI Mode: Interactive Mobile Test Runner',
+    desc: 'Run and debug iOS and Android tests in a browser-based UI with a test tree, live device mirrors, trace actions and a built-in MCP endpoint for agents.',
   },
   {
     src: 'parallel-and-sharding.md',
     dest: 'guides/parallel-and-sharding.md',
     title: 'Parallel Execution',
-    desc: 'Run tests across multiple devices with work-stealing distribution and CI sharding.',
+    seoTitle: 'Run Mobile Tests in Parallel & Sharded on CI',
+    desc: 'Run mobile tests in parallel across several simulators and emulators with work-stealing distribution, then shard the suite across CI machines.',
   },
   {
     src: 'multi-device.md',
     dest: 'guides/multi-device.md',
     title: 'Multi-Device Tests',
-    desc: 'Drive two app sessions from one test with device groups (use.devices).',
+    seoTitle: 'Multi-Device Testing: Two Phones in One Test',
+    desc: 'Drive two app sessions from a single test with device groups (use.devices), for chat, calls, sync and any other flow that needs two users on two phones.',
   },
   {
     src: 'debugging.md',
     dest: 'guides/debugging.md',
     title: 'Debugging',
-    desc: 'Troubleshoot test failures, flaky tests, and common issues.',
+    seoTitle: 'Debugging Flaky iOS & Android E2E Tests',
+    desc: 'Troubleshoot failing and flaky mobile E2E tests: read the failure, step through the trace, use screenshots and retries and fix common setup problems.',
   },
   {
     src: 'mcp-server.md',
     dest: 'guides/mcp-server.md',
     title: 'MCP Server',
-    desc: 'Integrate Tapsmith with AI coding agents via the Model Context Protocol.',
+    seoTitle: 'MCP Server: Mobile Testing for AI Coding Agents',
+    desc: 'Connect Claude Code, Cursor or any MCP client to Tapsmith so an AI agent can inspect a live app, tap through it, and run and debug iOS and Android tests.',
   },
   {
     src: 'agents.md',
     dest: 'guides/agents.md',
     title: 'AI Coding Agents',
-    desc: 'Set up and run Tapsmith unattended from Claude Code, Codex, or Cursor.',
+    seoTitle: 'Mobile Testing with Claude Code, Codex & Cursor',
+    desc: 'Set up Tapsmith so an AI coding agent such as Claude Code, Codex or Cursor can write, run and fix iOS and Android tests unattended, step by step.',
   },
   {
     src: 'migrating-from-maestro.md',
     dest: 'guides/migrating-from-maestro.md',
     title: 'Migrating from Maestro',
-    desc: 'Port a Maestro suite to Tapsmith: YAML flows to TypeScript tests, concept by concept.',
+    seoTitle: 'Migrate from Maestro to Tapsmith: YAML to TypeScript',
+    desc: 'Switch from Maestro to Tapsmith: port YAML flows to TypeScript tests concept by concept, with real locators, assertions and auto-waiting in code.',
   },
   {
     src: 'migrating-from-detox.md',
     dest: 'guides/migrating-from-detox.md',
     title: 'Migrating from Detox',
-    desc: 'Port a Detox suite to Tapsmith: matchers to locators, synchronization to auto-waiting, .detoxrc to config.',
+    seoTitle: 'Migrate from Detox to Tapsmith: React Native E2E',
+    desc: 'Switch from Detox to Tapsmith: map matchers to locators, synchronization to auto-waiting and .detoxrc to tapsmith.config.ts for React Native E2E tests.',
   },
   {
     src: 'migrating-from-appium.md',
     dest: 'guides/migrating-from-appium.md',
     title: 'Migrating from Appium',
-    desc: 'Port an Appium suite to Tapsmith: capabilities to config, XPath to role and text locators, explicit waits to auto-waiting.',
+    seoTitle: 'Migrate from Appium to Tapsmith: Mobile E2E Tests',
+    desc: 'Switch from Appium to Tapsmith: map capabilities to config, XPath to role and text locators and explicit waits to auto-waiting in your mobile tests.',
   },
   {
     src: 'ci-setup.md',
     dest: 'platform/ci-setup.md',
     title: 'CI Setup',
-    desc: 'Run Tapsmith tests in GitHub Actions and other CI environments.',
+    seoTitle: 'Run Mobile E2E Tests in GitHub Actions & CI',
+    desc: 'Run iOS and Android E2E tests in GitHub Actions and other CI: Android emulator and macOS simulator workflows, sharding and test artifact uploads.',
   },
   {
     src: 'ios-physical-devices.md',
     dest: 'platform/ios-physical-devices.md',
     title: 'iOS Physical Devices',
-    desc: 'Set up Tapsmith for testing on physical iOS devices.',
+    seoTitle: 'Test on Physical iOS Devices: iPhone & iPad Setup',
+    desc: 'Run Tapsmith tests on a real iPhone or iPad: build and sign the iOS test agent, trust the device and run your suite, step by step.',
   },
   {
     src: 'ios-network-capture.md',
     dest: 'platform/ios-network-capture.md',
     title: 'iOS Network Capture',
-    desc: 'Configure HTTPS interception on iOS simulators.',
+    seoTitle: 'iOS Simulator HTTPS Network Capture & Interception',
+    desc: 'Set up HTTPS capture on iOS simulators so Tapsmith can record, mock and modify your app’s network traffic during tests, and fix the usual trust issues.',
   },
   {
     src: 'ios-physical-device-network-tracing.md',
     dest: 'platform/ios-physical-device-network-tracing.md',
     title: 'iOS Device Network Tracing',
-    desc: 'Network capture on physical iOS devices.',
+    seoTitle: 'Capture Network Traffic on Physical iOS Devices',
+    desc: 'Record your app’s network traffic on a real iPhone or iPad during a test run and see each request in the trace, with the setup and limits explained.',
   },
   {
     src: 'configuration.md',
     dest: 'reference/configuration.md',
     title: 'Configuration',
-    desc: 'All tapsmith.config.ts options with defaults and examples.',
+    seoTitle: 'tapsmith.config.ts Reference: All Config Options',
+    desc: 'Every tapsmith.config.ts option with its default and an example: devices, projects, timeouts, retries, reporters, tracing and app launch settings.',
   },
   {
     src: 'environment-variables.md',
     dest: 'reference/environment-variables.md',
     title: 'Environment Variables',
-    desc: 'Environment variables for the Tapsmith daemon and CI.',
+    seoTitle: 'Environment Variables Reference for Tapsmith & CI',
+    desc: 'All environment variables that configure the Tapsmith daemon, devices and CI runs, with what each one does and when you would set it.',
   },
   {
     src: 'telemetry.md',
     dest: 'reference/telemetry.md',
     title: 'Telemetry',
-    desc: 'Exactly what anonymous usage data Tapsmith collects, what it never does, and how to opt out.',
+    seoTitle: 'Telemetry: What Data Tapsmith Collects & Opt-Out',
+    desc: 'Exactly what anonymous usage data Tapsmith collects, what it never collects, and how to opt out with TAPSMITH_TELEMETRY=0, DO_NOT_TRACK or your config.',
   },
   {
     src: 'trace-format.md',
     dest: 'reference/trace-format.md',
     title: 'Trace Archive Format',
-    desc: 'The versioned contract for what a Tapsmith trace .zip contains, with its JSON Schema.',
+    seoTitle: 'Trace Archive Format: Tapsmith trace.zip Spec',
+    desc: 'The versioned contract for what a Tapsmith trace .zip contains, with its JSON Schema, so you can build your own tools on top of mobile test traces.',
   },
 ]
 
@@ -194,49 +221,56 @@ const API_SPLITS = [
   {
     dest: 'reference/api/locators.md',
     title: 'Locators',
-    desc: 'Find UI elements with getByText, getByRole, getByDescription, and other locator methods.',
+    seoTitle: 'Locators API Reference: getByRole, getByText & More',
+    desc: 'Find UI elements on iOS and Android with getByText, getByRole, getByDescription and the other locator methods, plus filtering, chaining and strict mode.',
     startMarker: '## Locators',
     endMarker: '## Device',
   },
   {
     dest: 'reference/api/device.md',
     title: 'Device',
-    desc: 'Device-level actions: swipe, press keys, launch apps, manage permissions, and control device state.',
+    seoTitle: 'Device API Reference: Swipe, Launch, Permissions',
+    desc: 'Device-level actions for mobile tests: swipe, press keys, launch and terminate apps, grant permissions, rotate the screen and control device state.',
     startMarker: '## Device',
     endMarker: '### Network Interception',
   },
   {
     dest: 'reference/api/network.md',
     title: 'Network',
-    desc: 'Intercept, mock, and modify network requests with the Route API.',
+    seoTitle: 'Network API Reference: Route, Mock & Intercept',
+    desc: 'Intercept, mock and modify network requests with the Route API (fulfill, continue, abort) and wait for requests and responses in iOS and Android tests.',
     startMarker: '### Network Interception',
     endMarker: '## ElementHandle',
   },
   {
     dest: 'reference/api/element-handle.md',
     title: 'ElementHandle',
-    desc: 'Tap, type, scroll, drag, and query elements with the lazy locator API.',
+    seoTitle: 'ElementHandle API: Tap, Type, Scroll & Drag',
+    desc: 'Tap, type, scroll, drag and query elements with the lazy, auto-waiting ElementHandle and locator API, with every method, option and return type.',
     startMarker: '## ElementHandle',
     endMarker: '## Assertions',
   },
   {
     dest: 'reference/api/assertions.md',
     title: 'Assertions',
-    desc: 'Auto-waiting assertions for locators and generic value assertions.',
+    seoTitle: 'Assertions API: Auto-Waiting expect for Mobile',
+    desc: 'Auto-waiting expect assertions for mobile locators, such as toBeVisible, toHaveText and toHaveCount, plus generic value assertions and custom timeouts.',
     startMarker: '## Assertions',
     endMarker: '## Test Runner',
   },
   {
     dest: 'reference/api/test-runner.md',
     title: 'Test Runner',
-    desc: 'Define tests, describe blocks, hooks, fixtures, projects, and configuration.',
+    seoTitle: 'Test Runner API: test, describe, Hooks & Fixtures',
+    desc: 'Define tests with test and describe, use hooks and fixtures, and set up projects, timeouts and retries with the Tapsmith test runner API for mobile apps.',
     startMarker: '## Test Runner',
     endMarker: '## API Request Fixture',
   },
   {
     dest: 'reference/api/request.md',
     title: 'Request Fixture',
-    desc: 'Make HTTP requests from tests with the request fixture.',
+    seoTitle: 'Request Fixture API: HTTP Requests in Mobile Tests',
+    desc: 'Make HTTP requests to your backend from a mobile test with the request fixture, using baseURL and shared headers, to seed data or check server state.',
     startMarker: '## API Request Fixture',
     endMarker: '## Configuration',
   },
@@ -244,28 +278,32 @@ const API_SPLITS = [
   {
     dest: 'reference/api/tracing.md',
     title: 'Tracing',
-    desc: 'Record step-by-step traces with screenshots, hierarchy, and network.',
+    seoTitle: 'Tracing API Reference: Record Mobile Test Traces',
+    desc: 'Record step-by-step traces of a mobile test with screenshots, view hierarchy and network calls, and control when traces are kept, from the API or the CLI.',
     startMarker: '## Tracing',
     endMarker: '## Reporters',
   },
   {
     dest: 'reference/api/reporters.md',
     title: 'Reporters',
-    desc: 'Built-in and custom reporters for test results.',
+    seoTitle: 'Reporters API: Built-in & Custom Test Reporters',
+    desc: 'Choose built-in reporters (list, line, dot, JSON, HTML, JUnit) or write a custom one to send Tapsmith mobile test results to your CI and dashboards.',
     startMarker: '## Reporters',
     endMarker: '## CLI',
   },
   {
     dest: 'reference/api/cli.md',
     title: 'CLI',
-    desc: 'Command-line interface, flags, and video recording.',
+    seoTitle: 'CLI Reference: Run & Manage Mobile Tests',
+    desc: 'The Tapsmith command-line interface: run tests, pick devices and projects, use watch, UI and trace modes, shard on CI and record video, with every flag.',
     startMarker: '## CLI',
     endMarker: '## WebView Testing',
   },
   {
     dest: 'reference/api/webview.md',
     title: 'WebView',
-    desc: 'Test hybrid apps with CSS selectors in WebView contexts.',
+    seoTitle: 'WebView API Reference: CSS Selectors in Hybrid Apps',
+    desc: 'Test hybrid apps from the WebView API: list and switch contexts, then use CSS selectors, locators and assertions inside web content on iOS and Android.',
     startMarker: '## WebView Testing',
     endMarker: null,
   },
@@ -418,9 +456,14 @@ function stripFirstHeading(content) {
   return content.replace(/^# .+(?:\r?\n)+/, '')
 }
 
-function addFrontmatter(content, title, description) {
+// `title` is the short sidebar label and H1; `seoTitle` is what search results
+// show. Starlight lets a `<title>` entry in `head` replace the one it builds
+// from `title`, but the replacement gets no " | Tapsmith" suffix, so add it.
+const SEO_TITLE_SUFFIX = ' | Tapsmith'
+
+function addFrontmatter(content, title, description, seoTitle) {
   const escape = (str) => str.replace(/"/g, '\\"')
-  return `---\ntitle: "${escape(title)}"\ndescription: "${escape(description)}"\n---\n\n${content}`
+  return `---\ntitle: "${escape(title)}"\ndescription: "${escape(description)}"\nhead:\n  - tag: title\n    content: "${escape(seoTitle + SEO_TITLE_SUFFIX)}"\n---\n\n${content}`
 }
 
 // ─── Package-manager tabs ───
@@ -486,7 +529,7 @@ for (const file of FILES) {
     content = `${PM_TABS_IMPORT}\n\n${packageManagerTabs(content, file.src)}`
     dest = dest.replace(/\.md$/, '.mdx')
   }
-  content = addFrontmatter(content, file.title, file.desc)
+  content = addFrontmatter(content, file.title, file.desc, file.seoTitle)
 
   writeDoc(dest, content)
   count++
@@ -522,7 +565,7 @@ if (existsSync(apiRefPath)) {
     section = section.replace(/^##+ .+\n+/, '')
 
     section = rewriteLinks(section)
-    section = addFrontmatter(section, split.title, split.desc)
+    section = addFrontmatter(section, split.title, split.desc, split.seoTitle)
 
     writeDoc(split.dest, section)
     count++
