@@ -20,12 +20,20 @@ function structuredData(html) {
 }
 
 /**
- * @param {{ home: string, notFound: string, docsPage: string, sitemap: string, robots: string,
- *   fullHistory: boolean }} built the built files' text; `fullHistory` says whether the build
+ * @param {{ home: string, notFound: string, docsPage: string, comparePage: string,
+ *   sitemap: string, robots: string, fullHistory: boolean }} built the built files' text; `fullHistory` says whether the build
  *   could date pages (a shallow clone gets no <lastmod>, by design)
  * @returns {string[]} what is wrong, empty when all is well
  */
-export function seoProblems({ home, notFound, docsPage, sitemap, robots, fullHistory }) {
+export function seoProblems({
+  home,
+  notFound,
+  docsPage,
+  comparePage,
+  sitemap,
+  robots,
+  fullHistory,
+}) {
   const problems = []
 
   const homeCanonicals = canonicals(home)
@@ -47,6 +55,16 @@ export function seoProblems({ home, notFound, docsPage, sitemap, robots, fullHis
     problems.push('a docs page has no BreadcrumbList JSON-LD')
   }
 
+  // The /compare/ pages are custom StarlightPage routes: their own TechArticle, plus the
+  // BreadcrumbList the route middleware gives every page in the sidebar.
+  const compareTypes = structuredData(comparePage).map((node) => node['@type'])
+  for (const type of ['TechArticle', 'BreadcrumbList']) {
+    if (!compareTypes.includes(type)) problems.push(`a compare page has no ${type} JSON-LD`)
+  }
+  if (canonicals(comparePage).length !== 1) {
+    problems.push('a compare page needs exactly one canonical')
+  }
+
   if (!/^Sitemap: https:\/\/tapsmith\.dev\/sitemap-index\.xml$/m.test(robots)) {
     problems.push('robots.txt has no Sitemap line for sitemap-index.xml')
   }
@@ -56,8 +74,9 @@ export function seoProblems({ home, notFound, docsPage, sitemap, robots, fullHis
     problems.push('the sitemap has a <lastmod> that is not a date')
   }
   if (fullHistory) {
-    // The homepage is dated from its own file, a docs page from the doc it is synced from.
-    for (const path of ['/', '/getting-started/']) {
+    // The homepage is dated from its own file, a docs page from the doc it is synced from, a
+    // compare page from its prose and the comparison data.
+    for (const path of ['/', '/getting-started/', '/compare/tapsmith-vs-maestro/']) {
       if (!sitemap.includes(`<loc>https://tapsmith.dev${path}</loc><lastmod>`)) {
         problems.push(
           `the sitemap has no <lastmod> for ${path} although git history is complete (is the sitemap integration wired in, does the checkout fetch full history, does the page's source file still exist?)`,
