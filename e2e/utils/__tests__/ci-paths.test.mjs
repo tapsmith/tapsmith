@@ -177,6 +177,22 @@ test("test-app, React Native hooks and e2e changes start both E2E workflows", ()
   })
 })
 
+test("markdown and site config that the SDK's docs tests read start typescript", () => {
+  // cli-docs.test.ts, no-ticket-refs.test.ts and docs-workflows.test.ts read these.
+  for (const file of [
+    "tools/promo/README.md",
+    "web-tests/README.md",
+    ".github/releasing.md",
+    ".github/actionlint.yaml",
+    "website/README.md",
+    "website/astro.config.mjs",
+    ".claude/skills/review-loop/SKILL.md",
+    "README.md",
+  ]) {
+    assert.ok(started(file).ci.includes("typescript"), file)
+  }
+})
+
 test("web-tests, benchmark results and promo changes start only their own jobs", () => {
   assert.deepEqual(started("web-tests/ui-mode/run.spec.ts"), { ci: ["ui-web"], e2eAndroid: false, e2eIos: false })
   assert.deepEqual(started("benchmarks/results/2026-12-01.json"), { ci: ["website"], e2eAndroid: false, e2eIos: false })

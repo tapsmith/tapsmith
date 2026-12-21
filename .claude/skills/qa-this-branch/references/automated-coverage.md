@@ -49,7 +49,7 @@ Also on PRs, path-filtered: **iOS Agent** (`ios.yml`, on `ios-agent/**`,
 `e2e-android.yml` and `e2e-ios.yml` take `paths` lists (`e2e/utils/ci-paths.mjs` holds
 both): a PR touching only docs, the website, tooling, other workflows or the other
 platform's files starts no run of that workflow at all. Then that platform's E2E cells
-are not `pending-ci`: say "outside the workflow's paths".
+are not `pending-ci`: mark them `unaffected: outside <workflow>'s paths`.
 
 | Workflow | Coverage |
 |---|---|
