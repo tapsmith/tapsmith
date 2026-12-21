@@ -1,12 +1,12 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
 @import 'tailwindcss';
 
 :root {
-  --sl-font: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --sl-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  --sl-font: var(--font-inter);
+  --sl-font-mono: var(--font-jetbrains-mono);
 
   --sl-color-accent-low: #fef6f3;
-  --sl-color-accent: #b8562a;
+  /* Was #b8562a: 4.1:1 on inline-code and tinted backgrounds, under the 4.5:1 minimum */
+  --sl-color-accent: #a84c22;
   --sl-color-accent-high: #6e3520;
 
   --sl-color-hairline: #edebe8;
@@ -75,6 +75,12 @@ html {
 }
 .sl-markdown-content ol:not(:where(.not-content *)) {
   list-style: decimal;
+}
+
+/* Preflight also strips link underlines. Starlight underlines links in content,
+   and without it a link differs from the text around it by colour alone. */
+.sl-markdown-content a:not(:where(.not-content *)) {
+  text-decoration: underline;
 }
 
 [aria-current='page'],

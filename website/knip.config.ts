@@ -13,6 +13,12 @@ export default {
     'functions/**/*.ts',
     'analytics/**/*.{ts,mjs}',
   ],
-  // @fontsource/inter: read by file path (require.resolve) for the benchmarks preview image.
-  ignoreDependencies: ['tailwindcss', '@fontsource/inter'],
+  // Font packages read by file path: @fontsource/inter by require.resolve for the benchmarks
+  // preview image, the @fontsource-variable ones by the `fonts` setting in astro.config.mjs.
+  ignoreDependencies: [
+    'tailwindcss',
+    '@fontsource/inter',
+    '@fontsource-variable/inter',
+    '@fontsource-variable/jetbrains-mono',
+  ],
 }

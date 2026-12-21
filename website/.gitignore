@@ -30,3 +30,6 @@ src/promo-version.json
 # written by scripts/sync-benchmarks.mjs at build time
 src/data/benchmarks.json
 public/benchmarks/
+
+# Lighthouse CI runs and reports (npm run lighthouse)
+.lighthouseci/

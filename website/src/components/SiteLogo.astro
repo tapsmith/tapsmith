@@ -1,0 +1,37 @@
+---
+// The Tapsmith logo for pages with their own header and footer (the homepage,
+// /benchmarks/): both theme variants, sized and in WebP at 1x/2x/3x, so neither
+// shifts layout or downloads more pixels than it shows. CSS on the page shows
+// the one matching the theme (.tp-logo-light / .tp-logo-dark).
+import { Image } from 'astro:assets'
+import logoLight from '../assets/logo.png'
+import logoDark from '../assets/logo-dark.png'
+
+interface Props {
+  /** Rendered height in CSS pixels; the page's CSS sets the same. */
+  height: number
+  class?: string
+  /** `eager` for the header, which is on screen when the page opens */
+  loading?: 'eager' | 'lazy'
+}
+
+const { height, class: className, loading = 'lazy' } = Astro.props
+const densities = [1, 2, 3]
+---
+
+<Image
+  src={logoLight}
+  alt="Tapsmith"
+  height={height}
+  densities={densities}
+  loading={loading}
+  class:list={['tp-logo-img', 'tp-logo-light', className]}
+/>
+<Image
+  src={logoDark}
+  alt="Tapsmith"
+  height={height}
+  densities={densities}
+  loading={loading}
+  class:list={['tp-logo-img', 'tp-logo-dark', className]}
+/>
