@@ -3,6 +3,15 @@
 import { defineRouteMiddleware } from '@astrojs/starlight/route-data'
 import { breadcrumbList, jsonLdScript } from './lib/structured-data.mjs'
 
+// The heading and the wrapper Starlight puts around it (anchor link, spacing) each take the
+// size of the level below
+const API_HEADING_SIZES = [2, 3, 4, 5]
+  .map(
+    (level) =>
+      `.sl-markdown-content :is(h${level},.sl-heading-wrapper.level-h${level}):not(:where(.not-content *)){font-size:var(--sl-text-h${level + 1})}`,
+  )
+  .join('')
+
 export const onRequest = defineRouteMiddleware((context) => {
   const route = context.locals.starlightRoute
 
@@ -10,6 +19,16 @@ export const onRequest = defineRouteMiddleware((context) => {
   if (route.id === '404') {
     route.head = route.head.filter((tag) => !(tag.tag === 'link' && tag.attrs?.rel === 'canonical'))
     return
+  }
+
+  // API reference pages are sections of docs/api-reference.md whose headings sync-docs
+  // raises a level (`###` -> `##`) so the page outline doesn't skip from h1 to h3. Keep
+  // them the size they were, and the table of contents to the method headings.
+  if (route.id.startsWith('reference/api/')) {
+    route.head.push({ tag: 'style', content: API_HEADING_SIZES })
+    if (route.toc) {
+      route.toc.items = route.toc.items.map((item) => ({ ...item, children: [] }))
+    }
   }
 
   const breadcrumbs = breadcrumbList(route.sidebar)
