@@ -1,5 +1,6 @@
 ---
 import '../styles/global.css'
+import BenchmarkNotes, { type BenchmarkNote } from '../components/BenchmarkNotes.astro'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import {
@@ -155,7 +156,7 @@ type Footnote =
       id: string
       kind: 'failed'
       tool: string
-      where: string
+      platform: string
       passes: string
       note: { text: string; url?: string } | null
       failedMs: number[]
@@ -172,13 +173,16 @@ function addFootnote(key: string, make: (id: string) => Footnote): { id: string;
   return { id, n: Number(id.slice(3)) }
 }
 const unsupportedNote = (r: UnsupportedResult) =>
-  addFootnote(`u\u0000${r.tool}\u0000${r.reason}\u0000${r.docsUrl ?? ''}`, (id) => ({
-    id,
-    kind: 'unsupported',
-    tool: toolName(r.tool),
-    reason: r.reason,
-    docsUrl: r.docsUrl,
-  }))
+  addFootnote(
+    `u\u0000${r.tool}\u0000${r.scenario}\u0000${r.reason}\u0000${r.docsUrl ?? ''}`,
+    (id) => ({
+      id,
+      kind: 'unsupported',
+      tool: toolName(r.tool),
+      reason: r.reason,
+      docsUrl: r.docsUrl,
+    }),
+  )
 // Only failed runs with something to add (a note or their durations) get a footnote.
 const failureNote = (r: MeasuredResult) =>
   r.passed < r.runs && (r.note || (r.failedMs?.length ?? 0) > 0)
@@ -186,7 +190,7 @@ const failureNote = (r: MeasuredResult) =>
         id,
         kind: 'failed',
         tool: toolName(r.tool),
-        where: placeLabel(r.platform, r.scenario),
+        platform: PLATFORM_NAMES[r.platform],
         passes: `${r.passed} of ${r.runs} runs passed`,
         note: r.note ?? null,
         failedMs: r.failedMs ?? [],
@@ -491,6 +495,41 @@ const suiteTables =
         .filter((t) => t.rows.length > 0)
     : []
 
+// A card's notes, in number order, ready for <BenchmarkNotes>.
+type NoteRef = { id: string; n: number } | null | undefined
+function cardNotes(refs: NoteRef[]): BenchmarkNote[] {
+  const ids = new Set(refs.flatMap((ref) => (ref ? [ref.id] : [])))
+  return footnotes
+    .filter((f) => ids.has(f.id))
+    .map((f) => {
+      const n = Number(f.id.slice(3))
+      if (f.kind === 'unsupported') {
+        const text = `${f.reason.startsWith(f.tool) ? '' : `${f.tool}: `}${sentence(f.reason)}`
+        return {
+          id: f.id,
+          n,
+          text,
+          link: f.docsUrl ? { href: f.docsUrl, label: 'Docs' } : undefined,
+        }
+      }
+      const text = [
+        `${f.tool} on ${f.platform}: ${f.passes}.`,
+        f.note ? sentence(f.note.text) : '',
+        failedDurations(f.failedMs),
+      ]
+        .filter(Boolean)
+        .join(' ')
+      return {
+        id: f.id,
+        n,
+        text,
+        link: f.note?.url ? { href: f.note.url, label: 'Details' } : undefined,
+      }
+    })
+}
+const lowIn = (results: (MeasuredResult | UnsupportedResult | undefined)[]) =>
+  results.some((r) => r?.status === 'measured' && r.lowPassRate)
+
 const speedRuns = summary ? runsPerScenario(summary, 'speed') : null
 const journeyRuns = summary ? runsPerScenario(summary, 'journey') : null
 const stressRuns = summary ? runsPerScenario(summary, 'reliability') : null
@@ -612,10 +651,6 @@ const speedTraceDeltas = speedCards
   .sort((a, b) => a.pct - b.pct)
 const traceRange =
   speedTraceDeltas.length > 1 ? { low: speedTraceDeltas[0], high: speedTraceDeltas.at(-1)! } : null
-
-const anyLowPassRate = (summary?.results ?? []).some(
-  (r) => r.status === 'measured' && r.lowPassRate && r.medianMs != null,
-)
 
 const signedPct = (pct: number) => `${pct < 0 ? '−' : '+'}${Math.abs(pct).toFixed(1)}%`
 
@@ -1110,10 +1145,8 @@ const githubMark =
                                 <span class="bm-sr">median </span>
                                 {formatSeconds(result.medianMs)}
                                 {result.lowPassRate && (
-                                  <sup>
-                                    <a href="#fn-low" aria-label="Low pass rate, see note">
-                                      †
-                                    </a>
+                                  <sup title="Fewer than 80% of the runs passed">
+                                    †<span class="bm-sr"> (fewer than 80% of the runs passed)</span>
                                   </sup>
                                 )}
                               </>
@@ -1151,6 +1184,10 @@ const githubMark =
                   </figure>
                 ))}
               </div>
+              <BenchmarkNotes
+                notes={cardNotes(charts.flatMap((c) => c.bars.map((b) => b.note)))}
+                lowPassRate={lowIn(charts.flatMap((c) => c.bars.map((b) => b.result)))}
+              />
               <p class="bm-fineprint">
                 The bar is the median of the passing runs; the badge is how many runs passed.
                 {tracingTool && (
@@ -1325,10 +1362,12 @@ const githubMark =
                                       <span class="bm-sr">median </span>
                                       {formatSeconds(result.medianMs)}
                                       {result.lowPassRate && (
-                                        <sup>
-                                          <a href="#fn-low" aria-label="Low pass rate, see note">
-                                            †
-                                          </a>
+                                        <sup title="Fewer than 80% of the runs passed">
+                                          †
+                                          <span class="bm-sr">
+                                            {' '}
+                                            (fewer than 80% of the runs passed)
+                                          </span>
                                         </sup>
                                       )}
                                     </>
@@ -1364,6 +1403,12 @@ const githubMark =
                         </figure>
                       ))}
                     </div>
+                    <BenchmarkNotes
+                      notes={cardNotes(scenarioCharts.flatMap((c) => c.bars.map((b) => b.note)))}
+                      lowPassRate={lowIn(
+                        scenarioCharts.flatMap((c) => c.bars.map((b) => b.result)),
+                      )}
+                    />
                   </article>
                 ))}
               </div>
@@ -1511,6 +1556,13 @@ const githubMark =
                         </tbody>
                       </table>
                     </div>
+                    <BenchmarkNotes
+                      notes={cardNotes(
+                        stressRows
+                          .get(card.scenario.id)!
+                          .flatMap((row) => row.cells.map(({ cell }) => cell.note)),
+                      )}
+                    />
                   </article>
                 ))}
               </div>
@@ -1609,6 +1661,10 @@ const githubMark =
                   </table>
                 </div>
               ))}
+              <BenchmarkNotes
+                notes={cardNotes(suiteTables.flatMap((t) => t.rows.map((row) => row.note)))}
+                lowPassRate={lowIn(suiteTables.flatMap((t) => t.rows.map((row) => row.result)))}
+              />
               <p class="bm-fineprint">
                 The sum adds up each test's median from the tables above, where every test ran in
                 its own command. It is a reference point, not a measurement of its own.
@@ -1725,59 +1781,6 @@ const githubMark =
                   </section>
                 ))}
               </div>
-            </div>
-          </section>
-        )
-      }
-
-      {
-        summary && (anyLowPassRate || footnotes.length > 0) && (
-          <section class="bm-section bm-notes" aria-labelledby="notes-title">
-            <div class="tp-container">
-              <h2 class="bm-notes-title" id="notes-title">
-                Notes
-              </h2>
-              {anyLowPassRate && (
-                <p id="fn-low">
-                  † Fewer than 80% of the timed runs passed, so this time (over the passing runs
-                  only) is greyed out: it may not be representative.
-                </p>
-              )}
-              {footnotes.length > 0 && (
-                <ol class="bm-footnotes">
-                  {footnotes.map((f) => (
-                    <li id={f.id}>
-                      {f.kind === 'unsupported' ? (
-                        <>
-                          {!f.reason.startsWith(f.tool) && `${f.tool}: `}
-                          {sentence(f.reason)}
-                          {f.docsUrl && (
-                            <>
-                              {' '}
-                              <a href={f.docsUrl} target="_blank" rel="noopener">
-                                Docs
-                              </a>
-                            </>
-                          )}
-                        </>
-                      ) : (
-                        <>
-                          {f.tool}, {f.where}: {f.passes}.{' '}
-                          {f.note && (
-                            <>
-                              {sentence(f.note.text)}{' '}
-                              {f.note.url &&
-                                // prettier-ignore
-                                <><a href={f.note.url} target="_blank" rel="noopener">Details</a>.{' '}</>}
-                            </>
-                          )}
-                          {failedDurations(f.failedMs)}
-                        </>
-                      )}
-                    </li>
-                  ))}
-                </ol>
-              )}
             </div>
           </section>
         )
@@ -2140,9 +2143,8 @@ const githubMark =
                   docs and add no explicit wait or workaround, because these scenarios measure
                   default behaviour. A team that knows about the problem can often wait for it
                   explicitly.
-                  {stressNotes &&
-                    " Where we know the cause, it's in the notes under the results."}{' '}
-                  If you know an idiomatic fix, please open a pull request.
+                  {stressNotes && " Where we know the cause, it's in the note under the result."} If
+                  you know an idiomatic fix, please open a pull request.
                 </p>
               </>
             )
@@ -3063,30 +3065,26 @@ const githubMark =
         min-width: 0;
       }
 
-      .bm-notes {
-        font-size: 13.5px;
-        color: var(--tp-ink-2);
-      }
-      .bm-notes-title {
-        font-size: 16px;
-        font-weight: 600;
-        margin-bottom: 10px;
-        color: var(--tp-ink);
-      }
-      .bm-notes p {
-        margin-bottom: 8px;
-      }
-      .bm-footnotes {
+      .bm-card-notes {
+        max-width: 860px;
+        margin: 16px 0 0;
+        padding: 12px 0 0 2em;
+        border-top: 1px solid var(--tp-border-2);
         list-style: decimal;
-        padding-left: 24px;
-        line-height: 1.7;
+        display: grid;
+        gap: 4px;
+        font-size: 13px;
+        line-height: 1.6;
+        color: var(--tp-ink-3);
       }
-      .bm-footnotes li::marker {
-        font-weight: 600;
-        color: var(--tp-accent);
+      .bm-card-notes li::marker {
+        font-variant-numeric: tabular-nums;
+        color: var(--tp-ink-4);
       }
-      .bm-footnotes li:target,
-      #fn-low:target {
+      .bm-card-notes .bm-card-notes-low {
+        list-style-type: '†  ';
+      }
+      .bm-card-notes li:target {
         background: var(--tp-accent-soft);
       }
 
@@ -3607,10 +3605,6 @@ const githubMark =
         height: 6px;
         border-radius: 50%;
         background: var(--tp-accent);
-      }
-      #notes-title + p,
-      .bm-footnotes {
-        max-width: 860px;
       }
 
       .bm-vs-facts {
