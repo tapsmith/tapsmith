@@ -1,0 +1,6 @@
+# The production tapsmith.pages.dev host redirects HTML pages to tapsmith.dev
+# (functions/_middleware.ts). Static files skip the function (_routes.json), so mark
+# everything served on that host noindex: llms.txt and the sitemaps would otherwise be
+# indexed there as duplicates. Rules without a host apply to tapsmith.dev too, so name it.
+https://tapsmith.pages.dev/*
+  X-Robots-Tag: noindex
