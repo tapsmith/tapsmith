@@ -9,7 +9,10 @@ describe('canonicalRedirect', () => {
   it('redirects the production pages.dev host to tapsmith.dev, keeping path and query', () => {
     const res = canonicalRedirect(req('https://tapsmith.pages.dev/docs/locators/?a=1&utm_source=x'))
     assert.equal(res?.status, 301)
-    assert.equal(res?.headers.get('location'), 'https://tapsmith.dev/docs/locators/?a=1&utm_source=x')
+    assert.equal(
+      res?.headers.get('location'),
+      'https://tapsmith.dev/docs/locators/?a=1&utm_source=x',
+    )
   })
 
   it('redirects the root', () => {
@@ -19,7 +22,10 @@ describe('canonicalRedirect', () => {
 
   it('ignores case and a trailing dot in the host', () => {
     for (const host of ['TapSmith.Pages.Dev', 'tapsmith.pages.dev.']) {
-      assert.equal(canonicalRedirect(req(`https://${host}/x`))?.headers.get('location'), 'https://tapsmith.dev/x')
+      assert.equal(
+        canonicalRedirect(req(`https://${host}/x`))?.headers.get('location'),
+        'https://tapsmith.dev/x',
+      )
     }
   })
 

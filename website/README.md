@@ -40,9 +40,11 @@ Every PR that changes `website/` or `docs/` gets a preview deployment (`preview-
 
 `wrangler.toml` holds the Pages project's settings, including its bindings.
 
-## Analytics
+## Canonical host
 
-The same middleware 301-redirects the production `tapsmith.pages.dev` host to `https://tapsmith.dev` (path and query kept), so search engines don't index a duplicate. Only that exact host: PR previews (`<hash>.tapsmith.pages.dev`) are untouched, and Cloudflare already sends them `X-Robots-Tag: noindex`. The host logic is in `analytics/canonical-host.ts`.
+`functions/_middleware.ts` redirects the production `tapsmith.pages.dev` host to `https://tapsmith.dev` (path and query kept; 301, or 308 for methods other than GET and HEAD), so search engines don't index a duplicate. Only that exact host: PR previews (`<hash>.tapsmith.pages.dev`) are untouched, and Cloudflare already sends them `X-Robots-Tag: noindex`. Static files skip the function, so `public/_headers` sends `X-Robots-Tag: noindex` for everything on the `tapsmith.pages.dev` host. The host logic is in `analytics/canonical-host.ts`.
+
+## Analytics
 
 `functions/_middleware.ts` logs each HTML page view to [Workers Analytics Engine](https://developers.cloudflare.com/analytics/analytics-engine/). It runs on the server, so ad and tracker blockers don't hide visits as they do from Cloudflare Web Analytics' browser script. Requests under `/_astro/` and `/pagefind/`, and for images, video, `.xml` and `.txt` files, skip it (`public/_routes.json`), so they don't use up the daily Functions request allowance. Every other response that isn't an HTML page is ignored by the middleware.
 
