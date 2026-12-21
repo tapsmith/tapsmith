@@ -1,6 +1,15 @@
 ---
 import '../styles/global.css'
-import { createHash } from 'node:crypto'
+import Fonts from '../components/Fonts.astro'
+import PosterVideo from '../components/PosterVideo.astro'
+import SiteLogo from '../components/SiteLogo.astro'
+import { Picture, getImage } from 'astro:assets'
+import heroIphone from '../assets/hero-iphone.png'
+// The same screenshots the docs show (sync-docs copies docs/images/ into public/)
+import traceViewerShot from '../../../docs/images/trace-viewer.png'
+import uiModeShot from '../../../docs/images/ui-mode.png'
+// Kept in public/ under its own name: the npm README links to it
+import promoPosterImage from '../../public/promo-poster.jpg'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { Code } from 'astro:components'
@@ -19,7 +28,7 @@ const codeTheme: CodeTheme = {
   tokenColors: [
     {
       scope: ['comment', 'punctuation.definition.comment'],
-      settings: { foreground: '#7a7570', fontStyle: 'italic' },
+      settings: { foreground: '#8c8680', fontStyle: 'italic' },
     },
     { scope: ['string', 'punctuation.definition.string'], settings: { foreground: '#e8a86c' } },
     {
@@ -93,12 +102,26 @@ const promoVersion: string | null = existsSync(promoVersionFile)
   ? (JSON.parse(readFileSync(promoVersionFile, 'utf8')).v ?? null)
   : null
 const promoSrc = promoVersion ? `/promo.mp4?v=${promoVersion}` : '/promo.mp4'
-// The poster is committed, so hash it here: a new cut's poster then gets a URL
-// that no browser or CDN has cached (public/ is served with a four-hour max-age).
-const posterFile = resolve(process.cwd(), 'public', 'promo-poster.jpg')
-const promoPoster = existsSync(posterFile)
-  ? `/promo-poster.jpg?v=${createHash('md5').update(readFileSync(posterFile)).digest('hex').slice(0, 10)}`
-  : '/promo-poster.jpg'
+
+// The trace viewer and UI mode screenshots: the page shows them at most about
+// 540 px wide (two columns in a 1200 px container), the lightbox at full size
+const devtoolsShots = await Promise.all(
+  [
+    {
+      image: traceViewerShot,
+      label: 'Enlarge trace viewer screenshot',
+      alt: "Tapsmith trace viewer showing a failed login test: timeline of screenshots, action log with the failed assertion, the app's error state, and the error with a source snippet",
+    },
+    {
+      image: uiModeShot,
+      label: 'Enlarge UI mode screenshot',
+      alt: 'Tapsmith UI mode running a network-mocking test across Android and iOS, with the test tree, trace actions, mocked network response, and live device mirrors',
+    },
+  ].map(async (shot) => ({
+    ...shot,
+    full: (await getImage({ src: shot.image, format: 'webp' })).src,
+  })),
+)
 
 // GitHub mark (octicon), used inline next to the GitHub links
 const githubMark =
@@ -278,12 +301,7 @@ const threeThings = [
     <!-- www.tapsmith.dev and the Pages hostname serve this page too; this names the real one -->
     <link rel="canonical" href="https://tapsmith.dev/" />
     <script type="application/ld+json" is:inline set:html={jsonLdScript(homepageGraph())} />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
-      rel="stylesheet"
-    />
+    <Fonts preloadMono />
     <script is:inline>
       ;(function () {
         var stored = localStorage.getItem('starlight-theme')
@@ -298,8 +316,7 @@ const threeThings = [
     <header class="tp-header">
       <div class="tp-container tp-header-inner">
         <a href="/" class="tp-logo">
-          <img src="/logo.png" alt="Tapsmith" class="tp-logo-img tp-logo-light" />
-          <img src="/logo-dark.png" alt="Tapsmith" class="tp-logo-img tp-logo-dark" />
+          <SiteLogo height={28} loading="eager" />
         </a>
         <nav class="tp-nav" id="tp-nav">
           <a href="/getting-started/">Docs</a>
@@ -434,7 +451,18 @@ const threeThings = [
               <Code class="tp-code-body" code={codeSnippet} lang="ts" theme={codeTheme} />
             </div>
             <div class="tp-hero-phone">
-              <img src="/hero-iphone.png" alt="Tapsmith driving an iOS app" class="tp-phone-img" />
+              <!-- Lazy: it is hidden on narrow screens, where lazy means it is never
+                   fetched, and it is not the largest paint on wide ones (the code is) -->
+              <Picture
+                src={heroIphone}
+                alt="Tapsmith driving an iOS app"
+                class="tp-phone-img"
+                widths={[420, 840]}
+                sizes="420px"
+                formats={['avif', 'webp']}
+                fallbackFormat="webp"
+                loading="lazy"
+              />
             </div>
           </div>
         </div>
@@ -443,13 +471,14 @@ const threeThings = [
       <!-- 2b. Demo video -->
       <section class="tp-demo" id="demo">
         <div class="tp-container">
-          <video
+          <PosterVideo
             class="tp-demo-video"
             src={promoSrc}
-            poster={promoPoster}
+            poster={promoPosterImage}
             controls
             preload="metadata"
-            playsinline></video>
+            playsinline
+          />
           <p class="tp-demo-caption">
             Tapsmith in 85 seconds: UI mode, the locator playground, multi-device tests, the MCP
             server, and the trace viewer.
@@ -752,15 +781,17 @@ const threeThings = [
                 request and response. When a test fails in CI, download the trace and replay it
                 locally. No guessing, no "works on my machine."
               </p>
-              <button
-                type="button"
-                class="tp-devtools-zoom"
-                aria-label="Enlarge trace viewer screenshot"
-              >
-                <img
-                  src="/trace-viewer.png"
-                  alt="Tapsmith trace viewer showing a failed login test: timeline of screenshots, action log with the failed assertion, the app's error state, and the error with a source snippet"
+              <button type="button" class="tp-devtools-zoom" aria-label={devtoolsShots[0].label}>
+                <Picture
+                  src={devtoolsShots[0].image}
+                  alt={devtoolsShots[0].alt}
                   class="tp-devtools-img"
+                  widths={[400, 672, 1000, 1344]}
+                  sizes="(max-width: 900px) calc(100vw - 112px), 672px"
+                  formats={['avif', 'webp']}
+                  fallbackFormat="webp"
+                  loading="lazy"
+                  data-full={devtoolsShots[0].full}
                 />
               </button>
               <div class="tp-devtools-code">
@@ -779,15 +810,17 @@ const threeThings = [
                 live, browse traces and screenshots inline, and mirror the device screen, all
                 without leaving the browser.
               </p>
-              <button
-                type="button"
-                class="tp-devtools-zoom"
-                aria-label="Enlarge UI mode screenshot"
-              >
-                <img
-                  src="/ui-mode.png"
-                  alt="Tapsmith UI mode running a network-mocking test across Android and iOS, with the test tree, trace actions, mocked network response, and live device mirrors"
+              <button type="button" class="tp-devtools-zoom" aria-label={devtoolsShots[1].label}>
+                <Picture
+                  src={devtoolsShots[1].image}
+                  alt={devtoolsShots[1].alt}
                   class="tp-devtools-img"
+                  widths={[400, 672, 1000, 1344]}
+                  sizes="(max-width: 900px) calc(100vw - 112px), 672px"
+                  formats={['avif', 'webp']}
+                  fallbackFormat="webp"
+                  loading="lazy"
+                  data-full={devtoolsShots[1].full}
                 />
               </button>
               <div class="tp-devtools-code">
@@ -839,16 +872,7 @@ const threeThings = [
         <div class="tp-footer-top">
           <div class="tp-footer-brand">
             <a href="/" class="tp-logo">
-              <img
-                src="/logo.png"
-                alt="Tapsmith"
-                class="tp-logo-img tp-logo-footer tp-logo-light"
-              />
-              <img
-                src="/logo-dark.png"
-                alt="Tapsmith"
-                class="tp-logo-img tp-logo-footer tp-logo-dark"
-              />
+              <SiteLogo height={24} class="tp-logo-footer" />
             </a>
             <p class="tp-footer-desc">
               A test framework for native mobile apps that doesn't make you choose between speed and
@@ -856,14 +880,14 @@ const threeThings = [
             </p>
           </div>
           <div class="tp-footer-col">
-            <h4>Product</h4>
+            <h2>Product</h2>
             <a href="/getting-started/">Docs</a>
             <a href="/reference/api/locators/">API reference</a>
             <a href="/reference/configuration/">Configuration</a>
             <a href="/platform/ci-setup/">CI setup</a>
           </div>
           <div class="tp-footer-col">
-            <h4>Guides</h4>
+            <h2>Guides</h2>
             <a href="/guides/locators/">Locators</a>
             <a href="/guides/network/">Network</a>
             <a href="/guides/trace-viewer/">Trace viewer</a>
@@ -873,7 +897,7 @@ const threeThings = [
             <a href="/guides/react-native-e2e-testing/">Testing React Native</a>
           </div>
           <div class="tp-footer-col">
-            <h4>Compare &amp; migrate</h4>
+            <h2>Compare &amp; migrate</h2>
             <a href="/compare/tapsmith-vs-maestro/">Tapsmith vs Maestro</a>
             <a href="/compare/tapsmith-vs-detox/">Tapsmith vs Detox</a>
             <a href="/compare/tapsmith-vs-appium/">Tapsmith vs Appium</a>
@@ -882,7 +906,7 @@ const threeThings = [
             <a href="/guides/migrating-from-appium/">From Appium</a>
           </div>
           <div class="tp-footer-col">
-            <h4>Community</h4>
+            <h2>Community</h2>
             <a
               href="https://github.com/tapsmith/tapsmith"
               target="_blank"
@@ -985,7 +1009,8 @@ const threeThings = [
           btn.addEventListener('click', () => {
             const img = btn.querySelector('img')
             if (!img) return
-            lightboxImg.src = img.src
+            // The full-size rendition, not the smaller one the page picked from srcset
+            lightboxImg.src = img.dataset.full ?? img.currentSrc
             lightboxImg.alt = img.alt
             lightbox.showModal()
           })
@@ -1013,12 +1038,12 @@ const threeThings = [
 
       /* ─── Tokens ─── */
       :root {
-        --tp-accent: #b8562a;
+        --tp-accent: #a84c22;
         --tp-accent-soft: #fef6f3;
         --tp-ink: #2d2926;
         --tp-ink-2: #5a5550;
         --tp-ink-3: #6b6560;
-        --tp-ink-4: #7a746e;
+        --tp-ink-4: #736d67;
         --tp-ink-5: #d0ccc8;
         --tp-bg: #fdfbf9;
         --tp-bg-2: #f7f5f2;
@@ -1030,11 +1055,11 @@ const threeThings = [
         --tp-code-border: #302b25;
         --tp-code-fg: #d4cfc8;
         --tp-code-string: #e8a86c;
-        --tp-code-comment: #7a7570;
+        --tp-code-comment: #8c8680;
         --tp-success: #3fb95c;
         --tp-warning: #b8a24e;
-        --tp-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-        --tp-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+        --tp-font-sans: var(--font-inter);
+        --tp-font-mono: var(--font-jetbrains-mono);
         --tp-radius-sm: 6px;
         --tp-radius: 8px;
         --tp-radius-md: 12px;
@@ -1062,7 +1087,7 @@ const threeThings = [
         --tp-code-border: #252220;
         --tp-code-fg: #d4cfc8;
         --tp-code-string: #e8a86c;
-        --tp-code-comment: #7a7570;
+        --tp-code-comment: #8c8680;
       }
       [data-theme='dark'] .tp-header {
         background: rgba(30, 27, 24, 0.85);
@@ -1364,7 +1389,7 @@ const threeThings = [
         margin-left: auto;
         font-family: var(--tp-font-mono);
         font-size: 11px;
-        color: var(--tp-ink-3);
+        color: var(--tp-code-comment);
         display: inline-flex;
         align-items: center;
         gap: 6px;
@@ -1406,6 +1431,7 @@ const threeThings = [
       }
       .tp-phone-img {
         width: 420px;
+        height: auto;
         filter: drop-shadow(var(--tp-shadow-phone));
         transform: rotate(2deg);
       }
@@ -1504,7 +1530,7 @@ const threeThings = [
         white-space: pre;
       }
       .tp-agent-window {
-        --tp-agent-dim: #948e88;
+        --tp-agent-dim: #a39d97;
         --tp-agent-ok: #7cc48f;
         --tp-agent-hl-bg: rgba(232, 145, 75, 0.11);
         --tp-agent-hl-bar: #e8914b;
@@ -1880,6 +1906,7 @@ const threeThings = [
       .tp-devtools-img {
         display: block;
         width: 100%;
+        height: auto;
         border-radius: var(--tp-radius);
         border: 1px solid var(--tp-border);
         box-shadow: 0 4px 24px -4px rgba(0, 0, 0, 0.1);
@@ -1990,7 +2017,7 @@ const threeThings = [
         flex-direction: column;
         gap: 10px;
       }
-      .tp-footer-col h4 {
+      .tp-footer-col h2 {
         font-size: 12px;
         font-weight: 600;
         text-transform: uppercase;

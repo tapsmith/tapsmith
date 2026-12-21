@@ -22,6 +22,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, cpSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import GithubSlugger from 'github-slugger'
+import { rebaseHeadings } from '../src/lib/markdown-headings.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..', '..')
 const DOCS = join(ROOT, 'docs')
@@ -581,7 +582,10 @@ if (existsSync(apiRefPath)) {
     section = section.replace(/\n---\s*$/, '').trim()
 
     // Demote the section heading (## → remove, content starts clean)
+    const droppedLevel = /^(#+) /.exec(section)?.[1].length ?? 2
     section = section.replace(/^##+ .+\n+/, '')
+    // …and re-level the rest, so the page goes h1 → h2 → h3
+    section = rebaseHeadings(section, droppedLevel)
 
     section = rewriteLinks(section)
     section = addFrontmatter(section, split.title, split.desc, split.seoTitle)
