@@ -47,6 +47,10 @@ Every PR that changes `website/` or `docs/` gets a preview deployment (`preview-
 - **robots.txt.** `public/robots.txt` allows everything and names `sitemap-index.xml`. With Cloudflare's managed robots.txt on (Bot Preference Sync), Cloudflare prepends its content-signals comments to this file instead of replacing it, so the `Sitemap:` line survives.
 - **Sitemap `<lastmod>`.** Each page's date is the last git commit of its source (`src/lib/lastmod.mjs`): the `docs/` file a docs page is synced from, the page's own source for `/` and `/benchmarks/`, the newest release date the generated changelog page lists for `/changelog/` (not git: it is built from GitHub Releases). The `/reference/api/*` pages are slices of one file (`docs/api-reference.md`), so a commit to any section would re-date all of them: they get none. In a shallow clone git cannot give those dates, so a page gets no `<lastmod>` rather than a wrong one; the workflows that build the site check out full history (`fetch-depth: 0`) for this.
 
+## Canonical host
+
+`functions/_middleware.ts` redirects the production `tapsmith.pages.dev` host to `https://tapsmith.dev` (path and query kept; 301, or 308 for methods other than GET and HEAD), so search engines don't index a duplicate. Only that exact host: PR previews (`<hash>.tapsmith.pages.dev`) are untouched, and Cloudflare already sends them `X-Robots-Tag: noindex`. Static files skip the function, so `public/_headers` sends `X-Robots-Tag: noindex` for everything on the `tapsmith.pages.dev` host. The host logic is in `analytics/canonical-host.ts`.
+
 ## Analytics
 
 `functions/_middleware.ts` logs each HTML page view to [Workers Analytics Engine](https://developers.cloudflare.com/analytics/analytics-engine/). It runs on the server, so ad and tracker blockers don't hide visits as they do from Cloudflare Web Analytics' browser script. Requests under `/_astro/` and `/pagefind/`, and for images, video, `.xml` and `.txt` files, skip it (`public/_routes.json`), so they don't use up the daily Functions request allowance. Every other response that isn't an HTML page is ignored by the middleware.
