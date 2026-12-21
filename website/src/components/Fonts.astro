@@ -1,0 +1,16 @@
+---
+// The site's self-hosted fonts (the `fonts` entries in astro.config.mjs): inlined
+// @font-face rules, plus preloads so the text that paints first doesn't wait for
+// CSS to discover its font. Every page with its own <head> renders this.
+import { Font } from 'astro:assets'
+
+interface Props {
+  /** Also preload the monospace font, for a page whose first paint is code. */
+  preloadMono?: boolean
+}
+
+const { preloadMono = false } = Astro.props
+---
+
+<Font cssVariable="--font-inter" preload />
+<Font cssVariable="--font-jetbrains-mono" preload={preloadMono} />

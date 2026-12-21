@@ -1,0 +1,43 @@
+---
+// A <video> whose poster is sized to the player. `poster` has no srcset, so the
+// page lists WebP renditions in data-poster-srcset and the inline script right
+// after the element picks the smallest one that covers the player at the
+// device's pixel ratio, before the browser has fetched anything. Without
+// JavaScript there is no poster and the browser shows the first frame instead.
+import type { HTMLAttributes } from 'astro/types'
+import type { ImageMetadata } from 'astro'
+import { getImage } from 'astro:assets'
+
+interface Props extends Omit<HTMLAttributes<'video'>, 'poster'> {
+  poster: ImageMetadata
+}
+
+const { poster, ...attrs } = Astro.props
+const widths = [
+  ...new Set(
+    [480, 720, 960, 1280, 1600, 1920].filter((w) => w < poster.width).concat(poster.width),
+  ),
+]
+const candidates = await Promise.all(
+  widths.map(async (width) => ({
+    width,
+    src: (await getImage({ src: poster, width, format: 'webp' })).src,
+  })),
+)
+---
+
+<video {...attrs} data-poster-srcset={JSON.stringify(candidates)}></video>
+<script is:inline>
+  ;(function (video) {
+    var candidates = JSON.parse(video.getAttribute('data-poster-srcset'))
+    var needed = video.getBoundingClientRect().width * (window.devicePixelRatio || 1)
+    var pick = candidates[candidates.length - 1]
+    for (var i = 0; i < candidates.length; i++) {
+      if (candidates[i].width >= needed) {
+        pick = candidates[i]
+        break
+      }
+    }
+    video.poster = pick.src
+  })(document.currentScript.previousElementSibling)
+</script>

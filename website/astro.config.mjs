@@ -1,5 +1,5 @@
 // @ts-check
-import { defineConfig } from 'astro/config'
+import { defineConfig, fontProviders } from 'astro/config'
 import starlight from '@astrojs/starlight'
 import starlightLinksValidator from 'starlight-links-validator'
 import starlightImageZoom from 'starlight-image-zoom'
@@ -9,8 +9,72 @@ import tailwindcss from '@tailwindcss/vite'
 import emailOff from './integrations/email-off.mjs'
 import { withLastmod } from './src/lib/lastmod.mjs'
 
+// Latin subset of the variable fonts, as Google Fonts served it to these pages
+/** @type {[string, ...string[]]} */
+const LATIN_RANGE = [
+  'U+0000-00FF',
+  'U+0131',
+  'U+0152-0153',
+  'U+02BB-02BC',
+  'U+02C6',
+  'U+02DA',
+  'U+02DC',
+  'U+0304',
+  'U+0308',
+  'U+0329',
+  'U+2000-206F',
+  'U+20AC',
+  'U+2122',
+  'U+2191',
+  'U+2193',
+  'U+2212',
+  'U+2215',
+  'U+FEFF',
+  'U+FFFD',
+]
+
 export default defineConfig({
   site: 'https://tapsmith.dev',
+  // Self-hosted from the @fontsource-variable packages: no request leaves the site,
+  // the @font-face CSS is inlined by <Font> (src/components/Fonts.astro), and the
+  // metric-adjusted fallback faces Astro generates keep the swap from shifting layout.
+  // A generic family must come last in `fallbacks` for those to be generated.
+  fonts: [
+    {
+      provider: fontProviders.local(),
+      name: 'Inter',
+      cssVariable: '--font-inter',
+      fallbacks: ['sans-serif'],
+      options: {
+        variants: [
+          {
+            src: ['@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'],
+            weight: '100 900',
+            style: 'normal',
+            unicodeRange: LATIN_RANGE,
+          },
+        ],
+      },
+    },
+    {
+      provider: fontProviders.local(),
+      name: 'JetBrains Mono',
+      cssVariable: '--font-jetbrains-mono',
+      fallbacks: ['monospace'],
+      options: {
+        variants: [
+          {
+            src: [
+              '@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2',
+            ],
+            weight: '100 800',
+            style: 'normal',
+            unicodeRange: LATIN_RANGE,
+          },
+        ],
+      },
+    },
+  ],
   integrations: [
     starlight({
       title: 'Tapsmith',
@@ -69,6 +133,12 @@ export default defineConfig({
       // Breadcrumb structured data, and no canonical on the 404 page
       routeMiddleware: './src/starlightRouteData.ts',
       customCss: ['./src/styles/global.css'],
+      components: {
+        // Adds the self-hosted fonts to every docs page's <head>
+        Head: './src/components/Head.astro',
+        // Serves the logo resized and in WebP
+        SiteTitle: './src/components/SiteTitle.astro',
+      },
       expressiveCode: {
         themes: ['github-dark', 'github-light'],
       },
@@ -151,6 +221,10 @@ export default defineConfig({
     sitemap({ serialize: withLastmod() }),
     emailOff(),
   ],
+  // Inline every stylesheet into the page. A linked one blocks the first paint
+  // for its own round trip (Lighthouse's render-blocking check, asserted in
+  // lighthouserc.cjs); the largest is about 5 KB compressed.
+  build: { inlineStylesheets: 'always' },
   vite: {
     plugins: [tailwindcss()],
   },

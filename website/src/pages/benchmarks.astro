@@ -1,5 +1,9 @@
 ---
 import '../styles/global.css'
+import Fonts from '../components/Fonts.astro'
+import PosterVideo from '../components/PosterVideo.astro'
+import SiteLogo from '../components/SiteLogo.astro'
+import type { ImageMetadata } from 'astro'
 import BenchmarkNotes, { type BenchmarkNote } from '../components/BenchmarkNotes.astro'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -200,15 +204,21 @@ const charts = journey
 // ?v=<run date> gives each run's cut a URL no browser or CDN has cached (the
 // release's file names are reused from run to run).
 const publicFile = (name: string) => resolve(process.cwd(), 'public', 'benchmarks', name)
+// The posters as images Astro can resize (PosterVideo), keyed by file name. The
+// renditions' URLs carry a content hash, so they need no ?v=.
+const posterImages = Object.fromEntries(
+  Object.entries(
+    import.meta.glob<{ default: ImageMetadata }>('../../public/benchmarks/*.{jpg,jpeg,png,webp}', {
+      eager: true,
+    }),
+  ).map(([path, mod]) => [path.split('/').pop()!, mod.default]),
+)
 const videos = (summary?.videos ?? [])
   .filter((v) => v.scenario === 'J1' && isSafeAssetName(v.file) && existsSync(publicFile(v.file)))
   .map((v) => ({
     ...v,
     src: `/benchmarks/${v.file}?v=${encodeURIComponent(summary!.runDate)}`,
-    posterSrc:
-      isSafeAssetName(v.poster) && existsSync(publicFile(v.poster))
-        ? `/benchmarks/${v.poster}?v=${encodeURIComponent(summary!.runDate)}`
-        : undefined,
+    poster: isSafeAssetName(v.poster) ? posterImages[v.poster] : undefined,
     order: v.tools.map(toolName).join(', '),
   }))
   .sort((a, b) => platforms.indexOf(a.platform) - platforms.indexOf(b.platform))
@@ -673,12 +683,7 @@ const githubMark =
     <meta name="twitter:image:alt" content={ogImageAlt} />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     {jsonLd && <script type="application/ld+json" is:inline set:html={jsonLdText} />}
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
-      rel="stylesheet"
-    />
+    <Fonts />
     <script is:inline>
       ;(function () {
         var stored = localStorage.getItem('starlight-theme')
@@ -693,8 +698,7 @@ const githubMark =
     <header class="tp-header">
       <div class="tp-container tp-header-inner">
         <a href="/" class="tp-logo">
-          <img src="/logo.png" alt="Tapsmith" class="tp-logo-img tp-logo-light" />
-          <img src="/logo-dark.png" alt="Tapsmith" class="tp-logo-img tp-logo-dark" />
+          <SiteLogo height={28} loading="eager" />
         </a>
         <nav class="tp-nav" id="tp-nav">
           <a href="/getting-started/">Docs</a>
@@ -1158,17 +1162,30 @@ const githubMark =
                 <div class="bm-videos">
                   {videos.map((v) => (
                     <figure class="bm-video">
-                      <video
-                        src={v.src}
-                        poster={v.posterSrc}
-                        muted
-                        loop
-                        playsinline
-                        controls
-                        preload="none"
-                        data-bm-autoplay
-                        aria-label={`${journey.id} on ${PLATFORM_NAMES[v.platform]}, side by side: ${v.order}`}
-                      />
+                      {v.poster ? (
+                        <PosterVideo
+                          src={v.src}
+                          poster={v.poster}
+                          muted
+                          loop
+                          playsinline
+                          controls
+                          preload="none"
+                          data-bm-autoplay
+                          aria-label={`${journey.id} on ${PLATFORM_NAMES[v.platform]}, side by side: ${v.order}`}
+                        />
+                      ) : (
+                        <video
+                          src={v.src}
+                          muted
+                          loop
+                          playsinline
+                          controls
+                          preload="none"
+                          data-bm-autoplay
+                          aria-label={`${journey.id} on ${PLATFORM_NAMES[v.platform]}, side by side: ${v.order}`}
+                        />
+                      )}
                       <figcaption>
                         {PLATFORM_NAMES[v.platform]}, side by side in this order: {v.order}.
                       </figcaption>
@@ -1847,16 +1864,7 @@ const githubMark =
         <div class="tp-footer-top">
           <div class="tp-footer-brand">
             <a href="/" class="tp-logo">
-              <img
-                src="/logo.png"
-                alt="Tapsmith"
-                class="tp-logo-img tp-logo-footer tp-logo-light"
-              />
-              <img
-                src="/logo-dark.png"
-                alt="Tapsmith"
-                class="tp-logo-img tp-logo-footer tp-logo-dark"
-              />
+              <SiteLogo height={24} class="tp-logo-footer" />
             </a>
             <p class="tp-footer-desc">
               A test framework for native mobile apps that doesn't make you choose between speed and
@@ -1864,14 +1872,14 @@ const githubMark =
             </p>
           </div>
           <div class="tp-footer-col">
-            <h4>Product</h4>
+            <h2>Product</h2>
             <a href="/getting-started/">Docs</a>
             <a href="/reference/api/locators/">API reference</a>
             <a href="/reference/configuration/">Configuration</a>
             <a href="/platform/ci-setup/">CI setup</a>
           </div>
           <div class="tp-footer-col">
-            <h4>Guides</h4>
+            <h2>Guides</h2>
             <a href="/guides/locators/">Locators</a>
             <a href="/guides/network/">Network</a>
             <a href="/guides/trace-viewer/">Trace viewer</a>
@@ -1879,13 +1887,13 @@ const githubMark =
             <a href="/guides/mcp-server/">MCP server</a>
           </div>
           <div class="tp-footer-col">
-            <h4>Migrate</h4>
+            <h2>Migrate</h2>
             <a href="/guides/migrating-from-maestro/">From Maestro</a>
             <a href="/guides/migrating-from-detox/">From Detox</a>
             <a href="/guides/migrating-from-appium/">From Appium</a>
           </div>
           <div class="tp-footer-col">
-            <h4>Community</h4>
+            <h2>Community</h2>
             <a
               href="https://github.com/tapsmith/tapsmith"
               target="_blank"
@@ -1981,12 +1989,12 @@ const githubMark =
 
       /* ─── Tokens ─── */
       :root {
-        --tp-accent: #b8562a;
+        --tp-accent: #a84c22;
         --tp-accent-soft: #fef6f3;
         --tp-ink: #2d2926;
         --tp-ink-2: #5a5550;
         --tp-ink-3: #6b6560;
-        --tp-ink-4: #7a746e;
+        --tp-ink-4: #736d67;
         --tp-ink-5: #d0ccc8;
         --tp-bg: #fdfbf9;
         --tp-bg-2: #f7f5f2;
@@ -1998,11 +2006,11 @@ const githubMark =
         --tp-code-border: #302b25;
         --tp-code-fg: #d4cfc8;
         --tp-code-string: #e8a86c;
-        --tp-code-comment: #7a7570;
+        --tp-code-comment: #8c8680;
         --tp-success: #3fb95c;
         --tp-warning: #b8a24e;
-        --tp-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-        --tp-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+        --tp-font-sans: var(--font-inter);
+        --tp-font-mono: var(--font-jetbrains-mono);
         --tp-radius-sm: 6px;
         --tp-radius: 8px;
         --tp-radius-md: 12px;
@@ -2030,7 +2038,7 @@ const githubMark =
         --tp-code-border: #252220;
         --tp-code-fg: #d4cfc8;
         --tp-code-string: #e8a86c;
-        --tp-code-comment: #7a7570;
+        --tp-code-comment: #8c8680;
       }
       [data-theme='dark'] .tp-header {
         background: rgba(30, 27, 24, 0.85);
@@ -2275,7 +2283,7 @@ const githubMark =
         flex-direction: column;
         gap: 10px;
       }
-      .tp-footer-col h4 {
+      .tp-footer-col h2 {
         font-size: 12px;
         font-weight: 600;
         text-transform: uppercase;
@@ -2331,8 +2339,10 @@ const githubMark =
       .bm-code {
         font-family: var(--tp-font-mono);
       }
+      /* Underlined: colour alone doesn't set a link apart from the text around it */
       main a {
         color: var(--tp-accent);
+        text-decoration: underline;
         text-underline-offset: 2px;
       }
       main :not(pre) > code {
