@@ -7,12 +7,12 @@ const CANONICAL = /<link\s+rel="canonical"[^>]*>/g
 const LD_JSON = /<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g
 
 /** @param {string} html @returns {string[]} the hrefs of every canonical link */
-export function canonicals(html) {
+function canonicals(html) {
   return [...html.matchAll(CANONICAL)].map((tag) => /href="([^"]*)"/.exec(tag[0])?.[1] ?? '')
 }
 
 /** @param {string} html @returns {any[]} every JSON-LD block, parsed (flattening @graph) */
-export function structuredData(html) {
+function structuredData(html) {
   return [...html.matchAll(LD_JSON)].flatMap((block) => {
     const data = JSON.parse(block[1])
     return (Array.isArray(data) ? data : [data]).flatMap((node) => node['@graph'] ?? [node])
