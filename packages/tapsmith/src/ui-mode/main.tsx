@@ -7,7 +7,7 @@ import { useState, useCallback, useMemo, useRef, useEffect } from 'preact/hooks'
 import type { ServerMessage, ClientMessage, TestTreeNode, WorkerInfo, DeviceActivityMessage, UIPreferences, ConfigStatusMessage } from './ui-protocol.js';
 import { inferDevicePlatform, DEFAULT_UI_PREFERENCES, type DevicePlatform } from './ui-protocol.js';
 import type { ActionTraceEvent, AssertionTraceEvent, TraceMetadata, TraceDeviceInfo, SourceLocation } from '../trace/types.js';
-import { actingDevice, isMultiDevice, laneStripMinHeight, resetStartsOf, resolveGroupHierarchy, type DeviceGroupView } from '../trace-viewer/components/device-frames.js';
+import { actingDevice, appResets, isMultiDevice, laneStripMinHeight, resolveGroupHierarchy, type DeviceGroupView } from '../trace-viewer/components/device-frames.js';
 import { sortEventsByStartTime } from '../trace/sort-events.js';
 import { useWebSocket } from './hooks/use-websocket.js';
 import {
@@ -533,14 +533,11 @@ function App() {
       isEmulator: d.isEmulator ?? false,
     }));
   }, [viewedTestWorker, viewedTraceKey, testDeviceCounts]);
-  // The collector's action count — where the runner's terminal screenshots
-  // start (`actionCount + ordinal`, see device-frames.ts) — is one past the
-  // highest index the test's own steps used. The visible row count falls
-  // short of it whenever an index was spent without a row: a beforeAll
-  // offset, an attempt fenced mid-action, or the step still in flight; a
-  // group's non-acting pane would then resolve its terminal frame to
-  // another device's, or to none. Hook events re-tagged after the test
-  // (hookShiftRef) sit past the terminal frames and are left out.
+  // The collector's action count, as a packaged archive would record it: one
+  // past the highest index the test's own steps used. The visible row count
+  // falls short of it whenever an index was spent without a row: a beforeAll
+  // offset, an attempt fenced mid-action, or the step still in flight. Hook
+  // events re-tagged after the test (hookShiftRef) are left out.
   const liveActionCount = useMemo(() => {
     const hookOffset = viewedTraceKey ? hookShiftRef.current.get(viewedTraceKey)?.offset : undefined;
     const own = (index: number) => hookOffset === undefined || index < hookOffset;
@@ -603,6 +600,7 @@ function App() {
       return {
         type: 'action',
         actionIndex: inFlight.actionIndex,
+        deviceId: inFlight.deviceId,
         timestamp: inFlight.startedAt,
         category: inFlight.category,
         action: inFlight.label,
@@ -622,6 +620,7 @@ function App() {
     return {
       type: 'assertion',
       actionIndex: inFlight.actionIndex,
+      deviceId: inFlight.deviceId,
       timestamp: inFlight.startedAt,
       assertion: inFlight.label,
       selector: inFlight.selector,
@@ -651,29 +650,26 @@ function App() {
   useEffect(() => { setActiveDeviceOverride(undefined); }, [selectedIndex, viewedTraceKey]);
   const group = useMemo<DeviceGroupView | undefined>(() => {
     if (!viewedGroupDevices) return undefined;
-    const inFlight = currentTrace?.inFlightAction;
     const acting = actingDevice({ devices: viewedGroupDevices }, selectedEvent);
     const override = activeDeviceOverride && viewedGroupDevices.some((d) => d.name === activeDeviceOverride)
       ? activeDeviceOverride
       : undefined;
     return {
       devices: viewedGroupDevices,
-      actionEvents,
-      resetStarts: resetStartsOf(traceEvents),
-      running: inFlight?.hasScreenshotBefore ? inFlight : undefined,
-      actionCount: liveActionCount,
-      screenshots,
+      frames: [...currentTrace?.frames ?? []].map(([actionIndex, deviceId]) => ({ actionIndex, deviceId })).sort((a, b) => a.actionIndex - b.actionIndex),
+      resets: appResets(viewedGroupDevices, traceEvents),
       hierarchies,
       activeDevice: override ?? acting,
       onActiveDeviceChange: setActiveDeviceOverride,
     };
-  }, [viewedGroupDevices, actionEvents, traceEvents, currentTrace?.inFlightAction, liveActionCount, screenshots, hierarchies, selectedEvent, activeDeviceOverride]);
+  }, [viewedGroupDevices, currentTrace?.frames, traceEvents, hierarchies, selectedEvent, activeDeviceOverride]);
 
   // Hierarchy for the current action (used by locator playground) — resolved
   // to depict the same moment as the displayed screenshot, borrowing for
   // actions that capture none (network family). PILOT-302.
   const currentHierarchy = useMemo(() => {
     if (!selectedEvent) return undefined;
+    // A group's panes each show their own device's frame, the acting one included.
     if (group) return resolveGroupHierarchy(group, selectedEvent, screenshotVariant);
     return resolveActionHierarchy(hierarchies, screenshots, selectedEvent.actionIndex, screenshotVariant);
   }, [selectedEvent, hierarchies, screenshots, screenshotVariant, group]);
@@ -1072,6 +1068,7 @@ function App() {
           // this runs identically for both branches.
           const screenshots = new Map(data.screenshots);
           const hierarchies = new Map(data.hierarchies);
+          let frames = data.frames;
           if (ev.type === 'action' || ev.type === 'assertion') {
             const pad = String(ev.actionIndex).padStart(3, '0');
             if (msg.screenshotBefore) {
@@ -1094,6 +1091,9 @@ function App() {
             }
             if (msg.hierarchyAfter) {
               hierarchies.set(`hierarchy/action-${pad}-after.xml`, msg.hierarchyAfter);
+            }
+            if (msg.screenshotBefore || msg.screenshotAfter || msg.hierarchyBefore || msg.hierarchyAfter) {
+              frames = new Map(frames).set(ev.actionIndex, ev.deviceId);
             }
           }
 
@@ -1138,7 +1138,7 @@ function App() {
                   sourceLocation: ev.sourceLocation,
                 };
             const next = new Map(map);
-            next.set(key, { ...data, screenshots, hierarchies, inFlightAction });
+            next.set(key, { ...data, screenshots, hierarchies, frames, inFlightAction });
             return next;
           }
 
@@ -1163,7 +1163,7 @@ function App() {
               : data.inFlightAction;
 
           const next = new Map(map);
-          next.set(key, { ...data, events, actionEvents, screenshots, hierarchies, inFlightAction });
+          next.set(key, { ...data, events, actionEvents, screenshots, hierarchies, frames, inFlightAction });
           return next;
         });
 

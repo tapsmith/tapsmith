@@ -33,8 +33,9 @@ import { parseHierarchyXml } from "./components/hierarchy-utils.js";
 import { resolveActionHierarchy } from "../ui-mode/hooks/use-trace-data.js";
 import {
   actingDevice,
+  appResets,
+  archiveFrames,
   nextFrameIndexForDevice,
-  resetStartsOf,
   resolveGroupHierarchy,
   type DeviceGroupView,
   isMultiDevice,
@@ -504,6 +505,10 @@ function App() {
   // selection moves so each step opens on the device that acted.
   const [activeDeviceOverride, setActiveDeviceOverride] = useState<string | undefined>(undefined);
   useEffect(() => { setActiveDeviceOverride(undefined); }, [selectedIndex]);
+  const frames = useMemo(() => groupDevices
+    ? archiveFrames({ devices: groupDevices, events: actionEvents, actionCount: trace.metadata.actionCount, screenshots: trace.screenshots, hierarchies: trace.hierarchies })
+    : [], [groupDevices, actionEvents, trace.metadata.actionCount, trace.screenshots, trace.hierarchies]);
+  const resets = useMemo(() => groupDevices ? appResets(groupDevices, trace.events) : [], [groupDevices, trace.events]);
   const group = useMemo<DeviceGroupView | undefined>(() => {
     if (!groupDevices) return undefined;
     const base = { devices: groupDevices };
@@ -513,15 +518,13 @@ function App() {
       : undefined;
     return {
       devices: groupDevices,
-      actionEvents,
-      resetStarts: resetStartsOf(trace.events),
-      actionCount: trace.metadata.actionCount,
-      screenshots: trace.screenshots,
+      frames,
+      resets,
       hierarchies: trace.hierarchies,
       activeDevice: override ?? acting,
       onActiveDeviceChange: setActiveDeviceOverride,
     };
-  }, [groupDevices, actionEvents, trace.events, trace.metadata.actionCount, trace.screenshots, trace.hierarchies, selectedEvent, activeDeviceOverride]);
+  }, [groupDevices, frames, resets, trace.hierarchies, selectedEvent, activeDeviceOverride]);
   const selectedDevice = useMemo(() => {
     if (!group) return trace.metadata.device;
     return group.devices.find((d) => d.name === group.activeDevice) ?? trace.metadata.device;
@@ -545,6 +548,7 @@ function App() {
   // actions that capture none (network family). PILOT-302.
   const currentHierarchy = useMemo(() => {
     if (!trace || !selectedEvent) return undefined;
+    // A group's panes each show their own device's frame, the acting one included.
     if (group) return resolveGroupHierarchy(group, selectedEvent, screenshotVariant);
     return resolveActionHierarchy(trace.hierarchies, trace.screenshots, selectedEvent.actionIndex, screenshotVariant);
   }, [trace, selectedEvent, screenshotVariant, group]);

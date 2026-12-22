@@ -22,6 +22,8 @@ export interface TestTraceData {
   actionEvents: (ActionTraceEvent | AssertionTraceEvent)[];
   screenshots: Map<string, string>;
   hierarchies: Map<string, string>;
+  /** The device each streamed capture shows, by action index; undefined when it named none. */
+  frames: Map<number, string | undefined>;
   sources: Map<string, string>;
   network: NetworkEntry[];
   networkCaptureEnabled?: boolean;
@@ -220,7 +222,7 @@ export function reconcileTraceWallDuration(
 }
 
 export function emptyTraceData(filePath?: string): TestTraceData {
-  return { events: [], actionEvents: [], screenshots: new Map(), hierarchies: new Map(), sources: new Map(), network: [], networkBodies: new Map(), filePath, inFlightAction: null };
+  return { events: [], actionEvents: [], screenshots: new Map(), hierarchies: new Map(), frames: new Map(), sources: new Map(), network: [], networkBodies: new Map(), filePath, inFlightAction: null };
 }
 
 /** Get existing trace data or create a new entry. */

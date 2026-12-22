@@ -3930,7 +3930,7 @@ async function runSuiteContext(
               );
               // Flush to UI mode live stream — emit a lightweight event so the
               // screenshot buffer reaches the frontend.
-              traceCollector.emitPendingCaptures(finalIdx);
+              traceCollector.emitPendingCaptures(finalIdx, d._traceDeviceId);
             } catch {
               // Best-effort: on a stopped run this screenshot RPC rejects with
               // TestAbortedError — letting it escape would skip the rest of

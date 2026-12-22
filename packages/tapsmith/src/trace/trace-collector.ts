@@ -744,7 +744,7 @@ export class TraceCollector {
    * the live event callback.  Used to stream the final end-of-test screenshot
    * to UI mode without emitting a visible action event.
    */
-  emitPendingCaptures(actionIndex: number): void {
+  emitPendingCaptures(actionIndex: number, deviceId?: string): void {
     if (!this._onEvent) return;
     const pending = this._pendingCaptures.get(actionIndex);
     if (pending) {
@@ -758,6 +758,7 @@ export class TraceCollector {
           timestamp: Date.now(),
           category: 'other',
           action: '__final_screenshot',
+          ...(deviceId ? { deviceId } : {}),
           duration: 0,
           success: true,
           log: [],
