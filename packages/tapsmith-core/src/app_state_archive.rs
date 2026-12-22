@@ -15,27 +15,48 @@ const IOS_CONTAINER_METADATA: &str = ".com.apple.mobile_container_manager.metada
 /// Read the archive at `path` to its end, checksums included. `Err` says why
 /// it can't be restored on Android, naming the file.
 pub async fn check_android_archive(path: &str) -> Result<(), String> {
-    let owned = path.to_string();
-    let result = tokio::task::spawn_blocking(move || {
-        let file = open(Path::new(&owned)).map_err(|e| {
-            format!("{owned} can't be read ({e}). Check the path and the file's permissions")
-        })?;
-        inspect(file).map_err(|why| {
-            format!(
-                "{owned} is not a readable app state archive ({why}). Save it again with \
-                 saveAppState()"
-            )
-        })
-    })
-    .await
-    .unwrap_or_else(|e| Err(format!("{path} could not be checked: {e}")));
-    match result? {
-        Origin::Ios => Err(format!(
+    match read_to_end(path).await {
+        Ok(Origin::Other) => Ok(()),
+        Ok(Origin::Ios) => Err(format!(
             "{path} was saved from an iOS app, so it can't be restored on Android. Save the \
              app's state on Android, to a file of its own"
         )),
-        Origin::Other => Ok(()),
+        Err(Fault::Unreadable(e)) => Err(format!(
+            "{path} can't be read ({e}). Check the path and the file's permissions"
+        )),
+        Err(Fault::Damaged(why)) => Err(format!(
+            "{path} is not a readable app state archive ({why}). Save it again with saveAppState()"
+        )),
     }
+}
+
+/// Whether the archive just saved to `path` is whole. Before Android 11 the
+/// device's tar exits with 0 when its gzip could not write the file. `Err`
+/// says what is wrong with it.
+pub async fn check_saved_archive(path: &str) -> Result<(), String> {
+    match read_to_end(path).await {
+        Ok(_) => Ok(()),
+        Err(Fault::Unreadable(e)) => Err(e.to_string()),
+        Err(Fault::Damaged(why)) => Err(why),
+    }
+}
+
+/// Why an archive could not be read to its end.
+enum Fault {
+    /// The file itself can't be read.
+    Unreadable(io::Error),
+    /// The file is not a whole archive.
+    Damaged(String),
+}
+
+async fn read_to_end(path: &str) -> Result<Origin, Fault> {
+    let path = path.to_string();
+    tokio::task::spawn_blocking(move || {
+        let file = open(Path::new(&path)).map_err(Fault::Unreadable)?;
+        inspect(file).map_err(Fault::Damaged)
+    })
+    .await
+    .unwrap_or_else(|e| Err(Fault::Unreadable(io::Error::other(e))))
 }
 
 /// Open the file and read its first bytes: a directory opens, and only then

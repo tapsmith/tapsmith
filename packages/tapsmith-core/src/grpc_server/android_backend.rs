@@ -846,6 +846,25 @@ impl DeviceBackend for AndroidBackend<'_> {
         staged.remove().await;
         timer.phase("cleanup");
 
+        // 6. A tar that says it worked may still have been cut short
+        let checked = app_state_archive::check_saved_archive(local_path).await;
+        timer.phase("check_archive");
+        if let Err(why) = checked {
+            // No restore would take it.
+            let _ = tokio::fs::remove_file(local_path).await;
+            return Ok(self
+                .svc
+                .action_error(
+                    request_id,
+                    "APP_STATE_SAVE_FAILED",
+                    format!(
+                        "{serial} did not write the whole archive of {pkg}'s data ({why}). It \
+                         may be out of space: check with `adb -s {serial} shell df /data`"
+                    ),
+                )
+                .await);
+        }
+
         timer.succeed();
         info!(%pkg, %local_path, "App state saved");
         Ok(TapsmithServiceImpl::success_action_response(request_id))
@@ -2829,7 +2848,8 @@ on_device() { printf '%s' "$1" | sed "s#/data/#$D/data/#g"; }
 case "$1" in
   push) cp "$2" "$(on_device "$3")" ;;
   pull) [ -e "$D/pull_hangs" ] && exec sleep 20
-    cp "$(on_device "$2")" "$3" ;;
+    if [ -e "$D/pull_cuts_short" ]; then head -c 40 "$(on_device "$2")" > "$3"
+    else cp "$(on_device "$2")" "$3"; fi ;;
   shell) exec /bin/sh -c "$(on_device "$2")" ;;
   *) exit 1 ;;
 esac
@@ -3130,6 +3150,26 @@ esac
             assert!(message.contains("No space left on device"), "{message}");
             assert_eq!(device.log().matches("tar czf").count(), 1);
             assert!(!path.exists());
+            return;
+        }
+    }
+
+    /// Before Android 11 tar exits with 0 when the device has no space left.
+    #[tokio::test]
+    async fn a_save_the_device_cut_short_fails() {
+        for root in [true, false] {
+            let Some(device) = FakeDevice::enter("a_save_the_device_cut_short_fails", root) else {
+                continue;
+            };
+            std::fs::write(device.dir.join("pull_cuts_short"), "").unwrap();
+            let path = device.dir.join("saved.tar.gz");
+            let response = device.save(&path.to_string_lossy()).await;
+            assert!(!response.success);
+            assert_eq!(response.error_type, "APP_STATE_SAVE_FAILED");
+            let message = response.error_message;
+            assert!(message.contains("may be out of space"), "{message}");
+            assert!(!path.exists(), "a file no restore takes was left");
+            assert_eq!(device.leftovers(), 0);
             return;
         }
     }
