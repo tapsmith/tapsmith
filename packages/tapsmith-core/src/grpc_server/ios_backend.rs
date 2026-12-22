@@ -1551,7 +1551,8 @@ impl DeviceBackend for IosBackend<'_> {
             Ok(out) if out.status.success() => {
                 // The app's UserDefaults are read through cfprefsd, which
                 // knows nothing of the extracted plists until told.
-                if let Err(e) = ios::device::import_app_preferences(&serial, &container).await {
+                if let Err(e) = ios::device::import_app_preferences(&serial, &container, pkg).await
+                {
                     return Ok(self
                         .svc
                         .action_error(

@@ -1540,14 +1540,22 @@ async fn delete_preferences(
         let udid = udid.clone();
         async move {
             let domain = domain.to_string_lossy();
-            match helpers.delete(&udid, &domain).await {
+            let failed = match helpers.delete(&udid, &domain).await {
                 Ok(()) => return Ok(()),
-                Err(e) => debug!(%domain, error = %e, "clearing UserDefaults through simctl"),
-            }
+                Err(e) => e,
+            };
+            debug!(%domain, error = %failed, "clearing UserDefaults through simctl");
             let output = simulator_defaults(&helpers.xcrun, &udid, &["delete", &domain]).await?;
             let stderr = String::from_utf8_lossy(&output.stderr);
-            if output.status.success() || is_missing_domain_error(&stderr) {
+            if output.status.success() {
                 Ok(())
+            } else if is_missing_domain_error(&stderr) {
+                // `defaults` also says this of a domain `cfprefsd` could not
+                // empty, and the helper refuses only one that holds values.
+                match failed.downcast_ref::<prefs_helper::Refused>() {
+                    Some(why) => Err(anyhow!("could not clear {domain}: {why}")),
+                    None => Ok(()),
+                }
             } else {
                 Err(anyhow!(
                     "defaults delete {domain} exited with {}: {}",
@@ -1563,18 +1571,20 @@ async fn delete_preferences(
 /// Load the plists now under the container's `Library/Preferences` (just
 /// extracted from an app-state archive) into the simulator's `cfprefsd`, so
 /// the app reads them rather than what `cfprefsd` cached before the restore.
-pub async fn import_app_preferences(udid: &str, container: &str) -> Result<()> {
-    import_preferences(prefs_helper::shared(), udid, container).await
+pub async fn import_app_preferences(udid: &str, container: &str, bundle_id: &str) -> Result<()> {
+    import_preferences(prefs_helper::shared(), udid, container, bundle_id).await
 }
 
 async fn import_preferences(
     helpers: &'static PreferencesHelpers,
     udid: &str,
     container: &str,
+    bundle_id: &str,
 ) -> Result<()> {
     let dir = std::path::Path::new(container)
         .join("Library")
         .join("Preferences");
+    let own = domain_plist(&dir.join(bundle_id));
     let mut plists = Vec::new();
     if let Ok(mut entries) = tokio::fs::read_dir(&dir).await {
         while let Ok(Some(entry)) = entries.next_entry().await {
@@ -1587,10 +1597,14 @@ async fn import_preferences(
     let udid = udid.to_string();
     run_all(plists, |plist| {
         let udid = udid.clone();
+        // `<bundle_id>.plist` is always the app's preferences: damaged, it
+        // must fail the restore.
+        let may_be_other_data = plist != own;
         async move {
-            let holds_preferences = tokio::fs::read(&plist)
-                .await
-                .is_ok_and(|bytes| is_dictionary_plist(&bytes));
+            let is_other_data = may_be_other_data
+                && tokio::fs::read(&plist)
+                    .await
+                    .is_ok_and(|bytes| !is_dictionary_plist(&bytes));
             let domain = plist.with_extension("");
             let domain = domain.to_string_lossy();
             let plist = plist.to_string_lossy();
@@ -1602,7 +1616,7 @@ async fn import_preferences(
                 simulator_defaults(&helpers.xcrun, &udid, &["import", &domain, &plist]).await?;
             if output.status.success() {
                 Ok(())
-            } else if !holds_preferences {
+            } else if is_other_data {
                 // An app's own data kept in that folder, which `cfprefsd`
                 // has no part in: the extract has already restored it.
                 debug!(%domain, "not a UserDefaults plist; left as extracted");
@@ -3597,7 +3611,9 @@ mod tests {
         delete_preferences(stub.helpers, "SIM", path, "dev.app")
             .await
             .unwrap();
-        import_preferences(stub.helpers, "SIM", path).await.unwrap();
+        import_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap();
         write_back_preferences(stub.helpers, "SIM", path, "dev.app")
             .await
             .unwrap();
@@ -3638,14 +3654,55 @@ mod tests {
         let container = container_with(&[]);
         add_other_files(&container);
         let path = container.path().to_str().unwrap();
-        import_preferences(stub.helpers, "SIM", path).await.unwrap();
+        import_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap();
 
         let container = container_with(&["dev.app"]);
         let path = container.path().to_str().unwrap();
-        let error = import_preferences(stub.helpers, "SIM", path)
+        let error = import_preferences(stub.helpers, "SIM", path, "dev.app")
             .await
             .unwrap_err();
         assert!(error.to_string().contains("dev.app exited"), "{error}");
+
+        // Left empty by a write that failed: still the app's preferences.
+        let own = container.path().join("Library/Preferences/dev.app.plist");
+        std::fs::write(own, "").unwrap();
+        let error = import_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("dev.app exited"), "{error}");
+
+        // One that cannot be read might be preferences too.
+        let container = container_with(&[]);
+        let dir = container.path().join("Library/Preferences");
+        std::fs::create_dir(dir.join("suite.plist")).unwrap();
+        let path = container.path().to_str().unwrap();
+        import_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap_err();
+    }
+
+    #[tokio::test]
+    async fn a_clear_fails_when_cfprefsd_keeps_the_values() {
+        // What `defaults` says of an empty domain and of one it could not empty.
+        let not_found = "echo 'Domain (x) not found.' >&2; exit 1";
+        let refuses = format!(
+            "{READY}\nwhile read -r line; do echo '{{\"ok\":false,\"error\":\"kept\"}}'; done"
+        );
+        let stub = Stub::new(&refuses, not_found);
+        let container = container_with(&["dev.app"]);
+        let path = container.path().to_str().unwrap();
+        let error = delete_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().ends_with("dev.app: kept"), "{error}");
+
+        // A helper that is not working knows nothing of the domain.
+        let stub = Stub::new("exit 1", not_found);
+        delete_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -3689,7 +3746,9 @@ mod tests {
             delete_preferences(stub.helpers, "SIM", path, "dev.app")
                 .await
                 .unwrap();
-            import_preferences(stub.helpers, "SIM", path).await.unwrap();
+            import_preferences(stub.helpers, "SIM", path, "dev.app")
+                .await
+                .unwrap();
             write_back_preferences(stub.helpers, "SIM", path, "dev.app")
                 .await
                 .unwrap();

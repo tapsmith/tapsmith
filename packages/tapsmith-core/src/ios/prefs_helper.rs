@@ -60,6 +60,20 @@ struct Reply {
     plist: Option<String>,
 }
 
+/// A working helper's answer that it could not do what was asked, unlike the
+/// errors of a helper that is missing, hung or gone, which say nothing about
+/// the domain.
+#[derive(Debug)]
+pub struct Refused(String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
 struct Helper {
     /// The `simctl spawn` process, which lives as long as the helper.
     child: Child,
@@ -247,7 +261,8 @@ impl PreferencesHelpers {
                     if reply.ok {
                         return Ok(reply);
                     }
-                    bail!(reply.error.unwrap_or_else(|| "it gave no reason".into()));
+                    let why = reply.error.unwrap_or_else(|| "it gave no reason".into());
+                    return Err(Refused(why).into());
                 }
                 Ok(Err(e)) if last_try => break e,
                 Ok(Err(e)) => {
