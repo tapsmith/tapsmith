@@ -38,15 +38,22 @@ function archivePath(name: string): string {
   return path.join(process.cwd(), "tapsmith-results", `${name}-${process.pid}.tar.gz`)
 }
 
-/** Copy a tar.gz, giving every entry to `uid`, as if another device had saved it. */
-function giveArchiveTo(uid: number, from: string, to: string): void {
+/**
+ * Copy a tar.gz, giving every entry to app `appId` (uid 10000 + appId), as if
+ * another device had saved it. The names matter as much as the numbers: the
+ * device's tar looks the owner up by name first.
+ */
+function giveArchiveToApp(appId: number, from: string, to: string): void {
   const tar = zlib.gunzipSync(fs.readFileSync(from))
-  const octal = uid.toString(8).padStart(7, "0") + "\0"
+  const octal = (10_000 + appId).toString(8).padStart(7, "0") + "\0"
+  const name = `u0_a${appId}`.padEnd(32, "\0")
   let entries = 0
   for (let at = 0; at + 512 <= tar.length && tar[at] !== 0; entries++) {
     const size = parseInt(tar.toString("latin1", at + 124, at + 136), 8)
     tar.write(octal, at + 108, "latin1")
     tar.write(octal, at + 116, "latin1")
+    tar.write(name, at + 265, "latin1")
+    tar.write(name, at + 297, "latin1")
     // The checksum is summed with its own field read as spaces.
     tar.write(" ".repeat(8), at + 148, "latin1")
     let sum = 0
@@ -67,8 +74,8 @@ describe("restoreAppState on Android", () => {
     try {
       await saveSecret(device)
       await device.saveAppState(PKG, saved)
-      // An uid no app on the emulator has.
-      giveArchiveTo(19_999, saved, foreign)
+      // An app id no app on the emulator has.
+      giveArchiveToApp(9_999, saved, foreign)
 
       // Deletes the Keystore key too: the archive has to bring it back.
       await device.clearAppData(PKG)
