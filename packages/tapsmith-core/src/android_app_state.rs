@@ -25,6 +25,23 @@ pub fn save_command(pkg: &str, data_dir: &str, device_tmp: &str, is_root: bool) 
     }
 }
 
+/// The command that prints the app's uid as the package manager has it.
+///
+/// Never read it from the data dir: extracting an archive as root gives that
+/// dir the owner it had on the device that saved the archive (PILOT-1172).
+///
+/// `pm`'s filter matches substrings, so the name is matched whole.
+/// `dumpsys` is for Android 7, whose `pm` has no `-U`.
+pub fn uid_command(pkg: &str) -> String {
+    let name = pkg.replace('.', "\\.");
+    format!(
+        "u=$(pm list packages -U {pkg} 2>/dev/null | \
+         sed -n 's/^package:{name} uid:\\([0-9][0-9]*\\).*/\\1/p' | head -n 1); \
+         [ -n \"$u\" ] || u=$(dumpsys package {pkg} 2>/dev/null | \
+         sed -n 's/^ *userId=\\([0-9][0-9]*\\).*/\\1/p' | head -n 1); echo \"$u\""
+    )
+}
+
 /// The command that extracts `device_tmp` into `data_dir`.
 pub fn restore_command(pkg: &str, data_dir: &str, device_tmp: &str, is_root: bool) -> String {
     if is_root {
@@ -217,6 +234,34 @@ mod tests {
             std::fs::read_to_string(file).unwrap(),
             "run-as com.example.app tar czf - --exclude=./cache --exclude=./code_cache \
              -C /data/data/com.example.app .\n"
+        );
+    }
+
+    #[test]
+    fn the_uid_is_the_package_managers_for_exactly_this_package() {
+        // pm filters by substring, and prints CRLF and warnings on some builds.
+        let pm = "printf 'WARNING: linker\\r\\npackage:com.example.app.debug uid:10201\\r\\n\
+                  package:comXexample.app uid:10300\\npackage:com.example.app uid:10150,1010150\\r\\n'";
+        assert_eq!(sh(&uid_command(PKG), &[("pm", pm)]).1, "10150\n");
+    }
+
+    #[test]
+    fn the_uid_falls_back_to_dumpsys_and_is_empty_without_the_package() {
+        let old_pm = ("pm", "echo 'Error: Unknown option: -U' >&2; exit 1");
+        assert_eq!(
+            sh(
+                &uid_command(PKG),
+                &[
+                    old_pm,
+                    ("dumpsys", "printf 'Packages:\\n    userId=10042\\n'")
+                ]
+            )
+            .1,
+            "10042\n"
+        );
+        assert_eq!(
+            sh(&uid_command(PKG), &[("pm", ":"), ("dumpsys", ":")]).1,
+            "\n"
         );
     }
 
