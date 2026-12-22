@@ -49,6 +49,9 @@ async-trait = "0.1"
 regex = "1"
 url = "2"
 crc32fast = "1.4"
+# Checks a saved app-state archive before a restore clears the app's data (PILOT-1474).
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
 plist = "1.7"
 tempfile = "3"
 # Used to send SIGINT/SIGTERM to recording child processes (ffmpeg / simctl

@@ -8,28 +8,20 @@
 //! archive to stdout and the shell redirects it into the file, and on restore
 //! the shell reads the file and pipes it into tar's stdin.
 
-/// `tar` flags that leave out the cache dirs, which carry no app state.
-/// Older Toybox builds (before Android 10) reject `--exclude`, so save
-/// retries without them.
-pub const CACHE_EXCLUDES: &str = "--exclude=./cache --exclude=./code_cache";
+/// Sets `$EXCLUDE` to the `tar` flags that leave out the cache dirs, which
+/// carry no app state, or to nothing on older Toybox builds (before Android
+/// 10), whose tar has no `--exclude`. Asking tar first, rather than retrying
+/// without the flags when it fails, keeps the first error of a save that
+/// fails for another reason (PILOT-1474).
+const SET_EXCLUDE: &str = "EXCLUDE=; case \"$(tar --help 2>&1)\" in *--exclude*) \
+     EXCLUDE='--exclude=./cache --exclude=./code_cache';; esac";
 
 /// The command that archives `data_dir` into `device_tmp`.
-pub fn save_command(
-    pkg: &str,
-    data_dir: &str,
-    device_tmp: &str,
-    is_root: bool,
-    excludes: &str,
-) -> String {
-    let excludes = if excludes.is_empty() {
-        String::new()
-    } else {
-        format!(" {excludes}")
-    };
+pub fn save_command(pkg: &str, data_dir: &str, device_tmp: &str, is_root: bool) -> String {
     if is_root {
-        format!("tar czf {device_tmp}{excludes} -C {data_dir} .")
+        format!("{SET_EXCLUDE}; tar czf {device_tmp} $EXCLUDE -C {data_dir} .")
     } else {
-        format!("run-as {pkg} tar czf -{excludes} -C {data_dir} . > {device_tmp}")
+        format!("{SET_EXCLUDE}; run-as {pkg} tar czf - $EXCLUDE -C {data_dir} . > {device_tmp}")
     }
 }
 
@@ -150,31 +142,81 @@ mod tests {
     const DIR: &str = "/data/data/com.example.app";
     const TMP: &str = "/data/local/tmp/tapsmith-app-state-1.tar.gz";
 
+    /// Run `script` under the host's `sh`, with `stubs` (`(name, body)`)
+    /// ahead of everything else on the PATH.
+    fn sh(script: &str, stubs: &[(&str, &str)]) -> (bool, String) {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = tempfile::tempdir().unwrap();
+        for (name, body) in stubs {
+            let path = bin.path().join(name);
+            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path = format!(
+            "{}:{}",
+            bin.path().display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", script])
+            .env("PATH", path)
+            .output()
+            .unwrap();
+        let text = [out.stdout, out.stderr].concat();
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&text).into_owned(),
+        )
+    }
+
+    const TAR_WITH_EXCLUDE: &str =
+        "[ \"$1\" = --help ] && { echo '--exclude  FILENAME'; exit 0; }; echo \"tar $*\"";
+    const TAR_WITHOUT_EXCLUDE: &str =
+        "[ \"$1\" = --help ] && { echo 'usage: tar'; exit 0; }; echo \"tar $*\"";
+
     #[test]
     fn root_save_writes_the_archive_itself() {
+        let script = save_command(PKG, DIR, TMP, true);
         assert_eq!(
-            save_command(PKG, DIR, TMP, true, CACHE_EXCLUDES),
+            sh(&script, &[("tar", TAR_WITH_EXCLUDE)]).1,
             "tar czf /data/local/tmp/tapsmith-app-state-1.tar.gz --exclude=./cache \
-             --exclude=./code_cache -C /data/data/com.example.app ."
+             --exclude=./code_cache -C /data/data/com.example.app .\n"
         );
+    }
+
+    #[test]
+    fn a_tar_without_exclude_archives_everything() {
+        let script = save_command(PKG, DIR, TMP, true);
         assert_eq!(
-            save_command(PKG, DIR, TMP, true, ""),
-            "tar czf /data/local/tmp/tapsmith-app-state-1.tar.gz -C /data/data/com.example.app ."
+            sh(&script, &[("tar", TAR_WITHOUT_EXCLUDE)]).1,
+            "tar czf /data/local/tmp/tapsmith-app-state-1.tar.gz -C /data/data/com.example.app .\n"
         );
+    }
+
+    #[test]
+    fn a_failed_save_reports_the_error_of_its_only_attempt() {
+        let tar = "[ \"$1\" = --help ] && { echo --exclude; exit 0; }; \
+                   echo 'tar: No space left on device' >&2; exit 1";
+        let (ok, out) = sh(&save_command(PKG, DIR, TMP, true), &[("tar", tar)]);
+        assert!(!ok);
+        assert_eq!(out, "tar: No space left on device\n");
     }
 
     #[test]
     fn run_as_save_streams_to_stdout_and_the_shell_writes_the_file() {
         // The app's uid cannot create files in /data/local/tmp; the shell can.
-        assert_eq!(
-            save_command(PKG, DIR, TMP, false, CACHE_EXCLUDES),
-            "run-as com.example.app tar czf - --exclude=./cache --exclude=./code_cache \
-             -C /data/data/com.example.app . > /data/local/tmp/tapsmith-app-state-1.tar.gz"
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.tar.gz");
+        let script = save_command(PKG, DIR, &file.to_string_lossy(), false);
+        let (ok, out) = sh(
+            &script,
+            &[("tar", TAR_WITH_EXCLUDE), ("run-as", "echo \"run-as $*\"")],
         );
+        assert!(ok, "{out}");
         assert_eq!(
-            save_command(PKG, DIR, TMP, false, ""),
-            "run-as com.example.app tar czf - -C /data/data/com.example.app . \
-             > /data/local/tmp/tapsmith-app-state-1.tar.gz"
+            std::fs::read_to_string(file).unwrap(),
+            "run-as com.example.app tar czf - --exclude=./cache --exclude=./code_cache \
+             -C /data/data/com.example.app .\n"
         );
     }
 

@@ -796,27 +796,13 @@ impl DeviceBackend for AndroidBackend<'_> {
 
         // 3. Create tar.gz archive on device, excluding cache
         // directories that don't carry meaningful app state.
-        // Older Toybox builds (pre-Android 10) lack --exclude, so
-        // fall back to archiving everything if the first attempt fails.
-        let tar_cmd = |excludes: &str| {
-            android_app_state::save_command(pkg, &data_dir, &device_tmp, is_root, excludes)
-        };
         let tar_result = adb::shell_with_timeout(
             &serial,
-            &tar_cmd(android_app_state::CACHE_EXCLUDES),
+            &android_app_state::save_command(pkg, &data_dir, &device_tmp, is_root),
             tar_timeout,
         )
-        .await;
-        let tar_result = match tar_result {
-            Ok(_) => Ok(()),
-            Err(_) => {
-                debug!("tar with --exclude failed, retrying without exclusions");
-                let _ = adb::shell_lenient(&serial, &format!("rm -f {device_tmp}")).await;
-                adb::shell_with_timeout(&serial, &tar_cmd(""), tar_timeout)
-                    .await
-                    .map(|_| ())
-            }
-        };
+        .await
+        .map(|_| ());
         timer.phase("tar");
 
         // The reserved members are now inside the archive; `injected_members`
@@ -878,6 +864,20 @@ impl DeviceBackend for AndroidBackend<'_> {
         let data_dir = format!("/data/data/{pkg}");
         let tar_timeout = Duration::from_secs(300);
 
+        // 0. Nothing below may start with an archive that can't be extracted:
+        // clearing the data comes first, and would leave the app with none.
+        if let Err(message) = app_state_archive::check_android_archive(local_path).await {
+            return Ok(self
+                .svc
+                .action_error(
+                    request_id,
+                    "APP_STATE_RESTORE_FAILED",
+                    format!("{message}. The app's data was not changed."),
+                )
+                .await);
+        }
+        timer.phase("check_archive");
+
         // 1. Force-stop the app
         if let Err(e) = adb::shell(&serial, &format!("am force-stop {pkg}")).await {
             warn!(%pkg, "Failed to force-stop app before restore: {e}");
@@ -900,7 +900,22 @@ impl DeviceBackend for AndroidBackend<'_> {
         }
         timer.phase("root_check");
 
-        // 3. Clear the app's data dir IN PLACE, preserving the device
+        // 3. Push archive to device, before clearing: a push that fails must
+        // leave the app with the data it has
+        if let Err(e) = adb::push_file(&serial, local_path, &device_tmp).await {
+            let _ = adb::shell_lenient(&serial, &format!("rm -f {device_tmp}")).await;
+            return Ok(self
+                .svc
+                .action_error(
+                    request_id,
+                    "APP_STATE_RESTORE_FAILED",
+                    format!("Failed to push app state archive: {e}"),
+                )
+                .await);
+        }
+        timer.phase("push");
+
+        // 4. Clear the app's data dir IN PLACE, preserving the device
         // keystore. `pm clear` would also wipe the app's AndroidKeyStore
         // keys — and on Android those keys hold the decryption key for
         // credentials persisted *inside* the data dir (e.g. Firebase
@@ -927,6 +942,7 @@ impl DeviceBackend for AndroidBackend<'_> {
             }
         };
         if let Err(e) = adb::shell(&serial, &clear_cmd).await {
+            let _ = adb::shell_lenient(&serial, &format!("rm -f {device_tmp}")).await;
             return Ok(self
                 .svc
                 .action_error(
@@ -937,20 +953,6 @@ impl DeviceBackend for AndroidBackend<'_> {
                 .await);
         }
         timer.phase("clear");
-
-        // 4. Push archive to device
-        if let Err(e) = adb::push_file(&serial, local_path, &device_tmp).await {
-            let _ = adb::shell_lenient(&serial, &format!("rm -f {device_tmp}")).await;
-            return Ok(self
-                .svc
-                .action_error(
-                    request_id,
-                    "APP_STATE_RESTORE_FAILED",
-                    format!("Failed to push app state archive: {e}"),
-                )
-                .await);
-        }
-        timer.phase("push");
 
         // 5. Extract archive into app data dir
         let tar_result = adb::shell_with_timeout(
