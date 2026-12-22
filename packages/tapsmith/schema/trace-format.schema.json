@@ -271,7 +271,7 @@
       "required": ["name"],
       "properties": {
         "name": { "type": "string" },
-        "otherTestsFollow": { "description": "On the last group-end of setup replayed into a later test's trace: other tests ran after this setup.", "type": "boolean" }
+        "otherTestsFollow": { "description": "On the last group-end of setup replayed into a later test's trace: other tests may have run after this setup.", "type": "boolean" }
       }
     },
     "consoleEvent": {
