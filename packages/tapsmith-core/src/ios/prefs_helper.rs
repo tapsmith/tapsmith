@@ -5,12 +5,14 @@
 //!
 //! `simctl spawn <udid> defaults …` does the same, but costs half a second or
 //! more a domain, nearly all of it starting `simctl`. A request to a helper
-//! that is already running takes a millisecond or two. Callers fall back to
-//! `simctl` when a request fails, so a missing or broken helper only costs
-//! time.
+//! that is already running takes about 10 ms, or 100 ms on a very loaded Mac.
+//! Callers fall back to `simctl` when a request fails, so a missing or broken
+//! helper only costs time.
 //!
 //! The binary is embedded in the daemon (built by `build.rs`) and written to
-//! a temporary file only while a helper starts.
+//! a temporary file for as long as a helper runs, because the helper starts
+//! itself again for each request. The helper removes the file as it exits, so
+//! it goes even when the daemon was killed.
 //!
 //! Every request can be repeated without changing its outcome, so one whose
 //! helper went away (killed, or its simulator rebooted) is sent once more to
@@ -81,6 +83,8 @@ struct Helper {
     pid: i32,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
+    /// Removed with the helper, which cannot do it itself when it is killed.
+    _binary: tempfile::TempPath,
 }
 
 impl Helper {
@@ -300,7 +304,6 @@ impl PreferencesHelpers {
     }
 
     async fn spawn(&self, udid: &str) -> Result<Helper> {
-        // Removed once the helper has reported ready.
         let binary = write_executable(self.binary).context("could not write the helper")?;
         let mut child = Command::new(&self.xcrun)
             .args(["simctl", "spawn", udid])
@@ -321,6 +324,7 @@ impl PreferencesHelpers {
                 pid,
                 stdin,
                 stdout,
+                _binary: binary,
             }),
             Ok(_) => bail!("its first line was not `ready`"),
             Err(e) => {
@@ -502,7 +506,7 @@ pub(super) mod tests {
     async fn a_helper_that_does_not_answer_is_killed_and_tried_again_later() {
         // Hangs until the test allows answers.
         let body = format!(
-            "{READY}\necho $$ > \"$DIR/pid\"\nif [ -e \"$DIR/works\" ]; then {ANSWERS}\nfi\nsleep 600"
+            "{READY}\necho $$ > \"$DIR/pid\"\nif [ -e \"$DIR/works\" ]; then {ANSWERS}\nexit\nfi\nsleep 600"
         );
         let stub = Stub::with(&body, "", b"a helper", |helpers| {
             helpers.reply_bound = Duration::from_millis(500);
@@ -581,7 +585,7 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn the_binary_is_runnable_and_only_on_disk_while_the_helper_starts() {
+    async fn the_binary_is_runnable_and_on_disk_for_as_long_as_the_helper_runs() {
         let stub = Stub::new(
             &format!(
                 "[ -x \"$BINARY\" ] && cat \"$BINARY\" > \"$DIR/ran\"\necho \"$BINARY\" > \"$DIR/path\"\n{}",
@@ -591,7 +595,10 @@ pub(super) mod tests {
         );
         stub.helpers.delete("SIM", "/c/a").await.unwrap();
         assert_eq!(stub.read("ran"), ["a helper"]);
-        assert!(!Path::new(&stub.read("path")[0]).exists());
+        let path = stub.read("path").remove(0);
+        assert!(Path::new(&path).exists());
+        stub.helpers.stop("SIM");
+        assert!(!Path::new(&path).exists());
     }
 
     #[tokio::test]
@@ -616,10 +623,8 @@ pub(super) mod tests {
     /// The real helper, built for this Mac instead of the simulator: its
     /// calls are the same, answered by the Mac's own cfprefsd.
     #[cfg(target_os = "macos")]
-    #[tokio::test]
-    async fn the_native_helper_loads_reads_and_clears_a_domain() {
-        let dir = tempfile::tempdir().unwrap();
-        let helper = dir.path().join("helper");
+    fn build_native_helper(dir: &Path) -> PathBuf {
+        let helper = dir.join("helper");
         let built = std::process::Command::new("clang")
             .args(["-fobjc-arc", "-framework", "Foundation", "-o"])
             .arg(&helper)
@@ -630,6 +635,78 @@ pub(super) mod tests {
             .status()
             .unwrap();
         assert!(built.success());
+        helper
+    }
+
+    #[cfg(target_os = "macos")]
+    fn children_of(pid: i32) -> Vec<i32> {
+        let output = std::process::Command::new("pgrep")
+            .args(["-P", &pid.to_string()])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(|line| line.parse().unwrap())
+            .collect()
+    }
+
+    /// CFPreferences can leave a process with a stale copy of a domain for
+    /// good. In a simulator, writing 4 MiB does it; the Mac's does not, so
+    /// this checks that no process answers twice, and the e2e test in
+    /// `clear-app-data.ios.test.ts` checks the outcome.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn the_native_helper_answers_each_request_from_a_new_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let helper = build_native_helper(dir.path());
+        let stub = Stub::new(
+            &format!("echo $$ > \"$DIR/pid\"\nexec '{}'", helper.display()),
+            "",
+        );
+        stub.helpers.warm("SIM").await;
+        let pid: i32 = stub.read("pid")[0].parse().unwrap();
+        let domain = dir.path().join("com.example.app");
+        let domain = domain.to_str().unwrap();
+        let mut waiting = Vec::new();
+        for _ in 0..3 {
+            wait_until("one child waits", || children_of(pid).len() == 1).await;
+            waiting.push(children_of(pid)[0]);
+            stub.helpers.export("SIM", domain).await.unwrap();
+        }
+        assert!(waiting[0] != waiting[1] && waiting[1] != waiting[2]);
+        for child in waiting {
+            wait_until("a child that answered is gone", || !is_running(child)).await;
+        }
+
+        // Killed as a helper that hung would be: its child goes too, and does
+        // not carry the request out later.
+        wait_until("one child waits", || children_of(pid).len() == 1).await;
+        let child = children_of(pid)[0];
+        // SAFETY: plain syscall on a pid.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+        wait_until("the killed helper's child is gone", || !is_running(child)).await;
+        assert_eq!(stub.read("calls").len(), 1);
+    }
+
+    /// A daemon that was killed cannot remove the binary it wrote.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn the_native_helper_removes_its_binary_when_the_daemon_goes() {
+        let dir = tempfile::tempdir().unwrap();
+        let helper = build_native_helper(dir.path());
+        let output = std::process::Command::new(&helper)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert!(!helper.exists());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn the_native_helper_loads_reads_and_clears_a_domain() {
+        let dir = tempfile::tempdir().unwrap();
+        let helper = build_native_helper(dir.path());
         let stub = Stub::new(&format!("exec '{}'", helper.display()), "");
         let helpers = stub.helpers;
 

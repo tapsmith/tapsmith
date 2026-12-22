@@ -129,7 +129,10 @@ fn build_simulator_prefs_helper(out: &Path) -> Result<(), Box<dyn std::error::Er
         return Ok(());
     };
     // Both architectures: a simulator may run either on an Apple silicon Mac.
+    // Clang builds each in a temporary directory that it leaves behind, so
+    // those go in the build's own output folder.
     let status = Command::new("clang")
+        .env("TMPDIR", std::env::var_os("OUT_DIR").unwrap_or_default())
         .args(["-fobjc-arc", "-O2", "-isysroot", &sdk])
         .args(["-arch", "arm64", "-arch", "x86_64"])
         .args(["-mios-simulator-version-min=15.0"])

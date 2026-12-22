@@ -1,3 +1,6 @@
+import { execFileSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { describe, expect } from "tapsmith"
 import { test } from "../fixtures.js"
@@ -64,5 +67,48 @@ describe("clearAppData on an iOS simulator", () => {
     await preferencesScreen.open()
     await preferencesScreen.load()
     await expect(preferencesScreen.value).toHaveText("saved-value")
+  })
+
+  // The simulator's CFPreferences stops asking cfprefsd about a domain once
+  // it has written 4 MiB to it, for the rest of that process's life.
+  test("saves what the app holds after a restore of very large UserDefaults", async ({
+    device,
+    preferencesScreen,
+  }) => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "tapsmith-large-preferences-"))
+    try {
+      const large = path.join(dir, "large.tar.gz")
+      const small = path.join(dir, "small.tar.gz")
+      const files = path.join(dir, "files")
+      await device.saveAppState(PKG, large)
+      mkdirSync(files)
+      execFileSync("tar", ["-xzf", large, "-C", files])
+      mkdirSync(path.join(files, "Library/Preferences"), { recursive: true })
+      const data = Buffer.alloc(5 * 1024 * 1024, 7).toString("base64")
+      writeFileSync(
+        path.join(files, `Library/Preferences/${PKG}.plist`),
+        `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>large</key><data>${data}</data></dict></plist>`,
+      )
+      execFileSync("tar", ["-czf", large, "-C", files, "."])
+
+      await device.restoreAppState(PKG, large)
+      await device.clearAppData(PKG)
+      await device.launchApp(PKG)
+      await preferencesScreen.open()
+      await preferencesScreen.save("saved-value")
+      await device.saveAppState(PKG, small)
+
+      await device.launchApp(PKG)
+      await preferencesScreen.open()
+      await preferencesScreen.save("later-value")
+
+      await device.restoreAppState(PKG, small)
+      await device.launchApp(PKG)
+      await preferencesScreen.open()
+      await preferencesScreen.load()
+      await expect(preferencesScreen.value).toHaveText("saved-value")
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
