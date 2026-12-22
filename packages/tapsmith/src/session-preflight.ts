@@ -1210,8 +1210,8 @@ export async function executeAppReset(
       inApp = false;
       if (ctx.capabilities) delete ctx.capabilities.appStateBaseline;
       // Fixture setup, like the resets below: the screen before the restore is
-      // the previous test's, and before the relaunch the app is stopped. The
-      // next captured step shows the relaunched app.
+      // the previous test's or the setup's, and before the relaunch the app is
+      // stopped. The next captured step shows the relaunched app.
       await step('restoreAppState', () => ctx.device._restoreAppState(pkg, action.archive, { skipTraceCapture: true }));
       // No idle wait in the relaunch on Android, where a screen that animates
       // never goes idle and held every restore for the wait's 10 s cap

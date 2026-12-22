@@ -89,102 +89,72 @@ describe('device-frames', () => {
   });
 
   // The runner resets every device of the group at once and captures none of
-  // those steps (PILOT-1677), so a device that acts late has only uncaptured
-  // rows before its first real frame.
-  it('passes over steps that captured nothing when looking for a frame', () => {
-    const uncaptured = (index: number, deviceId: string): ActionTraceEvent =>
-      ({ ...action(index, deviceId), hasScreenshotBefore: false, hasHierarchyBefore: false });
-    const restored: DeviceGroupView = {
-      ...group,
-      actionEvents: [
-        uncaptured(0, 'alice'), uncaptured(1, 'bob'), uncaptured(2, 'alice'), uncaptured(3, 'bob'),
-        action(4, 'alice'), action(5, 'alice'), action(6, 'bob'), uncaptured(7, 'bob'), action(8, 'alice'),
-      ],
-      actionCount: 9,
-      screenshots: shotsAt(4, 5, 6, 8, 9, 10),
-      hierarchies: new Map(),
-    };
-    // Bob beside alice's first steps: no capture yet, so his next one.
-    expect(frameIndexForDevice(restored, 'bob', 4, 'before')).toBe(6);
-    // The restore's own steps lead to each device's first real frame.
-    expect(nextFrameIndexForDevice(restored, 'alice', 0)).toBe(4);
-    expect(frameIndexForDevice(restored, 'bob', 0, 'after')).toBe(6);
-    // An uncaptured step after a captured one does not hide it.
-    expect(frameIndexForDevice(restored, 'bob', 8, 'before')).toBe(6);
-    // Nothing captured past it: the terminal frame.
-    expect(nextFrameIndexForDevice(restored, 'bob', 6)).toBe(10);
-  });
+  // those steps (PILOT-1677).
+  describe('app resets', () => {
+    const reset = (index: number, deviceId: string, name = 'restartApp'): ActionTraceEvent =>
+      ({ ...action(index, deviceId), action: name, hasScreenshotBefore: false, hasHierarchyBefore: false });
+    /** A view of `events`, with a frame at each of `frames`. */
+    const view = (actionEvents: DeviceGroupView['actionEvents'], actionCount: number, frames: number[], more: Partial<DeviceGroupView> = {}): DeviceGroupView =>
+      ({ devices: group.devices, actionEvents, actionCount, screenshots: shotsAt(...frames), hierarchies: treesAt(...frames), ...more });
+    const restore = [reset(0, 'alice', 'restoreAppState'), reset(1, 'bob', 'restoreAppState'), reset(2, 'alice'), reset(3, 'bob')];
 
-  it('shows the running step for a device with no other frame, and only then', () => {
-    const uncaptured = (index: number, deviceId: string): ActionTraceEvent =>
-      ({ ...action(index, deviceId), hasScreenshotBefore: false, hasHierarchyBefore: false });
-    const live: DeviceGroupView = {
-      ...group,
-      actionEvents: [uncaptured(0, 'alice'), uncaptured(1, 'bob')],
-      running: { actionIndex: 2, deviceId: 'bob' },
-      actionCount: 3,
-      screenshots: shotsAt(2),
-      hierarchies: new Map(),
-    };
-    expect(frameIndexForDevice(live, 'bob', 2, 'before')).toBe(2);
-    expect(frameIndexForDevice(live, 'bob', 1, 'after')).toBe(2);
-    // Never as the other device's: alice has nothing yet.
-    expect(frameIndexForDevice(live, 'alice', 2, 'before')).toBe(terminalFrameIndex(live, 'alice'));
-    const later = { ...live, actionEvents: [...live.actionEvents, action(2, 'bob')], running: { actionIndex: 3, deviceId: 'bob' }, actionCount: 4 };
-    expect(frameIndexForDevice(later, 'bob', 3, 'before')).toBe(2);
-  });
+    it('opens a reset step, and an idle device beside another, on the relaunched app', () => {
+      const trace = view([...restore, action(4, 'alice'), action(5, 'alice'), action(6, 'bob')], 7, [4, 5, 6, 7, 8]);
+      expect(nextFrameIndexForDevice(trace, 'alice', 0)).toBe(4);
+      expect(frameIndexForDevice(trace, 'bob', 0, 'after')).toBe(6);
+      expect(frameIndexForDevice(trace, 'bob', 4, 'before')).toBe(6);
+      // Alice's capture comes first, but bob's pane shows, and picks from, his own.
+      expect(resolveGroupHierarchy(trace, restore[3], 'after')).toEqual({ xml: '<tree-6/>' });
+      expect(resolveGroupHierarchy({ ...trace, activeDevice: 'alice' }, restore[3], 'after')).toEqual({ xml: '<tree-4/>' });
+      // A device that never acts has its terminal frame.
+      const idle = view([...restore, action(4, 'alice')], 5, [4, 5, 6]);
+      expect(frameIndexForDevice(idle, 'bob', 4, 'before')).toBe(6);
+    });
 
-  it('gives a pane the tree of the frame it displays, and leaves captured and running steps to their own', () => {
-    const reset: ActionTraceEvent = { ...action(1, 'bob'), hasScreenshotBefore: false, hasHierarchyBefore: false };
-    const tap = action(3, 'bob');
-    const view: DeviceGroupView = {
-      ...group,
-      actionEvents: [reset, action(2, 'alice'), tap],
-      screenshots: shotsAt(2, 3),
-      hierarchies: new Map([['hierarchy/action-002-before.xml', '<alice-2/>'], ['hierarchy/action-003-before.xml', '<bob-3/>']]),
-    };
-    // Alice's capture comes first, but bob's pane shows his own next frame.
-    expect(resolveGroupHierarchy(view, reset, 'after')).toEqual({ xml: '<bob-3/>' });
-    expect(resolveGroupHierarchy({ ...view, activeDevice: 'alice' }, tap, 'before')).toEqual({ xml: '<alice-2/>' });
-    expect(resolveGroupHierarchy(view, tap, 'before')).toEqual({ xml: '<bob-3/>' });
-    // Still running, before any capture: borrowed, as in a single-device trace.
-    expect(resolveGroupHierarchy(view, action(4, 'bob'), 'before')).toEqual({ xml: '<bob-3/>', borrowedFromStep: 3 });
-    // The displayed frame lost its tree: nothing to pick from, not alice's.
-    const lost: DeviceGroupView = { ...view, hierarchies: new Map([['hierarchy/action-002-before.xml', '<alice-2/>']]) };
-    expect(resolveGroupHierarchy(lost, reset, 'after')).toBeUndefined();
-  });
+    // `expect(value).toBe(…)` records no capture flags and no device.
+    it('looks past a value assertion, which captures nothing and does not say so', () => {
+      const trace = view([...restore, assertion(4), action(5, 'alice')], 6, [5, 6, 7]);
+      expect(nextFrameIndexForDevice(trace, 'alice', 2)).toBe(5);
+    });
 
-  // `expect(value).toBe(…)` records no capture flags and no device.
-  it('passes over a value assertion, which captures nothing and does not say so', () => {
-    const uncaptured = (index: number, deviceId: string): ActionTraceEvent =>
-      ({ ...action(index, deviceId), hasScreenshotBefore: false, hasHierarchyBefore: false });
-    const seeded: DeviceGroupView = {
-      ...group,
-      actionEvents: [uncaptured(0, 'alice'), uncaptured(1, 'bob'), assertion(2), action(3, 'alice'), action(4, 'bob')],
-      actionCount: 5,
-      screenshots: shotsAt(3, 4, 5, 6),
-      hierarchies: treesAt(3, 4),
-    };
-    expect(nextFrameIndexForDevice(seeded, 'alice', 0)).toBe(3);
-    expect(resolveGroupHierarchy(seeded, seeded.actionEvents[0], 'after')).toEqual({ xml: '<tree-3/>' });
-    const live: DeviceGroupView = {
-      ...seeded, actionEvents: seeded.actionEvents.slice(0, 3), running: { actionIndex: 3, deviceId: 'alice' }, screenshots: shotsAt(3), hierarchies: treesAt(3),
-    };
-    expect(frameIndexForDevice(live, 'alice', 0, 'after')).toBe(3);
-  });
+    it.each(['restoreAppState', 'resetApp'])('never shows the app after a %s as what an earlier step left', (name) => {
+      const check = assertion(0, 'alice');
+      const again = [reset(2, 'alice', name), reset(3, 'bob', name)];
+      const trace = view([check, action(1, 'bob'), ...again, action(4, 'alice'), action(5, 'bob')], 6, [0, 1, 4, 5, 6, 7]);
+      // The next row has no frame, so the panel stays on the step's own.
+      expect(screenshotForFrame(trace.screenshots, nextFrameIndexForDevice(trace, 'alice', 0))).toBeUndefined();
+      expect(frameIndexForDevice(trace, 'alice', 0, 'after')).toBe(0);
+      expect(frameIndexForDevice(trace, 'bob', 1, 'after')).toBe(1);
+      expect(resolveGroupHierarchy(trace, check, 'before')).toEqual({ xml: '<tree-0/>' });
+      // And past the reset, bob's pane shows the relaunched app, not his old screen.
+      expect(frameIndexForDevice(trace, 'bob', 4, 'before')).toBe(5);
+    });
 
-  it("takes a finished step's after tree from the frame its pane shows, past uncaptured and other-device steps", () => {
-    const post: ActionTraceEvent = { ...action(1), action: 'request.post', hasScreenshotBefore: false, hasHierarchyBefore: false };
-    const check = assertion(0, 'alice');
-    const direct: DeviceGroupView = { ...group, actionEvents: [check, post, action(2, 'alice')], actionCount: 3, screenshots: shotsAt(0, 2, 3, 4), hierarchies: treesAt(0, 2, 3, 4) };
-    expect(resolveGroupHierarchy(direct, check, 'after')).toEqual({ xml: '<tree-2/>' });
-    expect(resolveGroupHierarchy(direct, check, 'before')).toEqual({ xml: '<tree-0/>' });
-    // Bob acts in between: alice's pane still shows, and picks from, her own.
-    const interleaved = { ...direct, actionEvents: [check, action(1, 'bob'), action(2, 'alice')], screenshots: shotsAt(0, 1, 2, 3, 4), hierarchies: treesAt(0, 1, 2, 3, 4) };
-    expect(resolveGroupHierarchy(interleaved, check, 'after')).toEqual({ xml: '<tree-2/>' });
-    // Only uncaptured rows follow: her terminal frame.
-    const last = { ...direct, actionEvents: [check, post], actionCount: 2, screenshots: shotsAt(0, 2, 3), hierarchies: treesAt(0, 2, 3) };
-    expect(resolveGroupHierarchy(last, check, 'after')).toEqual({ xml: '<tree-2/>' });
+    it('leaves uncaptured steps that are no reset to the ordinary lookup', () => {
+      const post: ActionTraceEvent = { ...reset(1, 'alice'), action: 'request.post' };
+      const trace = view([assertion(0, 'alice'), post, action(2, 'alice')], 3, [0, 2, 3, 4]);
+      expect(nextFrameIndexForDevice(trace, 'alice', 0)).toBe(1);
+      // A test's own restartApp() captures, and is an ordinary step.
+      const own = view([{ ...action(0, 'alice'), action: 'restartApp' }, action(1, 'alice')], 2, [0, 1, 2, 3]);
+      expect(frameIndexForDevice(own, 'alice', 0, 'before')).toBe(0);
+    });
+
+    it('has no tree for a reset step whose device has no frame, or whose frame lost it', () => {
+      const none = view([...restore, action(4, 'alice')], 5, [4]);
+      expect(resolveGroupHierarchy(none, restore[3], 'after')).toBeUndefined();
+      const lost = view([...restore, action(4, 'alice'), action(5, 'bob')], 6, [4, 5], { hierarchies: treesAt(4) });
+      expect(resolveGroupHierarchy(lost, restore[3], 'after')).toBeUndefined();
+    });
+
+    it('shows the running step on a device with no other frame since its reset', () => {
+      const live = view(restore, 5, [4], { running: { actionIndex: 4, deviceId: 'bob' } });
+      expect(frameIndexForDevice(live, 'bob', 4, 'before')).toBe(4);
+      expect(frameIndexForDevice(live, 'bob', 3, 'after')).toBe(4);
+      // Never as the other device's: alice has nothing yet.
+      expect(screenshotForFrame(live.screenshots, frameIndexForDevice(live, 'alice', 4, 'before'))).toBeUndefined();
+      const later = view([...restore, action(4, 'bob')], 6, [4, 5], { running: { actionIndex: 5, deviceId: 'bob' } });
+      expect(frameIndexForDevice(later, 'bob', 5, 'before')).toBe(4);
+    });
   });
 
   it('resolves screenshots and hierarchies for a frame, preferring before-captures', () => {

@@ -19,7 +19,7 @@ export interface DeviceGroupView {
   actionEvents: (ActionTraceEvent | AssertionTraceEvent)[]
   /**
    * UI mode: the step still running, once it has captured. It is not in
-   * `actionEvents`, and only stands in for a device with no frame there.
+   * `actionEvents`, and only stands in for a device with no frame since its reset.
    */
   running?: { actionIndex: number; deviceId?: string }
   /**
@@ -107,27 +107,54 @@ export function terminalFrameIndex(group: Pick<DeviceGroupView, 'devices' | 'act
   return group.actionCount + Math.max(0, deviceOrdinal(group, deviceName));
 }
 
-/**
- * Whether the trace holds a frame at an action index. The archive is asked, not
- * the event's capture flags, which value assertions and older traces leave off.
- */
+/** Whether the trace holds a frame (a screenshot or a tree) at an action index. */
 function hasFrame(group: DeviceGroupView, frameIndex: number): boolean {
   return screenshotForFrame(group.screenshots, frameIndex) !== undefined
     || hierarchyForDeviceFrame(group, frameIndex) !== undefined;
 }
 
-/** One device's events that captured a frame, in display order. Untagged events count as the primary's. */
-function capturesOf(group: DeviceGroupView, deviceName: string): (ActionTraceEvent | AssertionTraceEvent)[] {
-  return group.actionEvents.filter((e) => actingDevice(group, e) === deviceName && hasFrame(group, e.actionIndex));
+/** Events of one device, in display order. Untagged events count as the primary's. */
+function eventsOf(group: DeviceGroupView, deviceName: string): (ActionTraceEvent | AssertionTraceEvent)[] {
+  return group.actionEvents.filter((e) => actingDevice(group, e) === deviceName);
+}
+
+const RESET_ACTIONS = new Set(['restoreAppState', 'restartApp', 'resetApp', 'appReset']);
+
+/**
+ * Whether the row at an index is a step of the runner's app reset, which takes
+ * no captures. A test's own `restartApp()` does, and is an ordinary step.
+ */
+function isUncapturedReset(group: DeviceGroupView, index: number): boolean {
+  const row = group.actionEvents.find((e) => e.actionIndex === index);
+  return row?.type === 'action' && RESET_ACTIONS.has(row.action) && !hasFrame(group, index);
+}
+
+/**
+ * The first frame a device has past an uncaptured reset step, which shows the
+ * app it relaunched: that of its next captured step, of its terminal
+ * screenshot, or in UI mode of its step still running.
+ */
+function frameAfterReset(group: DeviceGroupView, deviceName: string, resetIndex: number): number {
+  const next = eventsOf(group, deviceName).find((e) => e.actionIndex > resetIndex && hasFrame(group, e.actionIndex));
+  if (next) return next.actionIndex;
+  const terminal = terminalFrameIndex(group, deviceName);
+  const running = group.running && actingDevice(group, group.running) === deviceName ? group.running.actionIndex : undefined;
+  return hasFrame(group, terminal) ? terminal : running ?? terminal;
 }
 
 /**
  * The frame index whose *before* screenshot shows `deviceName`'s state right
  * after the selected event: the device's next capture past `selectedIndex`,
- * or its terminal screenshot when nothing followed.
+ * or its terminal screenshot when nothing followed. A reset step looks past the
+ * rest of its reset. No other step does: what comes after a reset is not the
+ * screen it left.
  */
 export function nextFrameIndexForDevice(group: DeviceGroupView, deviceName: string, selectedIndex: number): number {
-  const next = capturesOf(group, deviceName).find((e) => e.actionIndex > selectedIndex);
+  const own = eventsOf(group, deviceName);
+  if (own.some((e) => e.actionIndex === selectedIndex) && isUncapturedReset(group, selectedIndex)) {
+    return frameAfterReset(group, deviceName, selectedIndex);
+  }
+  const next = own.find((e) => e.actionIndex > selectedIndex);
   return next ? next.actionIndex : terminalFrameIndex(group, deviceName);
 }
 
@@ -141,6 +168,10 @@ export function nextFrameIndexForDevice(group: DeviceGroupView, deviceName: stri
  *   captured before that point falls through to its next capture, then to its
  *   terminal screenshot, so a pane is only ever empty when the archive holds
  *   no frame for that device at all.
+ *
+ * Where that lands on a step of an uncaptured reset, the pane shows the app the
+ * reset relaunched, except as the `after` of an earlier step: that keeps the
+ * `before` frame, the last one from ahead of the reset.
  */
 export function frameIndexForDevice(
   group: DeviceGroupView,
@@ -148,22 +179,21 @@ export function frameIndexForDevice(
   selectedIndex: number,
   variant: FrameVariant,
 ): number {
-  // Nothing completed on this device has a frame, as after an app-state
-  // restore: the running step's is the first there is.
-  if (group.running && actingDevice(group, group.running) === deviceName && capturesOf(group, deviceName).length === 0) {
-    return group.running.actionIndex;
+  if (variant === 'after') {
+    const next = nextFrameIndexForDevice(group, deviceName, selectedIndex);
+    if (!isUncapturedReset(group, next)) return next;
   }
   const selected = group.actionEvents.find((e) => e.actionIndex === selectedIndex);
   const isActing = selected ? actingDevice(group, selected) === deviceName : false;
-  if (variant === 'after') return nextFrameIndexForDevice(group, deviceName, selectedIndex);
-  if (isActing) return selectedIndex;
-  const own = capturesOf(group, deviceName);
-  let latest: number | undefined;
-  for (const e of own) {
-    if (e.actionIndex <= selectedIndex) latest = e.actionIndex;
-    else break;
+  let latest: number | undefined = isActing ? selectedIndex : undefined;
+  if (!isActing) {
+    for (const e of eventsOf(group, deviceName)) {
+      if (e.actionIndex <= selectedIndex) latest = e.actionIndex;
+      else break;
+    }
   }
-  return latest ?? nextFrameIndexForDevice(group, deviceName, selectedIndex);
+  const index = latest ?? nextFrameIndexForDevice(group, deviceName, selectedIndex);
+  return isUncapturedReset(group, index) ? frameAfterReset(group, deviceName, index) : index;
 }
 
 /**
@@ -191,10 +221,10 @@ export function hierarchyForDeviceFrame(
 }
 
 /**
- * The tree the locator playground hit-tests in a multi-device trace: the one
- * captured with the frame the selected pane displays. The next step's tree may
- * be the other device's. A step still running, and an acting pane with no frame
- * to display, resolve as in a single-device trace.
+ * The tree the locator playground hit-tests in a multi-device trace. A
+ * non-acting pane and an uncaptured reset step are bound to the frame on
+ * display, or to nothing: the next step's tree may be the other device's. Every
+ * other step resolves as in a single-device trace.
  */
 export function resolveGroupHierarchy(
   group: DeviceGroupView,
@@ -203,9 +233,8 @@ export function resolveGroupHierarchy(
 ): ResolvedHierarchy | undefined {
   const acting = actingDevice(group, event);
   const device = group.activeDevice ?? acting;
-  const frameIndex = frameIndexForDevice(group, device, event.actionIndex, variant);
-  if (device !== acting || (group.actionEvents.includes(event) && hasFrame(group, frameIndex))) {
-    const xml = hierarchyForDeviceFrame(group, frameIndex);
+  if (device !== acting || isUncapturedReset(group, event.actionIndex)) {
+    const xml = hierarchyForDeviceFrame(group, frameIndexForDevice(group, device, event.actionIndex, variant));
     return xml ? { xml } : undefined;
   }
   return resolveActionHierarchy(group.hierarchies, group.screenshots, event.actionIndex, variant);
