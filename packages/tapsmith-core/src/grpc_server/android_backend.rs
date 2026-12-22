@@ -866,17 +866,21 @@ impl DeviceBackend for AndroidBackend<'_> {
 
         // 0. Nothing below may start with an archive that can't be extracted:
         // clearing the data comes first, and would leave the app with none.
-        if let Err(message) = app_state_archive::check_android_archive(local_path).await {
-            return Ok(self
-                .svc
-                .action_error(
-                    request_id,
-                    "APP_STATE_RESTORE_FAILED",
-                    format!("{message}. The app's data was not changed."),
-                )
-                .await);
-        }
+        let checked = app_state_archive::check_android_archive(local_path).await;
         timer.phase("check_archive");
+        if let Err(message) = checked {
+            // No screenshot: the fault is in a file on the host, and the
+            // device has not been used yet.
+            return Ok(Response::new(proto::ActionResponse {
+                request_id,
+                success: false,
+                error_type: "APP_STATE_RESTORE_FAILED".to_string(),
+                error_message: format!("{message}. The app's data was not changed."),
+                screenshot: Vec::new(),
+                app_launched_fresh: false,
+                warning: String::new(),
+            }));
+        }
 
         // 1. Force-stop the app
         if let Err(e) = adb::shell(&serial, &format!("am force-stop {pkg}")).await {
@@ -2971,9 +2975,20 @@ esac
         }
     }
 
+    /// The device is the active one, so an error screenshot would reach it.
     fn fake_device_service() -> TapsmithServiceImpl {
+        let mut devices = DeviceManager::new();
+        devices.add_device(crate::device::DeviceInfo {
+            serial: "emulator-5554".to_string(),
+            model: "test".to_string(),
+            is_emulator: true,
+            state: crate::device::ConnectionState::Discovered,
+            platform: crate::platform::Platform::Android,
+            os_version: String::new(),
+        });
+        devices.set_active("emulator-5554").unwrap();
         TapsmithServiceImpl::new(
-            Arc::new(RwLock::new(DeviceManager::new())),
+            Arc::new(RwLock::new(devices)),
             Arc::new(RwLock::new(AgentConnection::new())),
             crate::daemon_log_bus::DaemonLogBus::new(16),
         )
@@ -3034,7 +3049,7 @@ esac
             "{}",
             response.error_message
         );
-        // Not even stopped: the archive is read before the device is.
+        // No screenshot either: the archive is read before the device is used.
         assert_eq!(device.log(), "");
 
         std::fs::write(device.dir.join("push_fails"), "").unwrap();
@@ -3076,6 +3091,10 @@ esac
                 .join("out/saved.tar.gz")
                 .to_string_lossy()
                 .into_owned();
+            // Names an iOS container has too: they don't make it an iOS archive.
+            for name in ["Library/Preferences/a.plist", "Documents/b"] {
+                device.write_app_file(name, "android");
+            }
             let response = device.save(&path).await;
             assert!(response.success, "{}", response.error_message);
             device.write_app_file("shared_prefs/live.xml", "changed since");
@@ -3084,6 +3103,10 @@ esac
             assert_eq!(
                 device.read_app_file("shared_prefs/live.xml").as_deref(),
                 Some("live")
+            );
+            assert_eq!(
+                device.read_app_file("Documents/b").as_deref(),
+                Some("android")
             );
             return;
         }
