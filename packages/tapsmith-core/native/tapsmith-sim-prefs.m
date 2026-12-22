@@ -13,7 +13,7 @@
 //   → {"op":"import","domain":"<path>","plist":"<file>"} ← {"ok":true}
 //   → {"op":"export","domain":"<path>"}                  ← {"ok":true,"plist":"<base64 XML plist>"}
 //   any failure                                          ← {"ok":false,"error":"<why>"}
-// Any other end of input or exit means the request was not answered.
+// If it exits without a reply, the request was not answered.
 // Do not export a domain whose file exists but is not a dictionary: unlike
 // `defaults`, these calls have cfprefsd delete such a file. (Delete does too.)
 // The first line out is {"ready":true,"pid":<pid>}: the daemon kills that
@@ -27,7 +27,7 @@
 // put it in "direct mode": it works on the file itself from then on, and no
 // longer sees what the app writes. It also goes on holding changes that
 // cfprefsd refused. So the helper itself never calls CFPreferences. It keeps
-// one child started and waiting, so a request does not wait for a launch.
+// a few children started and waiting, so a request does not wait for a launch.
 
 #import <Foundation/Foundation.h>
 #include <errno.h>
@@ -40,6 +40,9 @@
 #include <unistd.h>
 
 extern char **environ;
+
+// Private, but `defaults` makes this call too: see answerOneRequest().
+extern void _CFPrefsSetSynchronizeIsSynchronous(Boolean synchronous) __attribute__((weak_import));
 
 static void reply(NSDictionary *message) {
     NSData *line = [NSJSONSerialization dataWithJSONObject:message options:0 error:nil];
@@ -121,6 +124,10 @@ static int answerOneRequest(pid_t helper) {
     dispatch_resume(ended);
     if (getppid() != helper) return EXIT_FAILURE;
 
+    // In direct mode, CFPreferencesSynchronize otherwise returns before the
+    // file is written, and the write is lost when this process exits.
+    if (_CFPrefsSetSynchronizeIsSynchronous) _CFPrefsSetSynchronizeIsSynchronous(true);
+
     char *line = NULL;
     size_t capacity = 0;
     ssize_t length = getline(&line, &capacity, stdin);
@@ -172,28 +179,34 @@ static BOOL startChild(const char *binary, Child *child) {
     return child->requests != NULL;
 }
 
-/// Pass each request to the waiting child, one at a time, until stdin closes.
+/// Children kept waiting. A restore loads an app's few domains in a row, and
+/// starting a child takes longer than answering.
+enum { WAITING = 3 };
+
+/// Pass each request to a waiting child, one at a time, until stdin closes.
 /// Returns early if a request went unanswered: the daemon starts another
 /// helper and repeats it.
 static int serve(const char *binary) {
-    Child next;
-    if (!startChild(binary, &next)) return EXIT_FAILURE;
+    Child waiting[WAITING];
+    for (int i = 0; i < WAITING; i++) {
+        if (!startChild(binary, &waiting[i])) return EXIT_FAILURE;
+    }
     printf("{\"ready\":true,\"pid\":%d}\n", getpid());
     fflush(stdout);
 
     char *line = NULL;
     size_t capacity = 0;
     ssize_t length;
-    while ((length = getline(&line, &capacity, stdin)) > 0) {
-        Child current = next;
-        fwrite(line, 1, (size_t)length, current.requests);
-        fclose(current.requests);
-        BOOL started = startChild(binary, &next);
+    for (int turn = 0; (length = getline(&line, &capacity, stdin)) > 0; turn = (turn + 1) % WAITING) {
+        Child child = waiting[turn];
+        fwrite(line, 1, (size_t)length, child.requests);
+        fclose(child.requests);
+        BOOL replaced = startChild(binary, &waiting[turn]);
         int status;
-        while (waitpid(current.pid, &status, 0) < 0) {
+        while (waitpid(child.pid, &status, 0) < 0) {
             if (errno != EINTR) return EXIT_FAILURE;
         }
-        if (status != 0 || !started) return EXIT_FAILURE;
+        if (status != 0 || !replaced) return EXIT_FAILURE;
     }
     return EXIT_SUCCESS;
 }

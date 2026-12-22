@@ -667,25 +667,73 @@ pub(super) mod tests {
         let pid: i32 = stub.read("pid")[0].parse().unwrap();
         let domain = dir.path().join("com.example.app");
         let domain = domain.to_str().unwrap();
-        let mut waiting = Vec::new();
-        for _ in 0..3 {
-            wait_until("one child waits", || children_of(pid).len() == 1).await;
-            waiting.push(children_of(pid)[0]);
+        let mut waiting = children_of(pid);
+        let count = waiting.len();
+        assert!(count > 0);
+        // More requests than children, so each child's turn comes round.
+        for _ in 0..=count {
             stub.helpers.export("SIM", domain).await.unwrap();
-        }
-        assert!(waiting[0] != waiting[1] && waiting[1] != waiting[2]);
-        for child in waiting {
-            wait_until("a child that answered is gone", || !is_running(child)).await;
+            let mut answered = Vec::new();
+            wait_until("the child that answered is replaced", || {
+                let now = children_of(pid);
+                answered = waiting.clone();
+                answered.retain(|child| !now.contains(child));
+                let replaced = now.len() == count && answered.len() == 1;
+                if replaced {
+                    waiting = now;
+                }
+                replaced
+            })
+            .await;
+            assert!(!is_running(answered[0]));
         }
 
-        // Killed as a helper that hung would be: its child goes too, and does
+        // Killed as a helper that hung would be: its children go too, and do
         // not carry the request out later.
-        wait_until("one child waits", || children_of(pid).len() == 1).await;
-        let child = children_of(pid)[0];
         // SAFETY: plain syscall on a pid.
         unsafe { libc::kill(pid, libc::SIGKILL) };
-        wait_until("the killed helper's child is gone", || !is_running(child)).await;
+        wait_until("the killed helper's children are gone", || {
+            !waiting.iter().any(|child| is_running(*child))
+        })
+        .await;
         assert_eq!(stub.read("calls").len(), 1);
+    }
+
+    /// Without cfprefsd, CFPreferences writes the file itself, by default
+    /// after the call has returned: too late for a process about to exit.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn the_native_helper_has_written_a_change_by_the_time_it_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let helper = build_native_helper(dir.path());
+        let stub = Stub::new(
+            &format!(
+                "exec sandbox-exec -p '(version 1)(allow default)(deny mach-lookup \
+                 (global-name \"com.apple.cfprefsd.daemon\") \
+                 (global-name \"com.apple.cfprefsd.agent\"))' '{}'",
+                helper.display()
+            ),
+            "",
+        );
+        let write = |name: &str, value: &str| {
+            let mut values = plist::Dictionary::new();
+            values.insert("token".into(), value.into());
+            let path = dir.path().join(name);
+            plist::Value::Dictionary(values).to_file_xml(&path).unwrap();
+            path.to_str().unwrap().to_string()
+        };
+        let on_disk = write("com.example.app.plist", "old");
+        let new = write("new", "new");
+        let domain = on_disk.strip_suffix(".plist").unwrap();
+        let token = || {
+            let values = plist::Value::from_file(&on_disk).unwrap();
+            let token = values.as_dictionary().unwrap().get("token").cloned();
+            token.and_then(plist::Value::into_string)
+        };
+        stub.helpers.import("SIM", domain, &new).await.unwrap();
+        assert_eq!(token().as_deref(), Some("new"));
+        stub.helpers.delete("SIM", domain).await.unwrap();
+        assert_eq!(token(), None);
     }
 
     /// A daemon that was killed cannot remove the binary it wrote.
