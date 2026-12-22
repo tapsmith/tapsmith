@@ -2034,24 +2034,27 @@ const KEYCHAIN_COMPARED_TABLES: [&str; 5] = ["genp", "inet", "keys", "cert", "me
 /// `-wal` and `-shm` files. An item stored again never matches its archived
 /// row, even with the same value: securityd encrypts it afresh.
 async fn keychain_unchanged(live_dir: &std::path::Path, archived_dir: &std::path::Path) -> bool {
+    match keychain_differences(live_dir, archived_dir).await {
+        Ok(differences) if differences.is_empty() => {}
+        Ok(differences) => {
+            info!(differences = %differences.join(" "), "Simulator keychain differs from the archived one");
+            return false;
+        }
+        Err(e) => {
+            debug!(error = %e, "Could not compare the simulator keychain with the archived one");
+            return false;
+        }
+    }
+    // Looked for after the comparison, not before: if the rows read above came
+    // from a swap running at the same time, its marker was written before them
+    // and is gone only once securityd has restarted.
     match tokio::fs::try_exists(live_dir.join(KEYCHAIN_SWAP_MARKER)).await {
-        Ok(false) => {}
+        Ok(false) => true,
         marked => {
             debug!(
                 ?marked,
                 "An earlier keychain swap did not finish; swapping again"
             );
-            return false;
-        }
-    }
-    match keychain_differences(live_dir, archived_dir).await {
-        Ok(differences) if differences.is_empty() => true,
-        Ok(differences) => {
-            info!(differences = %differences.join(" "), "Simulator keychain differs from the archived one");
-            false
-        }
-        Err(e) => {
-            debug!(error = %e, "Could not compare the simulator keychain with the archived one");
             false
         }
     }
