@@ -94,8 +94,53 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("cargo:rerun-if-changed=native/tapsmith-ios-hid.m");
         println!("cargo:rerun-if-changed=native/hid_protocol.c");
         println!("cargo:rerun-if-changed=native/hid_protocol.h");
+
+        build_simulator_prefs_helper(&Path::new(&out_dir).join("tapsmith-sim-prefs"))?;
     }
 
+    Ok(())
+}
+
+/// Compile the in-simulator UserDefaults helper, which the daemon embeds
+/// (`src/ios/prefs_helper.rs`). It runs inside the simulator, so it needs the
+/// iOS simulator SDK, which comes with Xcode but not with the Command Line
+/// Tools alone. Without it the embedded helper is empty and the daemon uses
+/// `simctl spawn defaults` instead: slower, but it still builds for Android
+/// work. In CI, where the shipped daemon is built, that is an error.
+fn build_simulator_prefs_helper(out: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    const SOURCE: &str = "native/tapsmith-sim-prefs.m";
+    println!("cargo:rerun-if-changed={SOURCE}");
+    println!("cargo:rerun-if-env-changed=CI");
+    let sdk = Command::new("xcrun")
+        .args(["--sdk", "iphonesimulator", "--show-sdk-path"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string());
+    let Some(sdk) = sdk else {
+        if std::env::var_os("CI").is_some() {
+            return Err("the iOS simulator SDK is needed to build tapsmith-sim-prefs".into());
+        }
+        println!(
+            "cargo:warning=no iOS simulator SDK (is Xcode installed and selected?): building \
+             without the UserDefaults helper, so iOS app-state saves and restores are slower"
+        );
+        std::fs::write(out, [])?;
+        return Ok(());
+    };
+    // Both architectures: a simulator may run either on an Apple silicon Mac.
+    let status = Command::new("clang")
+        .args(["-fobjc-arc", "-O2", "-isysroot", &sdk])
+        .args(["-arch", "arm64", "-arch", "x86_64"])
+        .args(["-mios-simulator-version-min=15.0"])
+        .args(["-framework", "Foundation", "-o"])
+        .arg(out)
+        .arg(SOURCE)
+        .status()
+        .map_err(|e| format!("failed to run clang for tapsmith-sim-prefs: {e}"))?;
+    if !status.success() {
+        return Err(format!("clang failed to build tapsmith-sim-prefs: {status}").into());
+    }
     Ok(())
 }
 

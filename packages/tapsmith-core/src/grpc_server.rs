@@ -258,9 +258,10 @@ pub struct TapsmithServiceImpl {
     ios_ne_pending: Arc<RwLock<Option<crate::ios_redirect::PendingRedirect>>>,
     /// Session cache of `simctl get_app_container` results keyed by
     /// `udid\0bundle_id`. The data-container path of an installed app is
-    /// stable (it changes only on reinstall) and is plain host filesystem —
-    /// so when CoreSimulatorService wedges and the live lookup times out, a
-    /// previously resolved path still works for tar/clear operations.
+    /// stable (it changes only on reinstall) and is plain host filesystem, so
+    /// a path whose directory still belongs to the app is used without asking
+    /// simctl, and one that cannot be checked still serves tar/clear
+    /// operations when CoreSimulatorService wedges and the lookup times out.
     ios_app_container_cache: Arc<RwLock<std::collections::HashMap<String, String>>>,
     /// Whether each iOS app the render wait has seen is a React Native app
     /// (PILOT-1567), keyed by `udid\0bundle_id`. Only answers that were
@@ -2979,17 +2980,25 @@ impl TapsmithServiceImpl {
         false
     }
 
-    /// `simctl get_app_container` with a session-cache fallback (see
-    /// `ios_app_container_cache`). Live lookup first keeps freshness; the
-    /// cache serves only when the lookup fails — e.g. a wedged
-    /// CoreSimulatorService timing out — so app-state save/clear keep
-    /// working through the wedge instead of failing the test.
+    /// The app's data container, from the session cache (see
+    /// `ios_app_container_cache`) while its directory still says it is the
+    /// app's, else from `simctl get_app_container`, which takes hundreds of
+    /// milliseconds or more. When that lookup fails too — e.g. a wedged
+    /// CoreSimulatorService timing out — the cached path is used unconfirmed,
+    /// so app-state save/clear keep working through the wedge instead of
+    /// failing the test.
     async fn get_app_container_cached(
         &self,
         udid: &str,
         bundle_id: &str,
     ) -> anyhow::Result<String> {
         let key = format!("{udid}\u{0}{bundle_id}");
+        let cached = self.ios_app_container_cache.read().await.get(&key).cloned();
+        if let Some(cached) = &cached {
+            if ios::device::is_container_of(cached, bundle_id).await {
+                return Ok(cached.clone());
+            }
+        }
         match ios::device::get_app_container(udid, bundle_id).await {
             Ok(path) => {
                 self.ios_app_container_cache
@@ -2999,12 +3008,12 @@ impl TapsmithServiceImpl {
                 Ok(path)
             }
             Err(e) => {
-                if let Some(cached) = self.ios_app_container_cache.read().await.get(&key) {
+                if let Some(cached) = cached {
                     warn!(
                         %udid, bundle_id, error = %e,
                         "get_app_container failed; using session-cached container path"
                     );
-                    return Ok(cached.clone());
+                    return Ok(cached);
                 }
                 Err(e)
             }
@@ -4509,6 +4518,7 @@ impl proto::tapsmith_service_server::TapsmithService for TapsmithServiceImpl {
                 if device_changed {
                     if let Some(prev) = previous_serial.as_deref() {
                         self.hid_injector.shutdown(prev).await;
+                        ios::prefs_helper::shared().stop(prev);
                     }
                 }
                 // Start the new simulator's HID helper now, in the background,
@@ -4531,6 +4541,12 @@ impl proto::tapsmith_service_server::TapsmithService for TapsmithServiceImpl {
                         // does makes it drop its helper.
                         let epoch = hid.stop_epoch(&udid);
                         tokio::spawn(async move { hid.warm(&udid, epoch).await });
+                        // Likewise the helper that app-state saves, restores
+                        // and clears reach the app's UserDefaults through.
+                        let udid = req.serial.clone();
+                        tokio::spawn(async move {
+                            ios::prefs_helper::shared().warm(&udid).await;
+                        });
                     }
                 }
                 if device_changed {

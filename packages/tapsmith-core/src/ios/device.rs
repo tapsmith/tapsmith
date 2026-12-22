@@ -5,6 +5,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use tokio::process::Command;
 use tracing::{debug, info, instrument, warn};
 
+use super::prefs_helper::{self, PreferencesHelpers};
+
 /// Ceiling for a simctl/xcrun invocation on an RPC hot path.
 /// CoreSimulatorService can wedge for many minutes on loaded CI hosts
 /// (observed 6–12 min after network-capture system-proxy churn); an
@@ -1359,6 +1361,27 @@ pub async fn get_app_container(udid: &str, bundle_id: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+/// The container manager's record of whose data container a directory is.
+const CONTAINER_METADATA_FILE: &str = ".com.apple.mobile_container_manager.metadata.plist";
+
+/// Whether `container` is still `bundle_id`'s data container, by the record
+/// the simulator's container manager keeps in it. Reinstalling an app moves
+/// its container to a new directory and uninstalling removes it, so a path
+/// that passes needs no `simctl get_app_container` to confirm it.
+pub async fn is_container_of(container: &str, bundle_id: &str) -> bool {
+    let record = std::path::Path::new(container).join(CONTAINER_METADATA_FILE);
+    let Ok(bytes) = tokio::fs::read(record).await else {
+        return false;
+    };
+    plist::Value::from_reader(std::io::Cursor::new(bytes)).is_ok_and(|record| {
+        record
+            .as_dictionary()
+            .and_then(|record| record.get("MCMMetadataIdentifier"))
+            .and_then(plist::Value::as_string)
+            == Some(bundle_id)
+    })
+}
+
 /// Clear an app's data container by removing user data.
 /// Clears Documents, tmp, and all of Library so that app-managed
 /// persisted state is recreated fresh on next use.
@@ -1463,11 +1486,16 @@ fn domain_plist(domain: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// Run `defaults <args…>` inside the simulator, so it talks to the
-/// simulator's `cfprefsd`.
-async fn simulator_defaults(udid: &str, args: &[&str]) -> Result<std::process::Output> {
+/// simulator's `cfprefsd`. The slow way: used for what the simulator's
+/// [`PreferencesHelpers`] helper could not do.
+async fn simulator_defaults(
+    xcrun: &std::path::Path,
+    udid: &str,
+    args: &[&str],
+) -> Result<std::process::Output> {
     bounded_output(
         "simctl spawn defaults",
-        Command::new("xcrun")
+        Command::new(xcrun)
             .args(["simctl", "spawn", udid, "defaults"])
             .args(args),
         SIMCTL_TIMEOUT,
@@ -1475,8 +1503,9 @@ async fn simulator_defaults(udid: &str, args: &[&str]) -> Result<std::process::O
     .await
 }
 
-/// Run `op` on every item at once (each is one `simctl spawn`, most of whose
-/// cost is waiting), and fail with the first error once all have finished.
+/// Run `op` on every item at once (each may be one `simctl spawn`, most of
+/// whose cost is waiting), and fail with the first error once all have
+/// finished.
 async fn run_all<T, F, Fut>(items: Vec<T>, op: F) -> Result<()>
 where
     F: Fn(T) -> Fut,
@@ -1509,13 +1538,26 @@ fn is_missing_domain_error(stderr: &str) -> bool {
 /// above [`preference_domains`]). Run before the container's files are
 /// deleted, with the app stopped. The domains are deleted in parallel.
 pub async fn delete_app_preferences(udid: &str, container: &str, bundle_id: &str) -> Result<()> {
+    delete_preferences(prefs_helper::shared(), udid, container, bundle_id).await
+}
+
+async fn delete_preferences(
+    helpers: &'static PreferencesHelpers,
+    udid: &str,
+    container: &str,
+    bundle_id: &str,
+) -> Result<()> {
     let domains = preference_domains(container, bundle_id).await;
     let udid = udid.to_string();
     run_all(domains, |domain| {
         let udid = udid.clone();
         async move {
             let domain = domain.to_string_lossy();
-            let output = simulator_defaults(&udid, &["delete", &domain]).await?;
+            match helpers.delete(&udid, &domain).await {
+                Ok(()) => return Ok(()),
+                Err(e) => debug!(%domain, error = %e, "clearing UserDefaults through simctl"),
+            }
+            let output = simulator_defaults(&helpers.xcrun, &udid, &["delete", &domain]).await?;
             let stderr = String::from_utf8_lossy(&output.stderr);
             if output.status.success() || is_missing_domain_error(&stderr) {
                 Ok(())
@@ -1535,6 +1577,14 @@ pub async fn delete_app_preferences(udid: &str, container: &str, bundle_id: &str
 /// extracted from an app-state archive) into the simulator's `cfprefsd`, so
 /// the app reads them rather than what `cfprefsd` cached before the restore.
 pub async fn import_app_preferences(udid: &str, container: &str) -> Result<()> {
+    import_preferences(prefs_helper::shared(), udid, container).await
+}
+
+async fn import_preferences(
+    helpers: &'static PreferencesHelpers,
+    udid: &str,
+    container: &str,
+) -> Result<()> {
     let dir = std::path::Path::new(container)
         .join("Library")
         .join("Preferences");
@@ -1554,7 +1604,12 @@ pub async fn import_app_preferences(udid: &str, container: &str) -> Result<()> {
             let domain = plist.with_extension("");
             let domain = domain.to_string_lossy();
             let plist = plist.to_string_lossy();
-            let output = simulator_defaults(&udid, &["import", &domain, &plist]).await?;
+            match helpers.import(&udid, &domain, &plist).await {
+                Ok(()) => return Ok(()),
+                Err(e) => debug!(%domain, error = %e, "loading UserDefaults through simctl"),
+            }
+            let output =
+                simulator_defaults(&helpers.xcrun, &udid, &["import", &domain, &plist]).await?;
             if output.status.success() {
                 Ok(())
             } else {
@@ -1578,33 +1633,32 @@ pub async fn write_back_app_preferences(
     container: &str,
     bundle_id: &str,
 ) -> Result<()> {
+    write_back_preferences(prefs_helper::shared(), udid, container, bundle_id).await
+}
+
+async fn write_back_preferences(
+    helpers: &'static PreferencesHelpers,
+    udid: &str,
+    container: &str,
+    bundle_id: &str,
+) -> Result<()> {
     let domains = preference_domains(container, bundle_id).await;
     let udid = udid.to_string();
     run_all(domains, |domain| {
         let udid = udid.clone();
         async move {
-            let domain_str = domain.to_string_lossy().into_owned();
-            let output = simulator_defaults(&udid, &["export", &domain_str, "-"]).await?;
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            if !output.status.success() {
-                if is_missing_domain_error(&stderr) {
-                    return Ok(());
-                }
-                bail!(
-                    "defaults export {domain_str} exited with {}: {}",
-                    output.status,
-                    stderr.trim()
-                );
-            }
+            let Some(exported) = export_domain(helpers, &udid, &domain).await? else {
+                return Ok(());
+            };
             let plist = domain_plist(&domain);
             let on_disk = tokio::fs::read(&plist).await.ok();
-            if !should_write_back_preferences(on_disk.as_deref(), &output.stdout) {
+            if !should_write_back_preferences(on_disk.as_deref(), &exported) {
                 return Ok(());
             }
             if let Some(parent) = plist.parent() {
                 tokio::fs::create_dir_all(parent).await?;
             }
-            tokio::fs::write(&plist, &output.stdout)
+            tokio::fs::write(&plist, &exported)
                 .await
                 .with_context(|| format!("Failed to write {}", plist.display()))
         }
@@ -1612,8 +1666,36 @@ pub async fn write_back_app_preferences(
     .await
 }
 
+/// What the simulator's `cfprefsd` holds for `domain`, as an XML plist; `None`
+/// when `defaults` says there is no such domain.
+async fn export_domain(
+    helpers: &PreferencesHelpers,
+    udid: &str,
+    domain: &std::path::Path,
+) -> Result<Option<Vec<u8>>> {
+    let domain = domain.to_string_lossy();
+    match helpers.export(udid, &domain).await {
+        Ok(exported) => return Ok(Some(exported)),
+        Err(e) => debug!(%domain, error = %e, "reading UserDefaults through simctl"),
+    }
+    let output = simulator_defaults(&helpers.xcrun, udid, &["export", &domain, "-"]).await?;
+    if output.status.success() {
+        return Ok(Some(output.stdout));
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if is_missing_domain_error(&stderr) {
+        return Ok(None);
+    }
+    bail!(
+        "defaults export {domain} exited with {}: {}",
+        output.status,
+        stderr.trim()
+    )
+}
+
 /// Whether [`write_back_app_preferences`] should replace a domain's plist
-/// (`on_disk`, `None` when there is none) with what `defaults export` printed.
+/// (`on_disk`, `None` when there is none) with what `defaults export` (or the
+/// helper, which answers the same) gave.
 /// `export` succeeds with an empty dictionary for a path it cannot read as
 /// preferences — a missing file, or a `.plist` that is not a dictionary (an
 /// app's own array or data file kept in that folder) — so an empty export
@@ -3437,6 +3519,98 @@ mod tests {
             domain_plist(&prefs.join("session")),
             prefs.join("session.plist")
         );
+    }
+
+    use crate::ios::prefs_helper::tests::{Stub, ANSWERS, READY};
+
+    /// A container holding a plist per name, each `{"on": "disk"}`.
+    fn container_with(names: &[&str]) -> tempfile::TempDir {
+        let container = tempfile::tempdir().unwrap();
+        let dir = container.path().join("Library/Preferences");
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in names {
+            let mut values = plist::Dictionary::new();
+            values.insert("on".into(), "disk".into());
+            plist::Value::Dictionary(values)
+                .to_file_xml(dir.join(format!("{name}.plist")))
+                .unwrap();
+        }
+        container
+    }
+
+    #[tokio::test]
+    async fn preferences_go_through_the_helper_without_simctl_defaults() {
+        let stub = Stub::new(&format!("{READY}\n{ANSWERS}"), "exit 1");
+        let container = container_with(&["dev.app", "suite"]);
+        let path = container.path().to_str().unwrap();
+        delete_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap();
+        import_preferences(stub.helpers, "SIM", path).await.unwrap();
+        write_back_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap();
+        assert_eq!(stub.read("calls"), ["helper"]);
+        assert_eq!(stub.read("requests").len(), 6);
+    }
+
+    #[tokio::test]
+    async fn preferences_go_through_simctl_when_the_helper_fails() {
+        let exported =
+            r#"<plist version="1.0"><dict><key>on</key><string>cfprefsd</string></dict></plist>"#;
+        for helper in [
+            "exit 1".to_string(),
+            format!("{READY}\nread -r line; exit 1"),
+        ] {
+            let stub = Stub::new(
+                &helper,
+                &format!("if [ \"$1\" = export ]; then echo '{exported}'; fi"),
+            );
+            let container = container_with(&["dev.app"]);
+            let path = container.path().to_str().unwrap();
+            delete_preferences(stub.helpers, "SIM", path, "dev.app")
+                .await
+                .unwrap();
+            import_preferences(stub.helpers, "SIM", path).await.unwrap();
+            write_back_preferences(stub.helpers, "SIM", path, "dev.app")
+                .await
+                .unwrap();
+            let domain = format!("{path}/Library/Preferences/dev.app");
+            let defaults: Vec<String> = stub
+                .read("calls")
+                .into_iter()
+                .filter(|call| call != "helper")
+                .collect();
+            assert_eq!(
+                defaults,
+                [
+                    format!("defaults delete {domain}"),
+                    format!("defaults import {domain} {domain}.plist"),
+                    format!("defaults export {domain} -"),
+                ]
+            );
+            let written = std::fs::read_to_string(format!("{domain}.plist")).unwrap();
+            assert!(written.contains("cfprefsd"), "{written}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_container_is_known_by_its_container_manager_record() {
+        let container = tempfile::tempdir().unwrap();
+        let path = container.path().to_str().unwrap();
+        assert!(!is_container_of(path, "dev.app").await, "no record");
+        let record = container.path().join(CONTAINER_METADATA_FILE);
+        std::fs::write(&record, "not a plist").unwrap();
+        assert!(!is_container_of(path, "dev.app").await, "unreadable");
+        let mut values = plist::Dictionary::new();
+        values.insert("MCMMetadataIdentifier".into(), "dev.app".into());
+        plist::Value::Dictionary(values)
+            .to_file_binary(&record)
+            .unwrap();
+        assert!(is_container_of(path, "dev.app").await);
+        assert!(!is_container_of(path, "dev.app.other").await);
+        drop(container);
+        assert!(!is_container_of("/nowhere", "dev.app").await, "gone");
     }
 
     #[test]
