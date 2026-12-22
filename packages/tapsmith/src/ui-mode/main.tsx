@@ -661,18 +661,19 @@ function App() {
       actionEvents,
       running: inFlight?.hasScreenshotBefore ? inFlight : undefined,
       actionCount: liveActionCount,
+      screenshots,
       hierarchies,
       activeDevice: override ?? acting,
       onActiveDeviceChange: setActiveDeviceOverride,
     };
-  }, [viewedGroupDevices, actionEvents, currentTrace?.inFlightAction, liveActionCount, hierarchies, selectedEvent, activeDeviceOverride]);
+  }, [viewedGroupDevices, actionEvents, currentTrace?.inFlightAction, liveActionCount, screenshots, hierarchies, selectedEvent, activeDeviceOverride]);
 
   // Hierarchy for the current action (used by locator playground) — resolved
   // to depict the same moment as the displayed screenshot, borrowing for
   // actions that capture none (network family). PILOT-302.
   const currentHierarchy = useMemo(() => {
     if (!selectedEvent) return undefined;
-    if (group) return resolveGroupHierarchy(group, screenshots, selectedEvent, screenshotVariant);
+    if (group) return resolveGroupHierarchy(group, selectedEvent, screenshotVariant);
     return resolveActionHierarchy(hierarchies, screenshots, selectedEvent.actionIndex, screenshotVariant);
   }, [selectedEvent, hierarchies, screenshots, screenshotVariant, group]);
 
