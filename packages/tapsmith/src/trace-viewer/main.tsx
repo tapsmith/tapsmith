@@ -34,6 +34,7 @@ import { resolveActionHierarchy } from "../ui-mode/hooks/use-trace-data.js";
 import {
   actingDevice,
   nextFrameIndexForDevice,
+  resetStartsOf,
   resolveGroupHierarchy,
   type DeviceGroupView,
   isMultiDevice,
@@ -513,13 +514,14 @@ function App() {
     return {
       devices: groupDevices,
       actionEvents,
+      resetStarts: resetStartsOf(trace.events),
       actionCount: trace.metadata.actionCount,
       screenshots: trace.screenshots,
       hierarchies: trace.hierarchies,
       activeDevice: override ?? acting,
       onActiveDeviceChange: setActiveDeviceOverride,
     };
-  }, [groupDevices, actionEvents, trace.metadata.actionCount, trace.screenshots, trace.hierarchies, selectedEvent, activeDeviceOverride]);
+  }, [groupDevices, actionEvents, trace.events, trace.metadata.actionCount, trace.screenshots, trace.hierarchies, selectedEvent, activeDeviceOverride]);
   const selectedDevice = useMemo(() => {
     if (!group) return trace.metadata.device;
     return group.devices.find((d) => d.name === group.activeDevice) ?? trace.metadata.device;

@@ -8,7 +8,7 @@
  * that lives here, shared by the standalone viewer and UI mode's live view.
  */
 
-import type { ActionTraceEvent, AssertionTraceEvent, TraceDeviceInfo } from '../../trace/types.js';
+import type { ActionTraceEvent, AnyTraceEvent, AssertionTraceEvent, TraceDeviceInfo } from '../../trace/types.js';
 import { resolveActionHierarchy, type ResolvedHierarchy } from '../../ui-mode/hooks/use-trace-data.js';
 
 /** The group a multi-device trace was recorded on, as the viewer sees it. */
@@ -17,6 +17,8 @@ export interface DeviceGroupView {
   devices: TraceDeviceInfo[]
   /** Every visible row, in display order. */
   actionEvents: (ActionTraceEvent | AssertionTraceEvent)[]
+  /** Where each app reset of the trace begins (see `resetStartsOf`). */
+  resetStarts: readonly number[]
   /**
    * UI mode: the step still running, once it has captured. It is not in
    * `actionEvents`, and only stands in for a device with no frame since its reset.
@@ -121,6 +123,14 @@ function eventsOf(group: DeviceGroupView, deviceName: string): (ActionTraceEvent
 const RESET_ACTIONS = new Set(['restoreAppState', 'restartApp', 'resetApp', 'appReset']);
 
 /**
+ * The index of the first step of each app reset in a trace. Its rows alone do
+ * not tell two resets in a row from one that fell back to another mode.
+ */
+export function resetStartsOf(events: readonly AnyTraceEvent[]): number[] {
+  return events.flatMap((e) => (e.type === 'group-start' && e.name === 'App reset' ? [e.actionIndex] : []));
+}
+
+/**
  * Whether the row at an index is a step of the runner's app reset, which takes
  * no captures. A test's own `restartApp()` does, and is an ordinary step.
  */
@@ -132,11 +142,15 @@ function isUncapturedReset(group: DeviceGroupView, index: number): boolean {
 /**
  * The first frame a device has past an uncaptured reset step, which shows the
  * app it relaunched: that of its next captured step, of its terminal
- * screenshot, or in UI mode of its step still running.
+ * screenshot, or in UI mode of its step still running. When the trace resets
+ * the app again before any of those, the relaunched app has no frame, and this
+ * is the reset step's own index.
  */
 function frameAfterReset(group: DeviceGroupView, deviceName: string, resetIndex: number): number {
+  const nextReset = group.resetStarts.find((start) => start > resetIndex) ?? Infinity;
   const next = eventsOf(group, deviceName).find((e) => e.actionIndex > resetIndex && hasFrame(group, e.actionIndex));
-  if (next) return next.actionIndex;
+  if (next && next.actionIndex < nextReset) return next.actionIndex;
+  if (nextReset !== Infinity) return resetIndex;
   const terminal = terminalFrameIndex(group, deviceName);
   const running = group.running && actingDevice(group, group.running) === deviceName ? group.running.actionIndex : undefined;
   return hasFrame(group, terminal) ? terminal : running ?? terminal;
@@ -171,7 +185,8 @@ export function nextFrameIndexForDevice(group: DeviceGroupView, deviceName: stri
  *
  * Where that lands on a step of an uncaptured reset, the pane shows the app the
  * reset relaunched, except as the `after` of an earlier step: that keeps the
- * `before` frame, the last one from ahead of the reset.
+ * `before` frame, the last one from ahead of the reset. The pane is also empty when
+ * the trace resets the app again before that device's next frame.
  */
 export function frameIndexForDevice(
   group: DeviceGroupView,

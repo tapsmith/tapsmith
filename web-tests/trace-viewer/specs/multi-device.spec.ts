@@ -8,6 +8,7 @@ import { test, expect } from "../fixtures.js"
 import { actionEvent, assertionEvent, consoleEvent, hierarchyXml, networkEntry } from "../trace-builder.js"
 import { solidPng } from "../../png.js"
 import type { Page } from "@playwright/test"
+import type { GroupTraceEvent } from "../../trace-types.js"
 
 const SCREEN = { width: 240, height: 500 }
 const RED: [number, number, number] = [200, 30, 30]
@@ -254,6 +255,36 @@ test.describe("Multi-device trace", () => {
       await detailTabs.select("Locator")
       await expect(locator.suggestions).toContainText("Inbox")
       await expect(locator.suggestions).not.toContainText("Send")
+    })
+
+    // A nested scope with its own `appState` resets the app again.
+    test("a reset step never shows the app a later reset left", async ({ viewer, actions, screenshotPanel, page }) => {
+      const appReset = (actionIndex: number): GroupTraceEvent =>
+        ({ type: "group-start", name: "App reset", actionIndex, timestamp: 1_700_000_000_000 + actionIndex * 100 })
+      const reset = (actionIndex: number, deviceId: string) =>
+        actionEvent({ actionIndex, action: "restartApp", category: "device", deviceId })
+      const captured = { screenshots: { before: true } }
+      await viewer.open({
+        metadata: { ...PAIR.metadata, actionCount: 7 },
+        events: [
+          appReset(0), reset(0, "alice"), reset(1, "bob"),
+          actionEvent({ actionIndex: 2, action: "tap", deviceId: "alice", ...captured }),
+          appReset(3), reset(3, "alice"), reset(4, "bob"),
+          actionEvent({ actionIndex: 5, action: "tap", deviceId: "alice", ...captured }),
+          actionEvent({ actionIndex: 6, action: "tap", deviceId: "bob", ...captured }),
+        ],
+        screenshots: {
+          "screenshots/action-002-before.png": solidPng(SCREEN.width, SCREEN.height, RED),
+          "screenshots/action-005-before.png": solidPng(SCREEN.width, SCREEN.height, RED),
+          "screenshots/action-006-before.png": solidPng(SCREEN.width, SCREEN.height, BLUE),
+        },
+      })
+      // bob's second relaunch has his next frame; his first one has none.
+      await actions.items.nth(4).click()
+      await expect.poll(() => paneColor(page, "bob")).toEqual(BLUE)
+      await actions.items.nth(2).click()
+      await expect.poll(() => paneColor(page, "alice")).toEqual(RED)
+      await expect(screenshotPanel.paneImage("bob")).toHaveCount(0)
     })
   })
 

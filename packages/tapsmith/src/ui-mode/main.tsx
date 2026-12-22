@@ -7,7 +7,7 @@ import { useState, useCallback, useMemo, useRef, useEffect } from 'preact/hooks'
 import type { ServerMessage, ClientMessage, TestTreeNode, WorkerInfo, DeviceActivityMessage, UIPreferences, ConfigStatusMessage } from './ui-protocol.js';
 import { inferDevicePlatform, DEFAULT_UI_PREFERENCES, type DevicePlatform } from './ui-protocol.js';
 import type { ActionTraceEvent, AssertionTraceEvent, TraceMetadata, TraceDeviceInfo, SourceLocation } from '../trace/types.js';
-import { actingDevice, isMultiDevice, laneStripMinHeight, resolveGroupHierarchy, type DeviceGroupView } from '../trace-viewer/components/device-frames.js';
+import { actingDevice, isMultiDevice, laneStripMinHeight, resetStartsOf, resolveGroupHierarchy, type DeviceGroupView } from '../trace-viewer/components/device-frames.js';
 import { sortEventsByStartTime } from '../trace/sort-events.js';
 import { useWebSocket } from './hooks/use-websocket.js';
 import {
@@ -659,6 +659,7 @@ function App() {
     return {
       devices: viewedGroupDevices,
       actionEvents,
+      resetStarts: resetStartsOf(traceEvents),
       running: inFlight?.hasScreenshotBefore ? inFlight : undefined,
       actionCount: liveActionCount,
       screenshots,
@@ -666,7 +667,7 @@ function App() {
       activeDevice: override ?? acting,
       onActiveDeviceChange: setActiveDeviceOverride,
     };
-  }, [viewedGroupDevices, actionEvents, currentTrace?.inFlightAction, liveActionCount, screenshots, hierarchies, selectedEvent, activeDeviceOverride]);
+  }, [viewedGroupDevices, actionEvents, traceEvents, currentTrace?.inFlightAction, liveActionCount, screenshots, hierarchies, selectedEvent, activeDeviceOverride]);
 
   // Hierarchy for the current action (used by locator playground) — resolved
   // to depict the same moment as the displayed screenshot, borrowing for
