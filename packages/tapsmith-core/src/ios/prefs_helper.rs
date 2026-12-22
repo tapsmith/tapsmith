@@ -733,16 +733,43 @@ pub(super) mod tests {
             .await;
             assert!(!is_running(answered[0]));
         }
+        assert_eq!(stub.read("calls").len(), 1);
+    }
 
-        // Killed as a helper that hung would be: its children go too, and do
-        // not carry the request out later.
-        // SAFETY: plain syscall on a pid.
-        unsafe { libc::kill(pid, libc::SIGKILL) };
-        wait_until("the killed helper's children are gone", || {
-            !waiting.iter().any(|child| is_running(*child))
+    /// The daemon kills a helper that does not answer in time. Its request
+    /// must not be carried out later, over what was done instead.
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn the_native_helper_takes_a_child_that_is_busy_with_it() {
+        use std::io::{BufRead, Read, Write};
+        let dir = tempfile::tempdir().unwrap();
+        let mut helper = std::process::Command::new(build_native_helper(dir.path()))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut replies = std::io::BufReader::new(helper.stdout.take().unwrap());
+        replies.read_line(&mut String::new()).unwrap();
+        let children = children_of(helper.id() as i32);
+        assert!(!children.is_empty());
+
+        // More than the pipe holds, so the child is stuck in its reply.
+        let mut values = plist::Dictionary::new();
+        values.insert("large".into(), "x".repeat(1 << 20).into());
+        let domain = dir.path().join("com.example.app");
+        plist::Value::Dictionary(values)
+            .to_file_binary(dir.path().join("com.example.app.plist"))
+            .unwrap();
+        let request = json!({ "op": "export", "domain": domain });
+        writeln!(helper.stdin.as_mut().unwrap(), "{request}").unwrap();
+        replies.read_exact(&mut [0]).unwrap();
+
+        helper.kill().unwrap();
+        helper.wait().unwrap();
+        wait_until("every child is gone", || {
+            !children.iter().any(|child| is_running(*child))
         })
         .await;
-        assert_eq!(stub.read("calls").len(), 1);
     }
 
     /// Without cfprefsd, CFPreferences writes the file itself, by default
