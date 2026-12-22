@@ -733,6 +733,9 @@ impl DeviceBackend for AndroidBackend<'_> {
         );
         let data_dir = format!("/data/data/{pkg}");
         let tar_timeout = Duration::from_secs(300);
+        // The archive holds the app's credentials: it must not stay on the
+        // device, even when this call is cancelled.
+        let mut staged = adb::DeviceFileGuard::new(serial.clone());
 
         // 1. Force-stop the app to avoid data corruption
         if let Err(e) = adb::shell(&serial, &format!("am force-stop {pkg}")).await {
@@ -796,6 +799,7 @@ impl DeviceBackend for AndroidBackend<'_> {
 
         // 3. Create tar.gz archive on device, excluding cache
         // directories that don't carry meaningful app state.
+        staged.track(&device_tmp);
         let tar_result = adb::shell_with_timeout(
             &serial,
             &android_app_state::save_command(pkg, &data_dir, &device_tmp, is_root),
@@ -810,7 +814,7 @@ impl DeviceBackend for AndroidBackend<'_> {
         // drops at the end of this handler, on every exit path.
 
         if let Err(e) = tar_result {
-            let _ = adb::shell_lenient(&serial, &format!("rm -f {device_tmp}")).await;
+            staged.remove().await;
             return Ok(self
                 .svc
                 .action_error(
@@ -826,7 +830,7 @@ impl DeviceBackend for AndroidBackend<'_> {
             let _ = tokio::fs::create_dir_all(parent).await;
         }
         if let Err(e) = adb::pull_file(&serial, &device_tmp, local_path).await {
-            let _ = adb::shell_lenient(&serial, &format!("rm -f {device_tmp}")).await;
+            staged.remove().await;
             return Ok(self
                 .svc
                 .action_error(
@@ -839,7 +843,7 @@ impl DeviceBackend for AndroidBackend<'_> {
         timer.phase("pull");
 
         // 5. Clean up temp file on device
-        let _ = adb::shell_lenient(&serial, &format!("rm -f {device_tmp}")).await;
+        staged.remove().await;
         timer.phase("cleanup");
 
         timer.succeed();
@@ -863,6 +867,9 @@ impl DeviceBackend for AndroidBackend<'_> {
         );
         let data_dir = format!("/data/data/{pkg}");
         let tar_timeout = Duration::from_secs(300);
+        // The archive holds the app's credentials: it must not stay on the
+        // device, even when this call is cancelled.
+        let mut staged = adb::DeviceFileGuard::new(serial.clone());
 
         // 0. Nothing below may start with an archive that can't be extracted:
         // clearing the data comes first, and would leave the app with none.
@@ -931,8 +938,9 @@ impl DeviceBackend for AndroidBackend<'_> {
 
         // 3. Push archive to device, before clearing: a push that fails must
         // leave the app with the data it has
+        staged.track(&device_tmp);
         if let Err(e) = adb::push_file(&serial, local_path, &device_tmp).await {
-            let _ = adb::shell_lenient(&serial, &format!("rm -f {device_tmp}")).await;
+            staged.remove().await;
             return Ok(self
                 .svc
                 .action_error(
@@ -971,7 +979,7 @@ impl DeviceBackend for AndroidBackend<'_> {
             }
         };
         if let Err(e) = adb::shell(&serial, &clear_cmd).await {
-            let _ = adb::shell_lenient(&serial, &format!("rm -f {device_tmp}")).await;
+            staged.remove().await;
             return Ok(self
                 .svc
                 .action_error(
@@ -992,7 +1000,7 @@ impl DeviceBackend for AndroidBackend<'_> {
         .await;
 
         if let Err(e) = tar_result {
-            let _ = adb::shell_lenient(&serial, &format!("rm -f {device_tmp}")).await;
+            staged.remove().await;
             return Ok(self
                 .svc
                 .action_error(
@@ -1013,7 +1021,7 @@ impl DeviceBackend for AndroidBackend<'_> {
             )
             .await
             {
-                let _ = adb::shell_lenient(&serial, &format!("rm -f {device_tmp}")).await;
+                staged.remove().await;
                 return Ok(self
                     .svc
                     .action_error(
@@ -1031,7 +1039,7 @@ impl DeviceBackend for AndroidBackend<'_> {
             )
             .await
             {
-                let _ = adb::shell_lenient(&serial, &format!("rm -f {device_tmp}")).await;
+                staged.remove().await;
                 return Ok(self
                     .svc
                     .action_error(
@@ -1045,7 +1053,7 @@ impl DeviceBackend for AndroidBackend<'_> {
         timer.phase("ownership");
 
         // 7. Clean up temp file
-        let _ = adb::shell_lenient(&serial, &format!("rm -f {device_tmp}")).await;
+        staged.remove().await;
         timer.phase("cleanup");
 
         // 8. Re-establish device-side state captured outside /data/data
@@ -2819,7 +2827,8 @@ case "$1" in
   push)
     [ -e "$D/push_fails" ] && { echo 'adb: error: failed to copy: No space left on device' >&2; exit 1; }
     cp "$2" "$(on_device "$3")" ;;
-  pull) cp "$(on_device "$2")" "$3" ;;
+  pull) [ -e "$D/pull_hangs" ] && exec sleep 20
+    cp "$(on_device "$2")" "$3" ;;
   shell) exec /bin/sh -c "$(on_device "$2")" ;;
   *) exit 1 ;;
 esac
@@ -2858,7 +2867,10 @@ esac
                 ("id", id),
                 ("pm", pm.as_str()),
                 ("chown", ":"),
-                ("restorecon", ":"),
+                (
+                    "restorecon",
+                    "[ ! -e \"$TAPSMITH_TEST_FAKE_DEVICE/restorecon_hangs\" ] || exec sleep 20",
+                ),
                 ("stat", &format!("echo {ARCHIVE_UID}")),
                 ("dumpsys", ":"),
                 ("run-as", "shift; exec \"$@\""),
@@ -3110,5 +3122,51 @@ esac
             );
             return;
         }
+    }
+
+    /// Poll `call` until the device has run a command starting with `command`,
+    /// then drop it, as tonic does when the client goes away.
+    async fn cancel_at(
+        device: &FakeDevice,
+        command: &str,
+        call: impl std::future::Future<Output = proto::ActionResponse>,
+    ) {
+        let reached = async {
+            while !device.log().lines().any(|l| l.starts_with(command)) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::select! {
+            _ = call => panic!("finished before `{command}`"),
+            _ = tokio::time::timeout(Duration::from_secs(30), reached) => {}
+        }
+        assert!(device.log().contains(command), "{}", device.log());
+        assert_eq!(device.leftovers(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_save_or_restore_leaves_no_archive_on_the_device() {
+        let test = "a_cancelled_save_or_restore_leaves_no_archive_on_the_device";
+        let Some(device) = FakeDevice::enter(test, true) else {
+            return;
+        };
+        for hang in ["pull_hangs", "restorecon_hangs"] {
+            std::fs::write(device.dir.join(hang), "").unwrap();
+        }
+        let saved = device.dir.join("saved.tar.gz");
+        let gone = || async {
+            for _ in 0..500 {
+                if device.leftovers() == 0 {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("the archive is still on the device");
+        };
+        cancel_at(&device, "pull", device.save(&saved.to_string_lossy())).await;
+        gone().await;
+        let archive = device.archive();
+        cancel_at(&device, "shell restorecon", device.restore(&archive)).await;
+        gone().await;
     }
 }
