@@ -725,6 +725,7 @@ impl DeviceBackend for AndroidBackend<'_> {
     ) -> ActionResult {
         let pkg = &req.package_name;
         let local_path = &req.path;
+        let mut timer = crate::timing::PhaseTimer::new("appstate", "save");
 
         let device_tmp = format!(
             "/data/local/tmp/tapsmith-app-state-{}.tar.gz",
@@ -737,12 +738,14 @@ impl DeviceBackend for AndroidBackend<'_> {
         if let Err(e) = adb::shell(&serial, &format!("am force-stop {pkg}")).await {
             warn!(%pkg, "Failed to force-stop app before save: {e}");
         }
+        timer.phase("force_stop");
 
         // 2. Determine access strategy: root or run-as
         let is_root = adb::shell_lenient(&serial, "id")
             .await
             .map(|out| out.contains("uid=0"))
             .unwrap_or(false);
+        timer.note("access", if is_root { "root" } else { "run-as" });
         if !is_root {
             if let Some(message) = run_as_refusal(&serial, pkg, "saveAppState").await {
                 return Ok(self
@@ -751,6 +754,7 @@ impl DeviceBackend for AndroidBackend<'_> {
                     .await);
             }
         }
+        timer.phase("root_check");
 
         // 2b. Capture device-side state that lives OUTSIDE /data/data and
         // is destroyed by `pm clear` (root only), embedding each as a
@@ -776,6 +780,7 @@ impl DeviceBackend for AndroidBackend<'_> {
                     warn!(%pkg, error = %e, "Keystore capture failed; archive will not include keystore state");
                 }
             }
+            timer.phase("keystore");
             match android_permissions::capture_into_data_dir(&serial, pkg, &data_dir).await {
                 Ok(true) => injected_members.track(format!(
                     "{data_dir}/{}",
@@ -787,6 +792,7 @@ impl DeviceBackend for AndroidBackend<'_> {
                 }
             }
         }
+        timer.phase("permissions");
 
         // 3. Create tar.gz archive on device, excluding cache
         // directories that don't carry meaningful app state.
@@ -811,6 +817,7 @@ impl DeviceBackend for AndroidBackend<'_> {
                     .map(|_| ())
             }
         };
+        timer.phase("tar");
 
         // The reserved members are now inside the archive; `injected_members`
         // (a DeviceFileGuard) removes them from the live data dir when it
@@ -843,10 +850,13 @@ impl DeviceBackend for AndroidBackend<'_> {
                 )
                 .await);
         }
+        timer.phase("pull");
 
         // 5. Clean up temp file on device
         let _ = adb::shell_lenient(&serial, &format!("rm -f {device_tmp}")).await;
+        timer.phase("cleanup");
 
+        timer.succeed();
         info!(%pkg, %local_path, "App state saved");
         Ok(TapsmithServiceImpl::success_action_response(request_id))
     }
@@ -859,6 +869,7 @@ impl DeviceBackend for AndroidBackend<'_> {
     ) -> ActionResult {
         let pkg = &req.package_name;
         let local_path = &req.path;
+        let mut timer = crate::timing::PhaseTimer::new("appstate", "restore");
 
         let device_tmp = format!(
             "/data/local/tmp/tapsmith-app-state-{}.tar.gz",
@@ -871,12 +882,14 @@ impl DeviceBackend for AndroidBackend<'_> {
         if let Err(e) = adb::shell(&serial, &format!("am force-stop {pkg}")).await {
             warn!(%pkg, "Failed to force-stop app before restore: {e}");
         }
+        timer.phase("force_stop");
 
         // 2. Determine access strategy: root or run-as.
         let is_root = adb::shell_lenient(&serial, "id")
             .await
             .map(|out| out.contains("uid=0"))
             .unwrap_or(false);
+        timer.note("access", if is_root { "root" } else { "run-as" });
         if !is_root {
             if let Some(message) = run_as_refusal(&serial, pkg, "restoreAppState").await {
                 return Ok(self
@@ -885,6 +898,7 @@ impl DeviceBackend for AndroidBackend<'_> {
                     .await);
             }
         }
+        timer.phase("root_check");
 
         // 3. Clear the app's data dir IN PLACE, preserving the device
         // keystore. `pm clear` would also wipe the app's AndroidKeyStore
@@ -922,6 +936,7 @@ impl DeviceBackend for AndroidBackend<'_> {
                 )
                 .await);
         }
+        timer.phase("clear");
 
         // 4. Push archive to device
         if let Err(e) = adb::push_file(&serial, local_path, &device_tmp).await {
@@ -935,6 +950,7 @@ impl DeviceBackend for AndroidBackend<'_> {
                 )
                 .await);
         }
+        timer.phase("push");
 
         // 5. Extract archive into app data dir
         let tar_result = adb::shell_with_timeout(
@@ -955,6 +971,7 @@ impl DeviceBackend for AndroidBackend<'_> {
                 )
                 .await);
         }
+        timer.phase("extract");
 
         // 6. Fix ownership and SELinux context (root only)
         if is_root {
@@ -1023,9 +1040,11 @@ impl DeviceBackend for AndroidBackend<'_> {
                     .await);
             }
         }
+        timer.phase("ownership");
 
         // 7. Clean up temp file
         let _ = adb::shell_lenient(&serial, &format!("rm -f {device_tmp}")).await;
+        timer.phase("cleanup");
 
         // 8. Re-establish device-side state captured outside /data/data
         // (root only), if the archive carried it.
@@ -1044,6 +1063,7 @@ impl DeviceBackend for AndroidBackend<'_> {
                     )
                     .await);
             }
+            timer.phase("keystore");
             // Granted runtime permissions: re-grant what was granted at
             // save time so a dismissed prompt (e.g. notifications) stays
             // dismissed. Best-effort — a stale permission must not fail
@@ -1054,7 +1074,9 @@ impl DeviceBackend for AndroidBackend<'_> {
                 warn!(%pkg, error = %e, "Runtime permission restore failed; app may re-prompt");
             }
         }
+        timer.phase("permissions");
 
+        timer.succeed();
         info!(%pkg, %local_path, "App state restored");
         Ok(TapsmithServiceImpl::success_action_response(request_id))
     }
