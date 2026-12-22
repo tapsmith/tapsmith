@@ -285,8 +285,7 @@ impl PreferencesHelpers {
     }
 
     async fn spawn(&self, udid: &str) -> Result<Helper> {
-        // Closed before it is run (a file open for writing cannot be), and
-        // removed once the helper has reported ready.
+        // Removed once the helper has reported ready.
         let binary = write_executable(self.binary).context("could not write the helper")?;
         let mut child = Command::new(&self.xcrun)
             .args(["simctl", "spawn", udid])
@@ -377,8 +376,18 @@ pub(super) mod tests {
                  echo helper >> \"$DIR/calls\"\nBINARY=$4\n{helper}\n",
                 dir.path().display()
             );
-            std::fs::write(&xcrun, script).unwrap();
-            std::fs::set_permissions(&xcrun, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // Copied into place by another process: were it written here, a
+            // child forked by a test on another thread could hold it open for
+            // writing, and Linux refuses to run a file in that state.
+            let source = dir.path().join("xcrun.sh");
+            std::fs::write(&source, script).unwrap();
+            std::fs::set_permissions(&source, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let copied = std::process::Command::new("cp")
+                .arg("-p")
+                .args([&source, &xcrun])
+                .status()
+                .unwrap();
+            assert!(copied.success());
             let mut helpers = PreferencesHelpers::new(xcrun, binary);
             configure(&mut helpers);
             Self {
