@@ -4555,10 +4555,7 @@ impl proto::tapsmith_service_server::TapsmithService for TapsmithServiceImpl {
                         tokio::spawn(async move { hid.warm(&udid, epoch).await });
                         // Likewise the helper that app-state saves, restores
                         // and clears reach the app's UserDefaults through.
-                        let udid = req.serial.clone();
-                        tokio::spawn(async move {
-                            ios::prefs_helper::shared().warm(&udid).await;
-                        });
+                        tokio::spawn(ios::prefs_helper::shared().warm(&req.serial));
                     }
                 }
                 if device_changed {

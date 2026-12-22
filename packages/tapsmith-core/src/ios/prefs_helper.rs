@@ -11,8 +11,8 @@
 //!
 //! The binary is embedded in the daemon (built by `build.rs`) and written to
 //! a temporary file for as long as a helper runs, because the helper starts
-//! itself again for each request. The helper removes the file as it exits, so
-//! it goes even when the daemon was killed.
+//! itself again for each request. The daemon removes the file when it stops
+//! the helper, and the helper does when the daemon has gone.
 //!
 //! Every request can be repeated without changing its outcome, so one whose
 //! helper went away (killed, or its simulator rebooted) is sent once more to
@@ -192,18 +192,23 @@ impl PreferencesHelpers {
     }
 
     /// Start `udid`'s helper, so the first save or restore does not wait for
-    /// it. A request made meanwhile waits for this start.
+    /// it. A request made meanwhile waits for this start. A [`stop`](Self::stop)
+    /// after this call ends the helper even if it comes before the first poll:
+    /// the entry it removes is the one taken here.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-    pub async fn warm(&self, udid: &str) {
-        if self.binary.is_empty() {
-            return;
-        }
+    pub fn warm<'a>(&'a self, udid: &str) -> impl std::future::Future<Output = ()> + Send + 'a {
         let device = self.device(udid);
-        let mut slot = device.helper.lock().await;
-        if slot.is_none() && !device.resting(self.retry_after) {
-            match self.start(udid).await {
-                Ok(helper) => *slot = Some(helper),
-                Err(e) => self.give_up(udid, &device, &e),
+        let udid = udid.to_string();
+        async move {
+            if self.binary.is_empty() {
+                return;
+            }
+            let mut slot = device.helper.lock().await;
+            if slot.is_none() && !device.resting(self.retry_after) {
+                match self.start(&udid).await {
+                    Ok(helper) => *slot = Some(helper),
+                    Err(e) => self.give_up(&udid, &device, &e),
+                }
             }
         }
     }
@@ -216,6 +221,15 @@ impl PreferencesHelpers {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(udid);
+    }
+
+    /// Stop every helper, for a daemon about to exit. One would notice that by
+    /// itself, but not remove its binary if its simulator is already gone.
+    pub fn stop_all(&self) {
+        self.devices
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
 
     fn device(&self, udid: &str) -> Arc<Device> {
@@ -424,6 +438,12 @@ pub(super) mod tests {
         }
     }
 
+    impl Drop for Stub {
+        fn drop(&mut self) {
+            self.helpers.stop_all();
+        }
+    }
+
     fn answering() -> String {
         format!("{READY}\n{ANSWERS}")
     }
@@ -610,6 +630,32 @@ pub(super) mod tests {
         wait_until("the stopped helper is gone", || !is_running(pid)).await;
         stub.helpers.delete("SIM", "/c/a").await.unwrap();
         assert_eq!(stub.read("calls").len(), 2);
+    }
+
+    #[tokio::test]
+    async fn stopping_before_a_warm_up_has_run_leaves_no_helper() {
+        let stub = Stub::new(&format!("echo $$ > \"$DIR/pid\"\n{}", answering()), "");
+        let warm_up = stub.helpers.warm("SIM");
+        stub.helpers.stop("SIM");
+        warm_up.await;
+        let pid: i32 = stub.read("pid")[0].parse().unwrap();
+        wait_until("the helper is gone", || !is_running(pid)).await;
+    }
+
+    #[tokio::test]
+    async fn a_daemon_that_exits_leaves_no_binary_of_a_helper_that_died() {
+        let stub = Stub::new(
+            &format!("echo \"$BINARY\" >> \"$DIR/path\"\n{READY}\nexit"),
+            "",
+        );
+        stub.helpers.warm("SIM-1").await;
+        stub.helpers.warm("SIM-2").await;
+        stub.helpers.stop_all();
+        let paths = stub.read("path");
+        assert_eq!(paths.len(), 2);
+        for path in paths {
+            assert!(!Path::new(&path).exists());
+        }
     }
 
     #[cfg(target_os = "macos")]
