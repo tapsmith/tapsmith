@@ -1601,6 +1601,9 @@ async fn import_preferences(
     run_all(plists, |plist| {
         let udid = udid.clone();
         async move {
+            let holds_preferences = tokio::fs::read(&plist)
+                .await
+                .is_ok_and(|bytes| is_dictionary_plist(&bytes));
             let domain = plist.with_extension("");
             let domain = domain.to_string_lossy();
             let plist = plist.to_string_lossy();
@@ -1611,6 +1614,11 @@ async fn import_preferences(
             let output =
                 simulator_defaults(&helpers.xcrun, &udid, &["import", &domain, &plist]).await?;
             if output.status.success() {
+                Ok(())
+            } else if !holds_preferences {
+                // An app's own data kept in that folder, which `cfprefsd`
+                // has no part in: the extract has already restored it.
+                debug!(%domain, "not a UserDefaults plist; left as extracted");
                 Ok(())
             } else {
                 Err(anyhow!(
@@ -1647,11 +1655,17 @@ async fn write_back_preferences(
     run_all(domains, |domain| {
         let udid = udid.clone();
         async move {
+            // Read first: asked through the helper about a file that is not a
+            // dictionary (an app's own data kept in that folder), `cfprefsd`
+            // deletes the file.
+            let plist = domain_plist(&domain);
+            let on_disk = tokio::fs::read(&plist).await.ok();
+            if on_disk.as_deref().is_some_and(|b| !is_dictionary_plist(b)) {
+                return Ok(());
+            }
             let Some(exported) = export_domain(helpers, &udid, &domain).await? else {
                 return Ok(());
             };
-            let plist = domain_plist(&domain);
-            let on_disk = tokio::fs::read(&plist).await.ok();
             if !should_write_back_preferences(on_disk.as_deref(), &exported) {
                 return Ok(());
             }
@@ -1693,6 +1707,15 @@ async fn export_domain(
     )
 }
 
+/// Whether a plist's contents are a dictionary, as every `UserDefaults`
+/// domain's are.
+fn is_dictionary_plist(contents: &[u8]) -> bool {
+    matches!(
+        plist::Value::from_reader(std::io::Cursor::new(contents)),
+        Ok(plist::Value::Dictionary(_))
+    )
+}
+
 /// Whether [`write_back_app_preferences`] should replace a domain's plist
 /// (`on_disk`, `None` when there is none) with what `defaults export` (or the
 /// helper, which answers the same) gave.
@@ -1702,18 +1725,12 @@ async fn export_domain(
 /// only replaces a file that is itself a dictionary, and anything that is not
 /// a dictionary is never overwritten.
 fn should_write_back_preferences(on_disk: Option<&[u8]>, exported: &[u8]) -> bool {
-    let is_dictionary = |bytes: &[u8]| {
-        matches!(
-            plist::Value::from_reader(std::io::Cursor::new(bytes)),
-            Ok(plist::Value::Dictionary(_))
-        )
-    };
     let exported_is_empty = match plist::Value::from_reader(std::io::Cursor::new(exported)) {
         Ok(plist::Value::Dictionary(dict)) => dict.is_empty(),
         _ => return false,
     };
     match on_disk {
-        Some(bytes) => is_dictionary(bytes),
+        Some(bytes) => is_dictionary_plist(bytes),
         None => !exported_is_empty,
     }
 }
@@ -3599,6 +3616,49 @@ mod tests {
             .unwrap();
         assert_eq!(stub.read("calls"), ["helper"]);
         assert_eq!(stub.read("requests").len(), 6);
+    }
+
+    /// Files an app keeps beside its preferences, which are not preferences.
+    fn add_other_files(container: &tempfile::TempDir) {
+        let dir = container.path().join("Library/Preferences");
+        plist::Value::Array(vec!["mine".into()])
+            .to_file_xml(dir.join("list.plist"))
+            .unwrap();
+        std::fs::write(dir.join("notes.plist"), "not a plist").unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_save_never_asks_about_a_file_that_is_not_preferences() {
+        // cfprefsd deletes such a file when the helper asks about it.
+        let stub = Stub::new(&format!("{READY}\n{ANSWERS}"), "exit 1");
+        let container = container_with(&["dev.app"]);
+        add_other_files(&container);
+        let path = container.path().to_str().unwrap();
+        write_back_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap();
+        let requests = stub.read("requests");
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        assert!(requests[0].contains("dev.app"), "{requests:?}");
+        assert_eq!(stub.read("calls"), ["helper"]);
+    }
+
+    #[tokio::test]
+    async fn a_restore_fails_only_when_preferences_are_refused() {
+        let refuses = format!("{READY}\nwhile read -r line; do echo '{{\"ok\":false}}'; done");
+        let refused_too = "echo 'was not a dictionary' >&2; exit 1";
+        let stub = Stub::new(&refuses, refused_too);
+        let container = container_with(&[]);
+        add_other_files(&container);
+        let path = container.path().to_str().unwrap();
+        import_preferences(stub.helpers, "SIM", path).await.unwrap();
+
+        let container = container_with(&["dev.app"]);
+        let path = container.path().to_str().unwrap();
+        let error = import_preferences(stub.helpers, "SIM", path)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("dev.app exited"), "{error}");
     }
 
     #[tokio::test]

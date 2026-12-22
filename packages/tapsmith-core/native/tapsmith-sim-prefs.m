@@ -13,6 +13,8 @@
 //   → {"op":"import","domain":"<path>","plist":"<file>"} ← {"ok":true}
 //   → {"op":"export","domain":"<path>"}                  ← {"ok":true,"plist":"<base64 XML plist>"}
 //   any failure                                          ← {"ok":false,"error":"<why>"}
+// Do not export a domain whose file exists but is not a dictionary: unlike
+// `defaults`, these calls have cfprefsd delete such a file. (Delete does too.)
 // The first line out is {"ready":true,"pid":<pid>}: the daemon kills that
 // process if it stops answering. It exits when stdin closes, so it does not
 // outlive the daemon.
