@@ -154,7 +154,8 @@ export function packageTrace(
     },
     actionCount: collector.currentActionIndex,
     screenshotCount: 0, // set below, once the screenshots are written
-    ...(collector.terminalCaptures.length > 0 ? { terminalCaptures: [...collector.terminalCaptures] } : {}),
+    // Written even when empty: only an older archive lacks it.
+    terminalCaptures: [...collector.terminalCaptures],
     error: options.error,
     project: options.project,
     appState: options.appState ? toPath(options.appState) : undefined,
@@ -252,18 +253,25 @@ export function packageTrace(
   return zipPath;
 }
 
-/**
- * Read the recorded action count from a packaged trace's metadata.json.
- * Used to offset hook collector action indices so appended events don't
- * collide with the archive's existing actions.
- */
-export function readTraceActionCount(zipPath: string): number {
+/** A packaged trace's metadata.json, when it has one. */
+function readTraceMetadata(zipPath: string): Partial<TraceMetadata> {
   const files = unzipSync(new Uint8Array(fs.readFileSync(zipPath)), {
     filter: (file) => file.name === 'metadata.json',
   });
-  if (!files['metadata.json']) return 0;
-  const metadata = JSON.parse(new TextDecoder().decode(files['metadata.json'])) as TraceMetadata;
-  return typeof metadata.actionCount === 'number' ? metadata.actionCount : 0;
+  if (!files['metadata.json']) return {};
+  return JSON.parse(new TextDecoder().decode(files['metadata.json'])) as Partial<TraceMetadata>;
+}
+
+/**
+ * The index an `afterAll` hook's first step takes in an existing archive: past
+ * its steps and the terminal slot of each device, whose capture may have
+ * failed, and past the terminal captures themselves, which a step abandoned
+ * mid-call pushes further on.
+ */
+export function hookActionIndexOffset(zipPath: string, deviceCount: number): number {
+  const { actionCount, terminalCaptures = [] } = readTraceMetadata(zipPath);
+  const slots = (typeof actionCount === 'number' ? actionCount : 0) + Math.max(1, deviceCount);
+  return Math.max(slots, ...terminalCaptures.map((c) => c.actionIndex + 1));
 }
 
 /** Shift the action index embedded in a capture archive path (e.g.
@@ -286,7 +294,7 @@ function shiftArchivePath(archivePath: string, offset: number): string {
  * records with its own zero-based indices (UI mode live-streams those and
  * shifts client-side); `actionIndexOffset` shifts the appended events and
  * capture paths past the archive's existing actions (see
- * {@link readTraceActionCount}) so nothing collides.
+ * {@link hookActionIndexOffset}) so nothing collides.
  */
 export function appendEventsToTrace(
   zipPath: string,
@@ -343,7 +351,7 @@ export function appendEventsToTrace(
       // Guard each field before arithmetic: a missing or malformed value
       // (older/foreign archive) would otherwise produce NaN, which
       // JSON.stringify serializes as null — silently corrupting the
-      // metadata and breaking readTraceActionCount on any later append.
+      // metadata and breaking hookActionIndexOffset on any later append.
       const asNumber = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
       // Only actions move actionCount — a collector holding just console or
       // error events would otherwise bump it by the offset's +1 slack.

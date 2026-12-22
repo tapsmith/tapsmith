@@ -275,8 +275,8 @@ export interface TraceMetadata {
   screenshotCount: number
   /**
    * The captures taken after the last step, one per device that gave one.
-   * Absent without any, and in traces recorded before the field existed, where
-   * they start at `actionCount`, unless an `afterAll` hook was appended.
+   * Absent only in traces recorded before the field existed, where they start
+   * at `actionCount`, unless an `afterAll` hook was appended.
    */
   terminalCaptures?: TerminalCapture[]
   /** Error message if the test failed. */

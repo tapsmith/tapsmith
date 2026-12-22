@@ -102,7 +102,7 @@ Symlinks are handled in both directions:
 | `traceConfig` | object | Which channels were recorded: `screenshots`, `snapshots`, `sources`, `network`, `deviceLogs` and `daemonLogs`, all booleans. |
 | `actionCount` | integer | Size of the action-index space: one past the highest index used. |
 | `screenshotCount` | integer | Screenshot members in the archive. |
-| `terminalCaptures` | object[] | The captures taken after the last step: `{ actionIndex, deviceId }`, one per device that gave one. `deviceId` is only there in multi-device tests. Absent without any, and in older traces. |
+| `terminalCaptures` | object[] | The captures taken after the last step: `{ actionIndex, deviceId }`, one per device that gave one. `deviceId` is only there in multi-device tests. Empty when none was taken. Absent only in older traces. |
 | `error` | string | The test's error, if it failed. |
 | `project` | string | Project name, when projects are configured. |
 | `appState`, `appReset`, `appResetScope` | string | The [app reset](configuration.md) in effect. `appState` is a project path. |

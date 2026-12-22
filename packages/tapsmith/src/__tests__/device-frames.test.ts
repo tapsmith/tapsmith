@@ -84,6 +84,9 @@ describe('device-frames', () => {
     expect(frameIndexForDevice(hook, 'bob', 1, 'after')).toBe(4);
     expect(frameIndexForDevice(hook, 'bob', 5, 'before')).toBe(4);
     expect(hook.frames.map((f) => f.actionIndex)).toEqual([0, 1, 3, 4, 5]);
+    // A trace that lists none has none: the frame past the count is an abandoned step's.
+    const none = archive({ events: [action(0, 'alice')], actionCount: 1, terminalCaptures: [], screenshots: shotsAt(0, 1) });
+    expect(nextFrameIndexForDevice(none, 'alice', 0)).toBeUndefined();
   });
 
   it('shows the acting device its own before-frame and its next capture as after', () => {

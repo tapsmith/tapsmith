@@ -29,7 +29,7 @@ import { resolveTraceConfig, type TraceConfig } from './trace/types.js';
 import { shouldRecord, shouldRetain, uiModeTraceMode } from './trace/trace-mode.js';
 import { resolveVideoConfig } from './video/types.js';
 import { recordOutputFile } from './output-ledger.js';
-import { appendEventsToTrace, packageTrace, readTraceActionCount } from './trace/trace-packager.js';
+import { appendEventsToTrace, hookActionIndexOffset, packageTrace } from './trace/trace-packager.js';
 import { TraceCollector, extractSourceLocation, screenshotFileName, setActiveTraceCollector, withActiveTraceCollector } from './trace/trace-collector.js';
 import type { AnyTraceEvent, SourceLocation } from './trace/types.js';
 import { getSimulatorScreenScale } from './ios-simulator.js';
@@ -4335,16 +4335,15 @@ async function runSuiteContext(
       // The collector records with UNSHIFTED indices — UI mode's live stream
       // applies its own shift to events arriving after an attribution-only
       // re-tag (main.tsx hookShiftRef) — so the offset is applied at append
-      // time instead: past the archive's actionCount, plus one per device to
-      // skip the terminal end-of-test screenshots registered from index
-      // actionCount without an event. That mirrors the UI's shift (highest
+      // time instead, past the archive's steps and the terminal end-of-test
+      // screenshots, which have an index but no event. That mirrors the UI's shift (highest
       // seen index including markers, +1), keeping stream and archive
       // indices aligned.
       const targetTracePath = lastRunTest.tracePath;
       let actionIndexOffset = 0;
       if (targetTracePath) {
         try {
-          actionIndexOffset = readTraceActionCount(targetTracePath) + Math.max(1, devices.length);
+          actionIndexOffset = hookActionIndexOffset(targetTracePath, devices.length);
         } catch {
           // Unreadable archive — skip the amendment.
         }
