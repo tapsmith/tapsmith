@@ -6,7 +6,7 @@ import {
   hierarchyForDeviceFrame,
   isMultiDevice,
   nextFrameIndexForDevice,
-  resetStartsOf,
+  appResetsOf,
   resolveGroupHierarchy,
   screenshotForFrame,
   terminalFrameIndex,
@@ -47,7 +47,7 @@ const group: DeviceGroupView = {
     { name: 'bob', serial: 'B', isEmulator: true, platform: 'android', devicePixelRatio: 2 },
   ],
   actionEvents: [action(0, 'alice'), action(1, 'bob'), assertion(2, 'alice'), assertion(3, 'bob')],
-  resetStarts: [],
+  resets: [],
   actionCount: 4,
   screenshots: shotsAt(0, 1, 2, 3, 4, 5),
   hierarchies: new Map([
@@ -97,7 +97,7 @@ describe('device-frames', () => {
       ({ ...action(index, deviceId), action: name, hasScreenshotBefore: false, hasHierarchyBefore: false });
     /** A view of `events`, with a frame at each of `frames`. */
     const view = (actionEvents: DeviceGroupView['actionEvents'], actionCount: number, frames: number[], more: Partial<DeviceGroupView> = {}): DeviceGroupView =>
-      ({ devices: group.devices, actionEvents, resetStarts: [0], actionCount, screenshots: shotsAt(...frames), hierarchies: treesAt(...frames), ...more });
+      ({ devices: group.devices, actionEvents, resets: [{ start: 0, end: 4 }], actionCount, screenshots: shotsAt(...frames), hierarchies: treesAt(...frames), ...more });
     const restore = [reset(0, 'alice', 'restoreAppState'), reset(1, 'bob', 'restoreAppState'), reset(2, 'alice'), reset(3, 'bob')];
 
     it('opens a reset step, and an idle device beside another, on the relaunched app', () => {
@@ -122,7 +122,7 @@ describe('device-frames', () => {
     it.each(['restoreAppState', 'resetApp'])('never shows the app after a %s as what an earlier step left', (name) => {
       const check = assertion(0, 'alice');
       const again = [reset(2, 'alice', name), reset(3, 'bob', name)];
-      const trace = view([check, action(1, 'bob'), ...again, action(4, 'alice'), action(5, 'bob')], 6, [0, 1, 4, 5, 6, 7]);
+      const trace = view([check, action(1, 'bob'), ...again, action(4, 'alice'), action(5, 'bob')], 6, [0, 1, 4, 5, 6, 7], { resets: [{ start: 2, end: 4 }] });
       // The next row has no frame, so the panel stays on the step's own.
       expect(screenshotForFrame(trace.screenshots, nextFrameIndexForDevice(trace, 'alice', 0))).toBeUndefined();
       expect(frameIndexForDevice(trace, 'alice', 0, 'after')).toBe(0);
@@ -134,11 +134,21 @@ describe('device-frames', () => {
 
     it('leaves uncaptured steps that are no reset to the ordinary lookup', () => {
       const post: ActionTraceEvent = { ...reset(1, 'alice'), action: 'request.post' };
-      const trace = view([assertion(0, 'alice'), post, action(2, 'alice')], 3, [0, 2, 3, 4]);
+      const trace = view([assertion(0, 'alice'), post, action(2, 'alice')], 3, [0, 2, 3, 4], { resets: [] });
       expect(nextFrameIndexForDevice(trace, 'alice', 0)).toBe(1);
       // A test's own restartApp() captures, and is an ordinary step.
-      const own = view([{ ...action(0, 'alice'), action: 'restartApp' }, action(1, 'alice')], 2, [0, 1, 2, 3]);
+      const own = view([{ ...action(0, 'alice'), action: 'restartApp' }, action(1, 'alice')], 2, [0, 1, 2, 3], { resets: [] });
       expect(frameIndexForDevice(own, 'alice', 0, 'before')).toBe(0);
+    });
+
+    // The capture timed out, so the row looks like one of the runner's.
+    it.each(['restartApp', 'restoreAppState'])("does not show the app after a test's own %s as what was there before it", (name) => {
+      const own = reset(5, 'alice', name);
+      const trace = view([...restore, action(4, 'alice'), own, action(6, 'alice'), action(7, 'bob')], 8, [4, 6, 7, 8, 9]);
+      expect(screenshotForFrame(trace.screenshots, frameIndexForDevice(trace, 'alice', 5, 'before'))).toBeUndefined();
+      expect(frameIndexForDevice(trace, 'alice', 5, 'after')).toBe(6);
+      // The runner's own rows in the same trace still open on the relaunched app.
+      expect(frameIndexForDevice(trace, 'alice', 0, 'before')).toBe(4);
     });
 
     it('has no tree for a reset step whose device has no frame, or whose frame lost it', () => {
@@ -153,27 +163,31 @@ describe('device-frames', () => {
     it('never looks past the next reset, whose app is not the one this reset left', () => {
       const groupEvent = (type: 'group-start' | 'group-end', name: string, actionIndex: number): GroupTraceEvent =>
         ({ type, name, actionIndex, timestamp: actionIndex * 100 });
-      const starts = resetStartsOf([
+      const resets = appResetsOf([
         groupEvent('group-start', 'App reset', 0), ...restore, groupEvent('group-end', 'App reset', 4),
         groupEvent('group-start', 'beforeAll Hooks', 4), action(4, 'alice'), groupEvent('group-end', 'beforeAll Hooks', 5),
         groupEvent('group-start', 'App reset', 5),
       ]);
-      expect(starts).toEqual([0, 5]);
+      // The second has not ended, as in a live trace.
+      expect(resets).toEqual([{ start: 0, end: 4 }, { start: 5, end: Infinity }]);
       const nested = [reset(5, 'alice', 'restoreAppState'), reset(6, 'bob', 'restoreAppState'), reset(7, 'alice'), reset(8, 'bob')];
       const frame = (trace: DeviceGroupView, device: string, index: number, variant: 'before' | 'after') =>
         screenshotForFrame(trace.screenshots, frameIndexForDevice(trace, device, index, variant));
-      const trace = view([...restore, action(4, 'alice'), ...nested, action(9, 'alice'), action(10, 'bob')], 11, [4, 9, 10, 11, 12], { resetStarts: starts });
+      const trace = view([...restore, action(4, 'alice'), ...nested, action(9, 'alice'), action(10, 'bob')], 11, [4, 9, 10, 11, 12], { resets });
       expect(frame(trace, 'alice', 0, 'after')).toBe('blob:4');
       expect(frame(trace, 'bob', 3, 'after')).toBeUndefined();
       expect(frame(trace, 'bob', 4, 'before')).toBeUndefined();
       expect(resolveGroupHierarchy(trace, restore[3], 'after')).toBeUndefined();
       expect(frame(trace, 'bob', 6, 'after')).toBe('blob:10');
       // Nor on to the terminal frame, or a running step, of a device idle since.
-      const idle = view([...restore, action(4, 'alice'), ...nested], 9, [4, 9, 10], { resetStarts: starts, running: { actionIndex: 9, deviceId: 'bob' } });
+      const idle = view([...restore, action(4, 'alice'), ...nested], 9, [4, 9, 10], { resets });
       expect(frame(idle, 'bob', 3, 'after')).toBeUndefined();
       expect(frame(idle, 'bob', 8, 'after')).toBe('blob:10');
+      const live = { ...idle, running: { actionIndex: 9, deviceId: 'bob' } };
+      expect(frame(live, 'bob', 3, 'after')).toBeUndefined();
+      expect(frame(live, 'bob', 8, 'after')).toBe('blob:9');
       // Two resets with no step between them.
-      const adjacent = view([reset(0, 'alice', 'resetApp'), reset(1, 'alice', 'restoreAppState'), reset(2, 'alice'), action(3, 'alice')], 4, [3, 4], { resetStarts: [0, 1] });
+      const adjacent = view([reset(0, 'alice', 'resetApp'), reset(1, 'alice', 'restoreAppState'), reset(2, 'alice'), action(3, 'alice')], 4, [3, 4], { resets: [{ start: 0, end: 1 }, { start: 1, end: 3 }] });
       expect(frame(adjacent, 'alice', 0, 'after')).toBeUndefined();
       expect(frame(adjacent, 'alice', 1, 'after')).toBe('blob:3');
     });
@@ -186,6 +200,23 @@ describe('device-frames', () => {
       expect(screenshotForFrame(live.screenshots, frameIndexForDevice(live, 'alice', 4, 'before'))).toBeUndefined();
       const later = view([...restore, action(4, 'bob')], 6, [4, 5], { running: { actionIndex: 5, deviceId: 'bob' } });
       expect(frameIndexForDevice(later, 'bob', 5, 'before')).toBe(4);
+    });
+
+    // Both devices' first steps run at once: bob's capture (5) came in before
+    // alice's (4), and sits where her terminal screenshot would.
+    it("never takes another device's running capture for a terminal screenshot", () => {
+      const live = view(restore, 5, [4, 5], { running: { actionIndex: 4, deviceId: 'alice' } });
+      expect(terminalFrameIndex(live, 'alice')).toBe(5);
+      expect(frameIndexForDevice(live, 'alice', 4, 'before')).toBe(4);
+      // Her step waits for its element, with nothing captured yet.
+      const waiting = view(restore, 5, [5], { running: { actionIndex: 4, deviceId: 'alice' } });
+      expect(screenshotForFrame(waiting.screenshots, frameIndexForDevice(waiting, 'alice', 4, 'before'))).toBeUndefined();
+      // With three devices, bob's is where carol's capture (6) sits.
+      const three = view(restore, 5, [4, 5, 6], {
+        devices: [...group.devices, { name: 'carol', serial: 'C', isEmulator: true, platform: 'android' }],
+        running: { actionIndex: 4, deviceId: 'alice' },
+      });
+      expect(screenshotForFrame(three.screenshots, frameIndexForDevice(three, 'bob', 4, 'before'))).toBeUndefined();
     });
   });
 

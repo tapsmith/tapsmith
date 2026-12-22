@@ -34,7 +34,7 @@ import { resolveActionHierarchy } from "../ui-mode/hooks/use-trace-data.js";
 import {
   actingDevice,
   nextFrameIndexForDevice,
-  resetStartsOf,
+  appResetsOf,
   resolveGroupHierarchy,
   type DeviceGroupView,
   isMultiDevice,
@@ -514,7 +514,7 @@ function App() {
     return {
       devices: groupDevices,
       actionEvents,
-      resetStarts: resetStartsOf(trace.events),
+      resets: appResetsOf(trace.events),
       actionCount: trace.metadata.actionCount,
       screenshots: trace.screenshots,
       hierarchies: trace.hierarchies,

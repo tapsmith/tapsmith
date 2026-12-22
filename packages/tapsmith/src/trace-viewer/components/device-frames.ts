@@ -17,11 +17,11 @@ export interface DeviceGroupView {
   devices: TraceDeviceInfo[]
   /** Every visible row, in display order. */
   actionEvents: (ActionTraceEvent | AssertionTraceEvent)[]
-  /** Where each app reset of the trace begins (see `resetStartsOf`). */
-  resetStarts: readonly number[]
+  /** The runner's app resets (see `appResetsOf`). */
+  resets: readonly AppResetSpan[]
   /**
-   * UI mode: the step still running, once it has captured. It is not in
-   * `actionEvents`, and only stands in for a device with no frame since its reset.
+   * UI mode: the step still running. It is not in `actionEvents`, and its
+   * frame only stands in for a device with no other since its reset.
    */
   running?: { actionIndex: number; deviceId?: string }
   /**
@@ -122,38 +122,60 @@ function eventsOf(group: DeviceGroupView, deviceName: string): (ActionTraceEvent
 
 const RESET_ACTIONS = new Set(['restoreAppState', 'restartApp', 'resetApp', 'appReset']);
 
+/** The steps of one app reset by the runner: `start` up to, not including, `end`. */
+export interface AppResetSpan {
+  start: number
+  /** `Infinity` while the reset is running. */
+  end: number
+}
+
 /**
- * The index of the first step of each app reset in a trace. Its rows alone do
- * not tell two resets in a row from one that fell back to another mode.
+ * The app resets the runner made in a trace. Its rows alone do not tell two
+ * resets in a row from one that fell back to another mode, nor the runner's
+ * restore from a test's own.
  */
-export function resetStartsOf(events: readonly AnyTraceEvent[]): number[] {
-  return events.flatMap((e) => (e.type === 'group-start' && e.name === 'App reset' ? [e.actionIndex] : []));
+export function appResetsOf(events: readonly AnyTraceEvent[]): AppResetSpan[] {
+  const resets: AppResetSpan[] = [];
+  let open: AppResetSpan | undefined;
+  for (const event of events) {
+    if (event.type !== 'group-start' && event.type !== 'group-end') continue;
+    if (open) open.end = event.actionIndex;
+    open = undefined;
+    if (event.type === 'group-start' && event.name === 'App reset') {
+      open = { start: event.actionIndex, end: Infinity };
+      resets.push(open);
+    }
+  }
+  return resets;
 }
 
 /**
  * Whether the row at an index is a step of the runner's app reset, which takes
- * no captures. A test's own `restartApp()` does, and is an ordinary step.
+ * no captures. A test's own `restartApp()` is an ordinary step, even when its
+ * capture failed: the app it relaunched is not the one it found.
  */
 function isUncapturedReset(group: DeviceGroupView, index: number): boolean {
   const row = group.actionEvents.find((e) => e.actionIndex === index);
-  return row?.type === 'action' && RESET_ACTIONS.has(row.action) && !hasFrame(group, index);
+  return row?.type === 'action' && RESET_ACTIONS.has(row.action)
+    && group.resets.some((r) => r.start <= index && index < r.end)
+    && !hasFrame(group, index);
 }
 
 /**
  * The first frame a device has past an uncaptured reset step, which shows the
- * app it relaunched: that of its next captured step, of its terminal
- * screenshot, or in UI mode of its step still running. When the trace resets
- * the app again before any of those, the relaunched app has no frame, and this
- * is the reset step's own index.
+ * app it relaunched: that of its next captured step, or of its terminal
+ * screenshot. While a step runs in UI mode, the terminal index may hold another
+ * device's capture, so only the device's own running step stands in. When there
+ * is none of those, or the trace resets the app again before them, the
+ * relaunched app has no frame, and this is the reset step's own index.
  */
 function frameAfterReset(group: DeviceGroupView, deviceName: string, resetIndex: number): number {
-  const nextReset = group.resetStarts.find((start) => start > resetIndex) ?? Infinity;
+  const nextReset = group.resets.find((r) => r.start > resetIndex)?.start ?? Infinity;
   const next = eventsOf(group, deviceName).find((e) => e.actionIndex > resetIndex && hasFrame(group, e.actionIndex));
   if (next && next.actionIndex < nextReset) return next.actionIndex;
   if (nextReset !== Infinity) return resetIndex;
-  const terminal = terminalFrameIndex(group, deviceName);
-  const running = group.running && actingDevice(group, group.running) === deviceName ? group.running.actionIndex : undefined;
-  return hasFrame(group, terminal) ? terminal : running ?? terminal;
+  if (group.running) return actingDevice(group, group.running) === deviceName ? group.running.actionIndex : resetIndex;
+  return terminalFrameIndex(group, deviceName);
 }
 
 /**

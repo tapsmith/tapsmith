@@ -7,7 +7,7 @@ import { useState, useCallback, useMemo, useRef, useEffect } from 'preact/hooks'
 import type { ServerMessage, ClientMessage, TestTreeNode, WorkerInfo, DeviceActivityMessage, UIPreferences, ConfigStatusMessage } from './ui-protocol.js';
 import { inferDevicePlatform, DEFAULT_UI_PREFERENCES, type DevicePlatform } from './ui-protocol.js';
 import type { ActionTraceEvent, AssertionTraceEvent, TraceMetadata, TraceDeviceInfo, SourceLocation } from '../trace/types.js';
-import { actingDevice, isMultiDevice, laneStripMinHeight, resetStartsOf, resolveGroupHierarchy, type DeviceGroupView } from '../trace-viewer/components/device-frames.js';
+import { actingDevice, isMultiDevice, laneStripMinHeight, appResetsOf, resolveGroupHierarchy, type DeviceGroupView } from '../trace-viewer/components/device-frames.js';
 import { sortEventsByStartTime } from '../trace/sort-events.js';
 import { useWebSocket } from './hooks/use-websocket.js';
 import {
@@ -651,7 +651,6 @@ function App() {
   useEffect(() => { setActiveDeviceOverride(undefined); }, [selectedIndex, viewedTraceKey]);
   const group = useMemo<DeviceGroupView | undefined>(() => {
     if (!viewedGroupDevices) return undefined;
-    const inFlight = currentTrace?.inFlightAction;
     const acting = actingDevice({ devices: viewedGroupDevices }, selectedEvent);
     const override = activeDeviceOverride && viewedGroupDevices.some((d) => d.name === activeDeviceOverride)
       ? activeDeviceOverride
@@ -659,8 +658,8 @@ function App() {
     return {
       devices: viewedGroupDevices,
       actionEvents,
-      resetStarts: resetStartsOf(traceEvents),
-      running: inFlight?.hasScreenshotBefore ? inFlight : undefined,
+      resets: appResetsOf(traceEvents),
+      running: currentTrace?.inFlightAction ?? undefined,
       actionCount: liveActionCount,
       screenshots,
       hierarchies,
