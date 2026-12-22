@@ -53,8 +53,9 @@ function makeDevice() {
     terminateApp: record('terminateApp'),
     launchApp: record('launchApp'),
     restartApp: record('restartApp'),
+    _restartApp: record('restartApp'),
     clearAppData: record('clearAppData'),
-    restoreAppState: record('restoreAppState'),
+    _restoreAppState: record('restoreAppState'),
     openDeepLink: record('openDeepLink'),
     _resetApp: vi.fn(async (_pkg: string, opts: { mode?: 'warm' | 'restart' | 'clear'; forceCold?: boolean }) => {
       const mode = opts.mode ?? 'warm';
@@ -235,7 +236,7 @@ describe('runner app reset (declared isolation)', () => {
       hierarchyXml: `<hierarchy><node package="com.example.app" text="tapsmith-hooks:1;epoch=0;boot=${app.boot};url=app:///;writes=${app.writes}" /></hierarchy>`,
       errorMessage: '',
     }));
-    d.device.restartApp.mockImplementation(async () => { d.calls.push('restartApp'); app.boot = `p${d.calls.length}`; app.writes = 0; });
+    d.device._restartApp.mockImplementation(async () => { d.calls.push('restartApp'); app.boot = `p${d.calls.length}`; app.writes = 0; });
     d.device._resetApp.mockImplementation(async (_pkg: string, opts: { mode?: 'warm' | 'restart' | 'clear'; keepAppData?: boolean }) => {
       d.calls.push(`resetApp:${opts.mode ?? 'warm'}${opts.keepAppData ? ':keep' : ''}`);
       return { modeRequested: 'warm', modeUsed: 'warm', fellBack: false, coldLaunch: false, durationMs: 5, hooksDetected: true, steps: [{ name: 'warm' as const, durationMs: 5, ok: true }], ...(opts.keepAppData ? { keptAppData: true } : {}) };
@@ -1516,7 +1517,9 @@ describe('runner app reset (declared isolation)', () => {
       'resetApp:clear',                  // root: clear (daemon ladder)
       'restoreAppState', 'restartApp',   // nested: restore (never pm clear)
     ]);
-    expect(d.device.restoreAppState).toHaveBeenCalledWith('com.example.app', path.resolve('/proj', './auth.tar.gz'));
+    expect(d.device._restoreAppState).toHaveBeenCalledWith(
+      'com.example.app', path.resolve('/proj', './auth.tar.gz'), { skipTraceCapture: true },
+    );
   });
 
   it('root setup time is attributed to the first test even when it lives inside a describe', async () => {

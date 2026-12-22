@@ -982,13 +982,18 @@ export class Device {
   ): Promise<void> {
     const packageName = typeof packageOrOptions === 'string' ? packageOrOptions : undefined;
     const options = typeof packageOrOptions === 'string' ? maybeOptions : packageOrOptions;
-    const pkg = this.requirePackageName(packageName);
+    await this._restartApp(this.requirePackageName(packageName), { waitForIdle: options?.waitForIdle });
+  }
+
+  /** @internal — `restartApp()` for the runner, which can skip the trace's before-capture. */
+  async _restartApp(packageName: string, options: { waitForIdle?: boolean } & RunnerTraceOptions = {}): Promise<void> {
     await this._disposeWebViewManager();
-    await withActionProgress('restartApp', pkg,
+    await withActionProgress('restartApp', packageName,
       () => this._tracedAction('restartApp', 'device', undefined,
-        () => this._client.restartApp(pkg, options?.waitForIdle ?? true),
-        'Restart app failed').then(() => this._appProcessRecreated()));
-    if (options?.waitForIdle !== false && !this._sessionLaunches) await this._afterAppLaunch?.(pkg);
+        () => this._client.restartApp(packageName, options.waitForIdle ?? true),
+        'Restart app failed',
+        { skipBeforeCapture: options.skipTraceCapture }).then(() => this._appProcessRecreated()));
+    if (options.waitForIdle !== false && !this._sessionLaunches) await this._afterAppLaunch?.(packageName);
   }
 
   /**
@@ -1210,11 +1215,16 @@ export class Device {
    * The app's data is cleared first; restore on the device that saved it.
    */
   async restoreAppState(packageName: string, path: string): Promise<void> {
-    const pkg = this.requirePackageName(packageName);
-    return withActionProgress('restoreAppState', `${pkg} → ${nodePath.basename(path)}`,
+    return this._restoreAppState(this.requirePackageName(packageName), path);
+  }
+
+  /** @internal — `restoreAppState()` for the runner, which can skip the trace's before-capture. */
+  async _restoreAppState(packageName: string, path: string, options: RunnerTraceOptions = {}): Promise<void> {
+    return withActionProgress('restoreAppState', `${packageName} → ${nodePath.basename(path)}`,
       () => this._tracedAction('restoreAppState', 'device', undefined,
-        () => this._client.restoreAppState(pkg, path),
-        'Restore app state failed'));
+        () => this._client.restoreAppState(packageName, path),
+        'Restore app state failed',
+        { skipBeforeCapture: options.skipTraceCapture }));
   }
 
   /** Clear app data (AsyncStorage, caches, etc.) and stop the app. */
@@ -2771,17 +2781,21 @@ export interface AppResetOptions {
 }
 
 /** @internal */
-export interface InternalAppResetOptions extends AppResetOptions {
+interface RunnerTraceOptions {
+  /**
+   * Skip the trace's before-action capture (screenshot + hierarchy) for this
+   * call. The runner sets it for fixture-setup resets, where the screen before
+   * the call is the previous test's leftover state or a stopped app.
+   */
+  skipTraceCapture?: boolean;
+}
+
+/** @internal */
+export interface InternalAppResetOptions extends AppResetOptions, RunnerTraceOptions {
   resetDeepLink?: string;
   forceCold?: boolean;
   coldEveryNResets?: number;
   waitForIdle?: boolean;
-  /**
-   * Skip the trace's before-action capture (screenshot + hierarchy) for this
-   * reset. The runner sets it for fixture-setup resets, where the pre-reset
-   * screen is the previous test's leftover state.
-   */
-  skipTraceCapture?: boolean;
   /**
    * Warm falls back to clear instead of restart. Set by the runner's declared
    * isolation policy (its promise is state-clearing; a restart keeps data);

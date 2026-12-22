@@ -14,7 +14,7 @@ import { devClientScreen, METRO_DEV_CLIENT_DOCS, type DevClientScreen } from './
 import { systemAlertAnswerCall } from './system-alert-call.js';
 import { carryFailureKind, tagFailureKind } from './telemetry.js';
 
-type SessionDevice = Pick<Device, '_sessionLaunches' | 'startAgent' | 'terminateApp' | 'launchApp' | 'restartApp' | 'waitForIdle' | 'currentPackage' | 'getByText' | 'locator' | 'pressBack' | 'clearAppData' | 'restoreAppState' | 'openDeepLink' | 'getAppState' | '_resetApp'>
+type SessionDevice = Pick<Device, '_sessionLaunches' | 'startAgent' | 'terminateApp' | 'launchApp' | 'restartApp' | 'waitForIdle' | 'currentPackage' | 'getByText' | 'locator' | 'pressBack' | 'clearAppData' | '_restoreAppState' | '_restartApp' | 'openDeepLink' | 'getAppState' | '_resetApp'>
 type SessionClient = Pick<TapsmithGrpcClient, 'ping' | 'getUiHierarchy' | 'takeSystemDialogEvents' | 'waitForAppReady'>
 
 export interface SessionPreflightContext {
@@ -1209,13 +1209,17 @@ export async function executeAppReset(
       routeReached = false;
       inApp = false;
       if (ctx.capabilities) delete ctx.capabilities.appStateBaseline;
-      await step('restoreAppState', () => ctx.device.restoreAppState(pkg, action.archive));
+      // Fixture setup, like the resets below: the screen before the restore is
+      // the previous test's, and before the relaunch the app is stopped. The
+      // next captured step shows the relaunched app.
+      await step('restoreAppState', () => ctx.device._restoreAppState(pkg, action.archive, { skipTraceCapture: true }));
       // No idle wait in the relaunch on Android, where a screen that animates
       // never goes idle and held every restore for the wait's 10 s cap
       // (PILOT-1553): the readiness check and the render wait below hand the
       // app back, as after the startup launch.
-      const relaunch = ctx.config.platform === 'ios' ? undefined : { waitForIdle: false };
-      await step('restartApp', () => sessionLaunch(ctx, () => ctx.device.restartApp(pkg, relaunch)));
+      const waitForIdle = ctx.config.platform === 'ios';
+      await step('restartApp', () => sessionLaunch(ctx, () =>
+        ctx.device._restartApp(pkg, { waitForIdle, skipTraceCapture: true })));
       if (plan.recordBaseline) recordBaselineFor = action.archive;
       else if (plan.recordIfHooksAppear) recordIfHooksAppearFor = action.archive;
     }
