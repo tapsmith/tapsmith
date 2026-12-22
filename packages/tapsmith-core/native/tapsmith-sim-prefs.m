@@ -47,13 +47,24 @@ static BOOL synchronize(NSString *domain) {
         (__bridge CFStringRef)domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 }
 
+/// Set when `cfprefsd` did not take a change. This process still holds it, and
+/// would answer from it: a repeated delete would find nothing left to do, and
+/// an export would miss values. So the process ends once it has replied, and
+/// the daemon starts another.
+static BOOL holdsRefusedChange = NO;
+
+static NSDictionary *refusedChange(NSString *why) {
+    holdsRefusedChange = YES;
+    return failure(why);
+}
+
 static NSDictionary *deleteDomain(NSString *domain) {
     synchronize(domain);
     NSArray *keys = values(domain).allKeys;
     if (keys.count == 0) return @{@"ok" : @YES};
     CFPreferencesSetMultiple(NULL, (__bridge CFArrayRef)keys, (__bridge CFStringRef)domain,
                              kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    if (!synchronize(domain)) return failure(@"cfprefsd did not take the delete");
+    if (!synchronize(domain)) return refusedChange(@"cfprefsd did not take the delete");
     return @{@"ok" : @YES};
 }
 
@@ -66,7 +77,7 @@ static NSDictionary *importDomain(NSString *domain, NSString *path) {
     if (![plist isKindOfClass:NSDictionary.class]) return failure(@"the plist is not a dictionary");
     CFPreferencesSetMultiple((__bridge CFDictionaryRef)plist, NULL, (__bridge CFStringRef)domain,
                              kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    if (!synchronize(domain)) return failure(@"cfprefsd did not take the import");
+    if (!synchronize(domain)) return refusedChange(@"cfprefsd did not take the import");
     return @{@"ok" : @YES};
 }
 
@@ -97,7 +108,7 @@ int main(void) {
     char *line = NULL;
     size_t capacity = 0;
     ssize_t length;
-    while ((length = getline(&line, &capacity, stdin)) > 0) {
+    while (!holdsRefusedChange && (length = getline(&line, &capacity, stdin)) > 0) {
         @autoreleasepool {
             NSDictionary *answer;
             @try {

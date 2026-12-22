@@ -665,5 +665,36 @@ pub(super) mod tests {
         assert_eq!(error.to_string(), "the plist is not a dictionary");
         assert!(helpers.import("SIM", domain, "/nowhere").await.is_err());
         assert_eq!(stub.read("calls").len(), 1);
+
+        // Changes cfprefsd refuses leave nothing behind in the answers that
+        // follow. It cannot write in a folder that is read-only.
+        use std::os::unix::fs::PermissionsExt;
+        let folder = dir.path().join("Preferences");
+        std::fs::create_dir(&folder).unwrap();
+        let writable = |yes: bool| {
+            let mode = if yes { 0o755 } else { 0o555 };
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        let domain = folder.join("com.example.kept");
+        let domain = domain.to_str().unwrap();
+        helpers.import("SIM", domain, source).await.unwrap();
+        let other = dir.path().join("other.plist");
+        let mut more = plist::Dictionary::new();
+        more.insert("token".into(), "other".into());
+        plist::Value::Dictionary(more)
+            .to_file_binary(&other)
+            .unwrap();
+        writable(false);
+        let deleted = helpers.delete("SIM", domain).await;
+        writable(true);
+        assert!(deleted.unwrap_err().is::<Refused>());
+        assert_eq!(read(helpers.export("SIM", domain).await.unwrap()), values);
+        writable(false);
+        let imported = helpers.import("SIM", domain, other.to_str().unwrap()).await;
+        writable(true);
+        assert!(imported.unwrap_err().is::<Refused>());
+        assert_eq!(read(helpers.export("SIM", domain).await.unwrap()), values);
+        helpers.delete("SIM", domain).await.unwrap();
+        assert_eq!(read(helpers.export("SIM", domain).await.unwrap()), nothing);
     }
 }

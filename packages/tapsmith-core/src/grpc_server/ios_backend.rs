@@ -1489,8 +1489,18 @@ impl DeviceBackend for IosBackend<'_> {
         // its internal bundle-id → container UUID mapping, making
         // the app launch into a fresh container instead of the one
         // we extracted into.
+        // One that was not cleared fails the restore: loading the archive
+        // only adds to what is there, so the app would keep the old values
+        // the archive does not have.
         if let Err(e) = ios::device::clear_simulator_container(&serial, pkg, &container).await {
-            warn!(%pkg, error = %e, "clear_container failed, continuing");
+            return Ok(self
+                .svc
+                .action_error(
+                    request_id,
+                    "APP_STATE_RESTORE_FAILED",
+                    format!("Failed to clear the app's current state first: {e:#}"),
+                )
+                .await);
         }
         timer.phase("container");
 
