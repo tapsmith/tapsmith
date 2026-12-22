@@ -1658,9 +1658,19 @@ async fn write_back_preferences(
         async move {
             // Read first: asked through the helper about a file that is not a
             // dictionary (an app's own data kept in that folder), `cfprefsd`
-            // deletes the file.
+            // deletes the file. So one that cannot be read is left alone.
             let plist = domain_plist(&domain);
-            let on_disk = tokio::fs::read(&plist).await.ok();
+            let on_disk = match tokio::fs::read(&plist).await {
+                Ok(contents) => Some(contents),
+                Err(e) => match e.kind() {
+                    std::io::ErrorKind::NotFound => None,
+                    std::io::ErrorKind::IsADirectory => return Ok(()),
+                    _ => {
+                        return Err(e)
+                            .with_context(|| format!("Failed to read {}", plist.display()))
+                    }
+                },
+            };
             if on_disk.as_deref().is_some_and(|b| !is_dictionary_plist(b)) {
                 return Ok(());
             }
@@ -3703,6 +3713,25 @@ mod tests {
         delete_preferences(stub.helpers, "SIM", path, "dev.app")
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_save_never_asks_about_a_file_it_cannot_read() {
+        // cfprefsd would delete it if it were not a dictionary.
+        let stub = Stub::new(&format!("{READY}\n{ANSWERS}"), "");
+        let container = container_with(&["dev.app"]);
+        let path = container.path().to_str().unwrap();
+        let folder = container.path().join("Library/Preferences");
+        std::fs::create_dir(folder.join("folder.plist")).unwrap();
+        let unreadable = folder.join("notes.plist");
+        std::os::unix::fs::symlink(&unreadable, &unreadable).unwrap();
+        let error = write_back_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().ends_with("notes.plist"), "{error}");
+        let requests = stub.read("requests");
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        assert!(requests[0].contains("dev.app"), "{requests:?}");
     }
 
     #[tokio::test]
