@@ -25,21 +25,26 @@ pub fn save_command(pkg: &str, data_dir: &str, device_tmp: &str, is_root: bool) 
     }
 }
 
-/// The command that prints the app's uid as the package manager has it.
+/// The app's uid as the package manager has it, `None` when it does not know
+/// the package.
 ///
 /// Never read it from the data dir: extracting an archive as root gives that
 /// dir the owner it had on the device that saved the archive (PILOT-1172).
-///
-/// `pm`'s filter matches substrings, so the name is matched whole.
-/// `dumpsys` is for Android 7, whose `pm` has no `-U`.
-pub fn uid_command(pkg: &str) -> String {
-    let name = pkg.replace('.', "\\.");
-    format!(
-        "u=$(pm list packages -U {pkg} 2>/dev/null | \
-         sed -n 's/^package:{name} uid:\\([0-9][0-9]*\\).*/\\1/p' | head -n 1); \
-         [ -n \"$u\" ] || u=$(dumpsys package {pkg} 2>/dev/null | \
-         sed -n 's/^ *userId=\\([0-9][0-9]*\\).*/\\1/p' | head -n 1); echo \"$u\""
-    )
+pub async fn package_uid(serial: &str, pkg: &str) -> anyhow::Result<Option<String>> {
+    let listing = crate::adb::shell(serial, &format!("pm list packages -U {pkg}")).await?;
+    Ok(parse_package_uid(&listing, pkg))
+}
+
+/// `pkg`'s uid from `pm list packages -U <pkg>`, whose filter also lists every
+/// package that has the name as a substring. With several users on the device
+/// the line holds a uid for each, the first user's first.
+fn parse_package_uid(listing: &str, pkg: &str) -> Option<String> {
+    listing.lines().find_map(|line| {
+        let (name, uids) = line.trim().strip_prefix("package:")?.split_once(" uid:")?;
+        let uid = uids.split(',').next()?.trim();
+        (name == pkg && !uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| uid.to_string())
+    })
 }
 
 /// The command that extracts `device_tmp` into `data_dir`.
@@ -240,29 +245,21 @@ mod tests {
     #[test]
     fn the_uid_is_the_package_managers_for_exactly_this_package() {
         // pm filters by substring, and prints CRLF and warnings on some builds.
-        let pm = "printf 'WARNING: linker\\r\\npackage:com.example.app.debug uid:10201\\r\\n\
-                  package:comXexample.app uid:10300\\npackage:com.example.app uid:10150,1010150\\r\\n'";
-        assert_eq!(sh(&uid_command(PKG), &[("pm", pm)]).1, "10150\n");
+        let listing = "WARNING: linker\r\npackage:com.example.app.debug uid:10201\r\n\
+                       package:com.example.app uid:10150,1010150\r\n";
+        assert_eq!(parse_package_uid(listing, PKG).as_deref(), Some("10150"));
     }
 
     #[test]
-    fn the_uid_falls_back_to_dumpsys_and_is_empty_without_the_package() {
-        let old_pm = ("pm", "echo 'Error: Unknown option: -U' >&2; exit 1");
-        assert_eq!(
-            sh(
-                &uid_command(PKG),
-                &[
-                    old_pm,
-                    ("dumpsys", "printf 'Packages:\\n    userId=10042\\n'")
-                ]
-            )
-            .1,
-            "10042\n"
-        );
-        assert_eq!(
-            sh(&uid_command(PKG), &[("pm", ":"), ("dumpsys", ":")]).1,
-            "\n"
-        );
+    fn no_uid_without_the_package() {
+        for listing in [
+            "",
+            "package:com.example.app.debug uid:10201\n",
+            "package:com.example.app\n",
+            "package:com.example.app uid:\n",
+        ] {
+            assert_eq!(parse_package_uid(listing, PKG), None, "{listing}");
+        }
     }
 
     #[test]

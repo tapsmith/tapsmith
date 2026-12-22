@@ -902,23 +902,23 @@ impl DeviceBackend for AndroidBackend<'_> {
         // saved, and extracting as root keeps that owner, on the data dir
         // itself too (PILOT-1172). So this comes from the package manager.
         let uid = if is_root {
-            let uid = adb::shell_lenient(&serial, &android_app_state::uid_command(pkg))
-                .await
-                .map(|out| out.trim().to_string())
-                .unwrap_or_default();
-            if uid.is_empty() {
-                return Ok(self
-                    .svc
-                    .action_error(
-                        request_id,
-                        "APP_STATE_RESTORE_FAILED",
-                        format!(
-                            "restoreAppState can't find {pkg}: the package manager on {serial} \
-                             gave no uid for it. Install the app first."
-                        ),
-                    )
-                    .await);
-            }
+            let why = match android_app_state::package_uid(&serial, pkg).await {
+                Ok(Some(uid)) => Ok(uid),
+                Ok(None) => Err(format!(
+                    "restoreAppState can't find {pkg}: it is not installed on {serial}. Install \
+                     the app first."
+                )),
+                Err(e) => Err(format!("Failed to look up {pkg}'s uid on {serial}: {e}")),
+            };
+            let uid = match why {
+                Ok(uid) => uid,
+                Err(message) => {
+                    return Ok(self
+                        .svc
+                        .action_error(request_id, "APP_STATE_RESTORE_FAILED", message)
+                        .await);
+                }
+            };
             Some(uid)
         } else {
             None
@@ -2789,5 +2789,303 @@ mod tests {
             cmd.contains("am instrument -w -e token \"$TAPSMITH_AGENT_TOKEN\" "),
             "{cmd}"
         );
+    }
+
+    // ── saveAppState / restoreAppState over a stand-in device ──
+    //
+    // The `adb` below runs each shell command on the host, with the device's
+    // paths moved into a directory and stubs for what the host lacks. The
+    // handlers find adb on the PATH, which tests running in parallel share,
+    // so each of these tests runs its body in a process of its own.
+
+    const PKG: &str = "com.example.app";
+    const FAKE_DEVICE: &str = "TAPSMITH_TEST_FAKE_DEVICE";
+    /// The uid the app has on the stand-in device.
+    const APP_UID: &str = "10150";
+    /// The uid the data dir has once an archive was extracted into it: the
+    /// one the app had where the archive was saved.
+    const ARCHIVE_UID: &str = "10217";
+
+    const FAKE_ADB: &str = r##"#!/bin/sh
+D="$TAPSMITH_TEST_FAKE_DEVICE"
+[ "$1" = -s ] && shift 2
+echo "$*" >> "$D/log"
+on_device() { printf '%s' "$1" | sed "s#/data/#$D/data/#g"; }
+case "$1" in
+  push)
+    [ -e "$D/push_fails" ] && { echo 'adb: error: failed to copy: No space left on device' >&2; exit 1; }
+    cp "$2" "$(on_device "$3")" ;;
+  pull) cp "$(on_device "$2")" "$3" ;;
+  shell) exec /bin/sh -c "$(on_device "$2")" ;;
+  *) exit 1 ;;
+esac
+"##;
+
+    struct FakeDevice {
+        dir: std::path::PathBuf,
+    }
+
+    impl FakeDevice {
+        /// The device of the process this runs in, with an app that holds
+        /// one file. `None` in the test process itself, which has then run
+        /// `test` in a process that has one, and seen it pass.
+        fn enter(test: &str, root: bool) -> Option<Self> {
+            use std::os::unix::fs::PermissionsExt;
+            if let Some(dir) = std::env::var_os(FAKE_DEVICE) {
+                return Some(Self { dir: dir.into() });
+            }
+            let home = tempfile::tempdir().unwrap();
+            let dir = home.path();
+            let bin = dir.join("bin");
+            for sub in ["bin", "data/local/tmp"] {
+                std::fs::create_dir_all(dir.join(sub)).unwrap();
+            }
+            let id = if root {
+                "echo 'uid=0(root)'"
+            } else {
+                "echo 'uid=2000(shell)'"
+            };
+            let pm = format!(
+                "[ \"$1\" = list ] && printf 'package:{PKG}.debug uid:10999\\npackage:{PKG} uid:{APP_UID}\\n'"
+            );
+            for (name, body) in [
+                ("adb", FAKE_ADB.trim_start_matches("#!/bin/sh\n")),
+                ("am", ":"),
+                ("id", id),
+                ("pm", pm.as_str()),
+                ("chown", ":"),
+                ("restorecon", ":"),
+                ("stat", &format!("echo {ARCHIVE_UID}")),
+                ("dumpsys", ":"),
+                ("run-as", "shift; exec \"$@\""),
+            ] {
+                let path = bin.join(name);
+                std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            let device = Self {
+                dir: dir.to_path_buf(),
+            };
+            device.write_app_file("shared_prefs/live.xml", "live");
+
+            let path = format!(
+                "{}:{}",
+                bin.display(),
+                std::env::var("PATH").unwrap_or_default()
+            );
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "--nocapture"])
+                .arg(format!("grpc_server::android_backend::tests::{test}"))
+                .env("PATH", path)
+                .env(FAKE_DEVICE, dir)
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned();
+            assert!(out.status.success(), "{text}");
+            assert!(text.contains("1 passed"), "{test} did not run: {text}");
+            None
+        }
+
+        fn app_file(&self, name: &str) -> std::path::PathBuf {
+            self.dir.join("data/data").join(PKG).join(name)
+        }
+
+        fn write_app_file(&self, name: &str, contents: &str) {
+            let path = self.app_file(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, contents).unwrap();
+        }
+
+        fn read_app_file(&self, name: &str) -> Option<String> {
+            std::fs::read_to_string(self.app_file(name)).ok()
+        }
+
+        /// The adb commands run so far, one a line, without the serial.
+        fn log(&self) -> String {
+            std::fs::read_to_string(self.dir.join("log")).unwrap_or_default()
+        }
+
+        fn leftovers(&self) -> usize {
+            std::fs::read_dir(self.dir.join("data/local/tmp"))
+                .unwrap()
+                .count()
+        }
+
+        /// A saved archive whose every entry, the data dir's own (`./`)
+        /// included, belongs to [`ARCHIVE_UID`].
+        fn archive(&self) -> String {
+            let path = self.dir.join("state.tar.gz");
+            let file = std::fs::File::create(&path).unwrap();
+            let gz = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+            let mut tar = tar::Builder::new(gz);
+            for (name, body) in [("./", None), ("./shared_prefs/saved.xml", Some("saved"))] {
+                let mut header = tar::Header::new_gnu();
+                header.set_uid(ARCHIVE_UID.parse().unwrap());
+                header.set_gid(ARCHIVE_UID.parse().unwrap());
+                let body = body.unwrap_or_default();
+                header.set_size(body.len() as u64);
+                if name == "./" {
+                    header.set_entry_type(tar::EntryType::Directory);
+                    header.set_mode(0o700);
+                } else {
+                    header.set_mode(0o600);
+                }
+                tar.append_data(&mut header, name, body.as_bytes()).unwrap();
+            }
+            tar.into_inner().unwrap().finish().unwrap();
+            path.to_string_lossy().into_owned()
+        }
+
+        async fn restore(&self, path: &str) -> proto::ActionResponse {
+            let svc = fake_device_service();
+            AndroidBackend { svc: &svc }
+                .restore_app_state(
+                    "r".to_string(),
+                    "emulator-5554".to_string(),
+                    &proto::RestoreAppStateRequest {
+                        package_name: PKG.to_string(),
+                        path: path.to_string(),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+                .into_inner()
+        }
+
+        async fn save(&self, path: &str) -> proto::ActionResponse {
+            let svc = fake_device_service();
+            AndroidBackend { svc: &svc }
+                .save_app_state(
+                    "s".to_string(),
+                    "emulator-5554".to_string(),
+                    &proto::SaveAppStateRequest {
+                        package_name: PKG.to_string(),
+                        path: path.to_string(),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap()
+                .into_inner()
+        }
+    }
+
+    fn fake_device_service() -> TapsmithServiceImpl {
+        TapsmithServiceImpl::new(
+            Arc::new(RwLock::new(DeviceManager::new())),
+            Arc::new(RwLock::new(AgentConnection::new())),
+            crate::daemon_log_bus::DaemonLogBus::new(16),
+        )
+    }
+
+    #[tokio::test]
+    async fn a_root_restore_gives_the_files_the_package_managers_uid() {
+        let test = "a_root_restore_gives_the_files_the_package_managers_uid";
+        let Some(device) = FakeDevice::enter(test, true) else {
+            return;
+        };
+        let response = device.restore(&device.archive()).await;
+        assert!(response.success, "{}", response.error_message);
+        assert_eq!(
+            device.read_app_file("shared_prefs/saved.xml").as_deref(),
+            Some("saved")
+        );
+        assert_eq!(device.read_app_file("shared_prefs/live.xml"), None);
+        let log = device.log();
+        assert!(
+            log.contains(&format!(
+                "shell chown -R {APP_UID}:{APP_UID} /data/data/{PKG}\n"
+            )),
+            "{log}"
+        );
+        assert!(!log.contains(ARCHIVE_UID), "{log}");
+        assert_eq!(device.leftovers(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_run_as_restore_replaces_the_data_as_the_app() {
+        let test = "a_run_as_restore_replaces_the_data_as_the_app";
+        let Some(device) = FakeDevice::enter(test, false) else {
+            return;
+        };
+        let response = device.restore(&device.archive()).await;
+        assert!(response.success, "{}", response.error_message);
+        assert_eq!(
+            device.read_app_file("shared_prefs/saved.xml").as_deref(),
+            Some("saved")
+        );
+        assert_eq!(device.read_app_file("shared_prefs/live.xml"), None);
+        assert!(!device.log().contains("chown"), "{}", device.log());
+        assert_eq!(device.leftovers(), 0);
+    }
+
+    /// Restores that can't work leave the app with the data it has.
+    async fn assert_failed_restores_change_nothing(device: &FakeDevice) {
+        let archive = device.archive();
+        let bytes = std::fs::read(&archive).unwrap();
+        let cut = device.dir.join("cut.tar.gz").to_string_lossy().into_owned();
+        std::fs::write(&cut, &bytes[..bytes.len() - 6]).unwrap();
+        let response = device.restore(&cut).await;
+        assert!(!response.success);
+        assert_eq!(response.error_type, "APP_STATE_RESTORE_FAILED");
+        assert!(
+            response.error_message.contains(&cut),
+            "{}",
+            response.error_message
+        );
+        // Not even stopped: the archive is read before the device is.
+        assert_eq!(device.log(), "");
+
+        std::fs::write(device.dir.join("push_fails"), "").unwrap();
+        let response = device.restore(&archive).await;
+        assert!(!response.success);
+        assert!(
+            response.error_message.contains("No space left on device"),
+            "{}",
+            response.error_message
+        );
+        assert_eq!(
+            device.read_app_file("shared_prefs/live.xml").as_deref(),
+            Some("live")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_root_restore_changes_nothing() {
+        if let Some(device) = FakeDevice::enter("a_failed_root_restore_changes_nothing", true) {
+            assert_failed_restores_change_nothing(&device).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_run_as_restore_changes_nothing() {
+        if let Some(device) = FakeDevice::enter("a_failed_run_as_restore_changes_nothing", false) {
+            assert_failed_restores_change_nothing(&device).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_save_can_be_restored() {
+        for root in [true, false] {
+            let Some(device) = FakeDevice::enter("a_save_can_be_restored", root) else {
+                continue;
+            };
+            let path = device
+                .dir
+                .join("out/saved.tar.gz")
+                .to_string_lossy()
+                .into_owned();
+            let response = device.save(&path).await;
+            assert!(response.success, "{}", response.error_message);
+            device.write_app_file("shared_prefs/live.xml", "changed since");
+            let response = device.restore(&path).await;
+            assert!(response.success, "{}", response.error_message);
+            assert_eq!(
+                device.read_app_file("shared_prefs/live.xml").as_deref(),
+                Some("live")
+            );
+            return;
+        }
     }
 }
