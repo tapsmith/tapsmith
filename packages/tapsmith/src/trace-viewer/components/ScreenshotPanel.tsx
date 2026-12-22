@@ -83,6 +83,8 @@ interface Props {
    * on the same device instead.
    */
   afterActionIndex?: number
+  /** Other tests ran before the next step, so its screenshot is not the state after this one. */
+  otherTestsFollow?: boolean
   /**
    * A multi-device trace: one pane per device, side by side. The acting
    * device's pane shows the stages as usual; the others show their state at
@@ -158,7 +160,7 @@ function handleStageKeyDown(
   (strip?.querySelectorAll('[role="tab"]')[next] as HTMLElement | undefined)?.focus();
 }
 
-export function ScreenshotPanel({ event, screenshots, highlightBounds, selectorHighlights, hoverBounds, onScreenshotClick, onScreenshotHover, pickMode, onPickModeToggle, hierarchyBorrowedFromStep, pickUnavailable, onDisplayedVariantChange, devicePixelRatio, afterActionIndex, group, testName, testStatus, onDownloadTrace, onDownloadVideo, hasTrace, onRunTest, isTestPending, platform, deviceHints, nodeType, containerSummary, onRunContainer }: Props) {
+export function ScreenshotPanel({ event, screenshots, highlightBounds, selectorHighlights, hoverBounds, onScreenshotClick, onScreenshotHover, pickMode, onPickModeToggle, hierarchyBorrowedFromStep, pickUnavailable, onDisplayedVariantChange, devicePixelRatio, afterActionIndex, otherTestsFollow, group, testName, testStatus, onDownloadTrace, onDownloadVideo, hasTrace, onRunTest, isTestPending, platform, deviceHints, nodeType, containerSummary, onRunContainer }: Props) {
   injectStyles();
 
   const [tab, setTab] = useState<ScreenshotTab>('action');
@@ -184,10 +186,10 @@ export function ScreenshotPanel({ event, screenshots, highlightBounds, selectorH
     // This avoids capturing 2 screenshots per action through the agent. In a
     // multi-device trace the host names the next capture on the same device.
     const nextPad = String(afterActionIndex ?? event.actionIndex + 1).padStart(3, '0');
-    const afterUrl = screenshots.get(`screenshots/action-${nextPad}-before.png`)
+    const afterUrl = (otherTestsFollow ? undefined : screenshots.get(`screenshots/action-${nextPad}-before.png`))
       ?? screenshots.get(`screenshots/action-${pad}-after.png`); // fallback for legacy traces
     return { beforeUrl, afterUrl };
-  }, [event, screenshots, afterActionIndex, group]);
+  }, [event, screenshots, afterActionIndex, otherTestsFollow, group]);
 
   // Mirrors the currentUrl resolution below: which moment does the displayed
   // screenshot show? Reported to the host so the locator playground binds to

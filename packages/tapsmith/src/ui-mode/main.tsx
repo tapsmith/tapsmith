@@ -7,7 +7,7 @@ import { useState, useCallback, useMemo, useRef, useEffect } from 'preact/hooks'
 import type { ServerMessage, ClientMessage, TestTreeNode, WorkerInfo, DeviceActivityMessage, UIPreferences, ConfigStatusMessage } from './ui-protocol.js';
 import { inferDevicePlatform, DEFAULT_UI_PREFERENCES, type DevicePlatform } from './ui-protocol.js';
 import type { ActionTraceEvent, AssertionTraceEvent, TraceMetadata, TraceDeviceInfo, SourceLocation } from '../trace/types.js';
-import { actingDevice, appResets, isMultiDevice, laneStripMinHeight, resolveGroupHierarchy, type DeviceGroupView } from '../trace-viewer/components/device-frames.js';
+import { actingDevice, frameBoundaries, isMultiDevice, laneStripMinHeight, resolveGroupHierarchy, type DeviceGroupView } from '../trace-viewer/components/device-frames.js';
 import { sortEventsByStartTime } from '../trace/sort-events.js';
 import { useWebSocket } from './hooks/use-websocket.js';
 import {
@@ -17,6 +17,7 @@ import {
   revokeTraceScreenshots,
   reconcileTraceWallDuration,
   emptyTraceData,
+  otherTestsFollow,
   resolveActionHierarchy,
   getOrCreateTrace,
   EMPTY_MAP,
@@ -657,12 +658,14 @@ function App() {
     return {
       devices: viewedGroupDevices,
       frames: [...currentTrace?.frames ?? []].map(([actionIndex, deviceId]) => ({ actionIndex, deviceId })).sort((a, b) => a.actionIndex - b.actionIndex),
-      resets: appResets({ devices: viewedGroupDevices }, traceEvents),
+      boundaries: frameBoundaries({ devices: viewedGroupDevices }, traceEvents),
       hierarchies,
       activeDevice: override ?? acting,
       onActiveDeviceChange: setActiveDeviceOverride,
     };
   }, [viewedGroupDevices, currentTrace?.frames, traceEvents, hierarchies, selectedEvent, activeDeviceOverride]);
+
+  const othersFollow = useMemo(() => !!selectedEvent && otherTestsFollow(traceEvents, selectedEvent.actionIndex), [traceEvents, selectedEvent]);
 
   // Hierarchy for the current action (used by locator playground) — resolved
   // to depict the same moment as the displayed screenshot, borrowing for
@@ -671,8 +674,8 @@ function App() {
     if (!selectedEvent) return undefined;
     // A group's panes each show their own device's frame, the acting one included.
     if (group) return resolveGroupHierarchy(group, selectedEvent, screenshotVariant);
-    return resolveActionHierarchy(hierarchies, screenshots, selectedEvent.actionIndex, screenshotVariant);
-  }, [selectedEvent, hierarchies, screenshots, screenshotVariant, group]);
+    return resolveActionHierarchy(hierarchies, screenshots, selectedEvent.actionIndex, screenshotVariant, !othersFollow);
+  }, [selectedEvent, hierarchies, screenshots, screenshotVariant, group, othersFollow]);
 
   // Keyed on the xml string, not the wrapper object: the trace maps are
   // rebuilt on every streamed message, and re-parsing a large tree per
@@ -2118,6 +2121,7 @@ function App() {
               onDisplayedVariantChange={setScreenshotVariant}
               devicePixelRatio={viewedTestDpr}
               group={group}
+              otherTestsFollow={othersFollow}
               testName={metadata.testName}
               testStatus={metadata.testStatus}
               onDownloadTrace={currentTrace?.tracePath ? handleDownloadTrace : undefined}

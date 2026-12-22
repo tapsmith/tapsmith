@@ -195,6 +195,12 @@ export interface GroupTraceEvent extends TraceEvent {
   type: 'group-start' | 'group-end'
   /** Group name. */
   name: string
+  /**
+   * On the last `group-end` of setup replayed into a later test's trace: other
+   * tests ran after this setup, so the steps that follow do not start on the
+   * screen it left.
+   */
+  otherTestsFollow?: boolean
 }
 
 export interface ConsoleTraceEvent extends TraceEvent {

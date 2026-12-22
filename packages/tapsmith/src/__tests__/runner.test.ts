@@ -3590,6 +3590,17 @@ describe('scope setup attribution across nested describes', () => {
   it('announces the first nested test once for root setup and replays it into every nested test', async () => {
     const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tapsmith-runner-nested-setup-'));
     const startCalls: string[] = [];
+    // UI mode streams events live through the collector `_startManaged` returns.
+    const device = makeDevice();
+    const streamed: string[] = [];
+    const startManaged = device.tracing._startManaged.bind(device.tracing);
+    device.tracing._startManaged = (...args) => {
+      const collector = startManaged(...args);
+      collector.setEventCallback((e) => {
+        if (e.type === 'group-end' && e.otherTestsFollow) streamed.push(`${startCalls.at(-1)} @${e.actionIndex}`);
+      });
+      return collector;
+    };
     try {
       pushContext();
       tapsmithBeforeAll(async () => { recordSetupAction('rootSetup'); });
@@ -3606,7 +3617,7 @@ describe('scope setup attribution across nested describes', () => {
       const result = await runSuiteContext(ctx, '', [], [], makeOpts({
         config: makeConfig({ rootDir: tempRoot, outputDir: 'out', trace: traceConfig }),
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- focused runner tracing mock
-        devices: [{ name: 'device-1', device: makeDevice() as any }],
+        devices: [{ name: 'device-1', device: device as any }],
         onTestStart: async (fullName) => { startCalls.push(fullName); },
       }));
 
@@ -3620,6 +3631,13 @@ describe('scope setup attribution across nested describes', () => {
       expect(traceActions(tests[1].tracePath!)).toEqual(['rootSetup', 'innerSetup']);
       // A sibling scope without its own setup still inherits the root setup.
       expect(traceActions(tests[2].tracePath!)).toEqual(['rootSetup']);
+      // Where an earlier test ran after the setup a trace replays: by the index of the step that follows it.
+      const otherTestsFollow = (t: TestResult): number[] =>
+        new TextDecoder().decode(unzipSync(fs.readFileSync(t.tracePath!))['trace.json'])
+          .split('\n').filter((l) => l.trim()).map((l) => JSON.parse(l))
+          .filter((e) => e.otherTestsFollow).map((e) => e.actionIndex);
+      expect(tests.map(otherTestsFollow)).toEqual([[], [2], [1]]);
+      expect(streamed).toEqual(['inner > second @2', 'other > third @1']);
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }

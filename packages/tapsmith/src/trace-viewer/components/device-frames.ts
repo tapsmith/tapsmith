@@ -18,8 +18,8 @@ export interface DeviceFrame {
   deviceId?: string
 }
 
-/** The first step index of an app reset, for one of the devices it reset. */
-export interface DeviceReset {
+/** The first step index past which a device's earlier frames say nothing of its app. */
+export interface FrameBoundary {
   actionIndex: number
   deviceId: string
 }
@@ -30,8 +30,8 @@ export interface DeviceGroupView {
   devices: TraceDeviceInfo[]
   /** Every frame the trace holds, by action index (see `archiveFrames`; UI mode records them as they arrive). */
   frames: DeviceFrame[]
-  /** Where each device's app was reset (see `appResets`). */
-  resets: DeviceReset[]
+  /** Where each device's app was reset, or left by other tests (see `frameBoundaries`). */
+  boundaries: FrameBoundary[]
   hierarchies: Map<string, string>
   /** Which pane is armed for picking / bound to the Locator tab; defaults to the selected event's device. */
   activeDevice?: string
@@ -126,30 +126,36 @@ export function archiveFrames(trace: {
 }
 
 /**
- * Where the runner reset each device's app: the start of an "App reset" group
- * that holds a reset step of that device. The group alone does not say so. It
- * also opens for a reset that an earlier one had satisfied, and under
- * `appReset: 'none'` with a log line in it.
+ * Where the frames on either side do not show the same run of the app.
+ *
+ * - Where the runner reset a device's app: the start of an "App reset" group
+ *   that holds a reset step of that device. The group alone does not say so. It
+ *   also opens for a reset that an earlier one had satisfied, and under
+ *   `appReset: 'none'` with a log line in it.
+ * - For every device, the end of replayed setup that other tests ran after.
  */
-export function appResets(group: Pick<DeviceGroupView, 'devices'>, events: readonly AnyTraceEvent[]): DeviceReset[] {
-  const resets: DeviceReset[] = [];
+export function frameBoundaries(group: Pick<DeviceGroupView, 'devices'>, events: readonly AnyTraceEvent[]): FrameBoundary[] {
+  const boundaries: FrameBoundary[] = [];
   let start: number | undefined;
   for (const event of events) {
     if (event.type === 'group-start') start = event.name === 'App reset' ? event.actionIndex : undefined;
-    else if (event.type === 'group-end') start = undefined;
+    else if (event.type === 'group-end') {
+      start = undefined;
+      if (event.otherTestsFollow) for (const d of group.devices) boundaries.push({ actionIndex: event.actionIndex, deviceId: actingDevice(group, { deviceId: d.name }) });
+    }
     else if (start !== undefined && event.type === 'action' && (event.action === 'resetApp' || event.action === 'restoreAppState')) {
-      resets.push({ actionIndex: start, deviceId: actingDevice(group, event) });
+      boundaries.push({ actionIndex: start, deviceId: actingDevice(group, event) });
     }
   }
-  return resets;
+  return boundaries;
 }
 
 /**
- * The indices of the frames one device has, in order, between the resets of
- * its app around a step. A reset's own steps belong to the app it relaunched.
+ * The indices of the frames one device has, in order, between the boundaries
+ * around a step. A reset's own steps belong to the app it relaunched.
  */
 function framesAround(group: DeviceGroupView, deviceName: string, selectedIndex: number): number[] {
-  const starts = group.resets.filter((r) => r.deviceId === deviceName).map((r) => r.actionIndex);
+  const starts = group.boundaries.filter((b) => b.deviceId === deviceName).map((b) => b.actionIndex);
   const from = Math.max(-Infinity, ...starts.filter((start) => start <= selectedIndex));
   const to = Math.min(Infinity, ...starts.filter((start) => start > selectedIndex));
   return group.frames
@@ -157,7 +163,7 @@ function framesAround(group: DeviceGroupView, deviceName: string, selectedIndex:
     .map((f) => f.actionIndex);
 }
 
-/** The first frame `deviceName` has past the selected event, up to its next app reset: its state right after it. */
+/** The first frame `deviceName` has past the selected event, up to its next boundary: its state right after it. */
 export function nextFrameIndexForDevice(group: DeviceGroupView, deviceName: string, selectedIndex: number): number | undefined {
   return framesAround(group, deviceName, selectedIndex).find((index) => index > selectedIndex);
 }
@@ -171,8 +177,8 @@ export function nextFrameIndexForDevice(group: DeviceGroupView, deviceName: stri
  * - `after`: its next frame past the event; else its latest one (a run still
  *   going, where nothing has followed yet).
  *
- * Neither looks across a reset of the device's app. So a pane is only ever empty
- * when the device has no frame between the resets around the event.
+ * Neither looks across a boundary of the device (see `frameBoundaries`). So a
+ * pane is only ever empty when it has no frame between those around the event.
  */
 export function frameIndexForDevice(
   group: DeviceGroupView,

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { emptyTraceData, resolveActionHierarchy, reconcileTraceWallDuration } from '../ui-mode/hooks/use-trace-data.js';
-import type { ActionTraceEvent } from '../trace/types.js';
+import { emptyTraceData, otherTestsFollow, resolveActionHierarchy, reconcileTraceWallDuration } from '../ui-mode/hooks/use-trace-data.js';
+import type { ActionTraceEvent, AnyTraceEvent } from '../trace/types.js';
 
 function action(actionIndex: number, duration: number, wallDuration = duration): ActionTraceEvent {
   return {
@@ -104,5 +104,17 @@ describe('resolveActionHierarchy', () => {
     expect(resolveActionHierarchy(new Map(), new Map(), 0, 'before')).toBeUndefined();
     const hierarchies = new Map([hier(1, 'before', '<later />')]);
     expect(resolveActionHierarchy(hierarchies, new Map(), 0, 'before')).toBeUndefined();
+  });
+
+  it("does not take the next step's tree when other tests ran before it", () => {
+    const events: AnyTraceEvent[] = [
+      { type: 'group-start', name: 'App reset', actionIndex: 0, timestamp: 0 },
+      { type: 'group-end', name: 'App reset', actionIndex: 2, timestamp: 0, otherTestsFollow: true },
+    ];
+    expect([0, 1, 2].map((index) => otherTestsFollow(events, index))).toEqual([false, true, false]);
+    const next = new Map([['hierarchy/action-002-before.xml', '<next />']]);
+    const shots = new Map([['screenshots/action-002-before.png', 'blob:2']]);
+    expect(resolveActionHierarchy(next, shots, 1, 'after')).toEqual({ xml: '<next />' });
+    expect(resolveActionHierarchy(next, shots, 1, 'after', false)).toBeUndefined();
   });
 });

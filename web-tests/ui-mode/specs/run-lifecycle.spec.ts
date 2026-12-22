@@ -389,6 +389,38 @@ test.describe("Run lifecycle", () => {
       await expect(actions.groups).toHaveText(["APP RESET", "BEFORE EACH"])
     })
 
+    // The runner streams the file's setup again for each later test, which
+    // starts on the screen the test before it left.
+    test("a replayed restore does not show the screen another test left", async ({ app, explorer, actions, page }) => {
+      const ui = app
+      const panel = new ScreenshotPane(page)
+      await explorer.expandAll()
+      const screenshotBefore = solidPng(24, 50, [200, 30, 30]).toString("base64")
+      const stream = (testFullName: string, otherTestsFollow: boolean): void => {
+        ui.send({ type: "test-start", fullName: testFullName, filePath: GESTURES_FILE })
+        ui.send(group({ testFullName, type: "group-start", name: "App reset", actionIndex: 0 }))
+        ui.send(...action({ testFullName, actionIndex: 0, action: "restartApp" }))
+        ui.send(group({ testFullName, type: "group-end", name: "App reset", actionIndex: 1, otherTestsFollow }))
+        ui.send(...action({ testFullName, actionIndex: 1, action: "swipe", screenshotBefore }))
+        ui.send({ type: "test-status", fullName: testFullName, filePath: GESTURES_FILE, status: "passed", duration: 300 })
+      }
+
+      // The test the setup ran for starts on the relaunched app …
+      stream(DOUBLE_TAP, false)
+      await explorer.clickNode(TEST_NAME)
+      await actions.item("restartApp").click()
+      await expect(panel.image).toBeVisible()
+
+      // … and the next one does not.
+      stream(LONG_PRESS, true)
+      await explorer.clickNode(LONG_PRESS_NAME)
+      await actions.item("swipe").click()
+      await expect(panel.image).toBeVisible()
+      await actions.item("restartApp").click()
+      await expect(panel.emptyState).toBeVisible()
+      await expect(panel.image).toHaveCount(0)
+    })
+
     test("clears a lingering in-flight action at run-end", async ({ app, explorer, actions }) => {
       const ui = app
       await explorer.expandAll()

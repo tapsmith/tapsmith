@@ -136,7 +136,7 @@ Every event has these fields:
 |---|---|---|
 | `action` | `category`, `action`, `duration`, `success`, `hasScreenshotBefore`, `hasScreenshotAfter`, `hasHierarchyBefore`, `hasHierarchyAfter` | Optional: `selector` (serialized JSON), `inputValue`, `error`, `errorStack`, `bounds`, `point`, `endPoint`, `sourceLocation`, `stack`, `waitTime`, `retryCount`, `log`, `warning` (what the action warned about, passed or failed, such as an iOS tap that may only have closed the keyboard), `detail`, `origin`, plus the timing fields below. |
 | `assertion` | `assertion`, `passed`, `soft`, `negated`, `duration`, `attempts` | Optional: `selector`, `expected`, `actual`, `error`, `bounds`, `sourceLocation`, `stack`, the `has*` capture flags, and the timing fields. |
-| `group-start`, `group-end` | `name` | Brackets hook and test phases, for example `beforeEach Hooks` or `Test`. |
+| `group-start`, `group-end` | `name` | Brackets hook and test phases, for example `beforeEach Hooks` or `Test`. Optional: `otherTestsFollow`, `true` on the last `group-end` of a file's or describe's setup when it is repeated in the trace of a later test. Other tests ran after that setup, so the next step's screenshot does not show the state it left. |
 | `console` | `level`, `message`, `source` | `source`: `test` is the test code's console, `device` is logcat or syslog, and `daemon` is tapsmith-core. |
 | `error` | `message` | Optional `stack`, which is display text. |
 | `attachment` | `name`, `contentType`, `path`, `size` | Reserved: not emitted yet. `path` names an archive member. |

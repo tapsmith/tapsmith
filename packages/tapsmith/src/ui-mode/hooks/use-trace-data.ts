@@ -123,6 +123,14 @@ export function findNearestScreenshot(
     ?? screenshots.get(`screenshots/action-${pad}-before.png`);
 }
 
+/**
+ * Whether other tests ran between a step and the next one in the trace: it ends
+ * the setup of a file or describe, replayed into a later test's trace.
+ */
+export function otherTestsFollow(events: readonly AnyTraceEvent[], actionIndex: number): boolean {
+  return events.some((e) => e.type === 'group-end' && e.otherTestsFollow === true && e.actionIndex === actionIndex + 1);
+}
+
 export interface ResolvedHierarchy {
   xml: string;
   /** Set when the tree was borrowed from an earlier step because this action
@@ -147,12 +155,16 @@ export interface ResolvedHierarchy {
  *   borrows, so the tree is anchored to that same step; if that step's
  *   hierarchy capture was lost, resolve nothing rather than hit-test a tree
  *   from a different step than the displayed frame.
+ *
+ * `nextFollows` is false when other tests ran before the next step (see
+ * `otherTestsFollow`), which then says nothing about this one.
  */
 export function resolveActionHierarchy(
   hierarchies: Map<string, string>,
   screenshots: Map<string, string>,
   actionIndex: number,
   variant: 'before' | 'after',
+  nextFollows = true,
 ): ResolvedHierarchy | undefined {
   const pad = String(actionIndex).padStart(3, '0');
   const ownBefore = hierarchies.get(`hierarchy/action-${pad}-before.xml`);
@@ -160,8 +172,8 @@ export function resolveActionHierarchy(
 
   if (variant === 'after') {
     const nextPad = String(actionIndex + 1).padStart(3, '0');
-    const nextBefore = hierarchies.get(`hierarchy/action-${nextPad}-before.xml`);
-    if (screenshots.has(`screenshots/action-${nextPad}-before.png`)) {
+    const nextBefore = nextFollows ? hierarchies.get(`hierarchy/action-${nextPad}-before.xml`) : undefined;
+    if (nextFollows && screenshots.has(`screenshots/action-${nextPad}-before.png`)) {
       // The panel displays the next action's before-frame; only trees from
       // that same moment may hit-test it. ownAfter (legacy) is equivalent —
       // nothing runs between the end of N and the start of N+1.

@@ -221,16 +221,20 @@ test.describe("Multi-device trace", () => {
     // those steps, so each opens on the acting device's next real frame, which
     // may be recorded after the other device's.
     test("a reset step shows and picks from the acting device's next frame", async ({ viewer, actions, screenshotPanel, detailTabs, locator, page }) => {
+      const boundary = (type: "group-start" | "group-end", actionIndex: number): GroupTraceEvent =>
+        ({ type, name: "App reset", actionIndex, timestamp: 1_700_000_000_000 + actionIndex * 100 })
       const reset = (actionIndex: number, action: string, deviceId: string) =>
         actionEvent({ actionIndex, action, category: "device", deviceId })
       const captured = { screenshots: { before: true }, hierarchies: { before: true } }
       await viewer.open({
         metadata: { ...PAIR.metadata, actionCount: 6 },
         events: [
+          boundary("group-start", 0),
           reset(0, "restoreAppState", "alice"),
           reset(1, "restoreAppState", "bob"),
           reset(2, "restartApp", "alice"),
           reset(3, "restartApp", "bob"),
+          boundary("group-end", 4),
           actionEvent({ actionIndex: 4, action: "tap", deviceId: "alice", ...captured }),
           actionEvent({ actionIndex: 5, action: "tap", deviceId: "bob", ...captured }),
         ],

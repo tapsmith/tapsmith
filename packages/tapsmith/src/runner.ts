@@ -31,7 +31,7 @@ import { resolveVideoConfig } from './video/types.js';
 import { recordOutputFile } from './output-ledger.js';
 import { appendEventsToTrace, hookActionIndexOffset, packageTrace } from './trace/trace-packager.js';
 import { TraceCollector, extractSourceLocation, screenshotFileName, setActiveTraceCollector, withActiveTraceCollector } from './trace/trace-collector.js';
-import type { AnyTraceEvent, SourceLocation } from './trace/types.js';
+import type { AnyTraceEvent, GroupTraceEvent, SourceLocation } from './trace/types.js';
 import { getSimulatorScreenScale } from './ios-simulator.js';
 import type { NetworkCaptureRoute, NetworkEntry, TraceDeviceInfo } from './trace/types.js';
 import { STOPPED_BY_USER, TestAbortedError, isAbortError } from './abort.js';
@@ -2396,11 +2396,15 @@ function replayBeforeAllEvents(
   events: readonly AnyTraceEvent[],
   screenshotDir: string | null,
   hierarchies: Map<number, { before?: string; after?: string }>,
-  stream: boolean,
+  announced: boolean,
 ): void {
-  const cb = stream ? testCollector.getEventCallback() : undefined;
+  // The test the setup was recorded for already received it live.
+  const cb = announced ? undefined : testCollector.getEventCallback();
+  // Any other test runs after that one, on the state it left.
+  const end = announced ? -1 : events.map((e) => e.type).lastIndexOf('group-end');
 
-  for (const event of events) {
+  for (const [i, recorded] of events.entries()) {
+    const event: AnyTraceEvent = i === end ? { ...recorded, otherTestsFollow: true } as GroupTraceEvent : recorded;
     if ((event.type === 'action' || event.type === 'assertion') && screenshotDir) {
       const beforePath = path.join(screenshotDir, screenshotFileName(event.actionIndex, 'before'));
       const afterPath = path.join(screenshotDir, screenshotFileName(event.actionIndex, 'after'));
@@ -2771,7 +2775,7 @@ async function runSuiteContext(
       for (const rec of freshStartAtEntry ? [] : inherited.view.recs) {
         replayBeforeAllEvents(
           beforeAllCollector, rec.events, rec.screenshotDir, rec.hierarchies,
-          beforeAllFirstFullName !== rec.announced,
+          beforeAllFirstFullName === rec.announced,
         );
       }
     }
@@ -3465,7 +3469,7 @@ async function runSuiteContext(
             for (const rec of setupRecs) {
               replayBeforeAllEvents(
                 traceCollector, rec.events, rec.screenshotDir, rec.hierarchies,
-                fullName !== rec.announced,
+                fullName === rec.announced,
               );
             }
           }

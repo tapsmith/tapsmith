@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   actingDevice,
-  appResets,
+  frameBoundaries,
   archiveFrames,
   deviceNamesFor,
   frameIndexForDevice,
@@ -45,7 +45,7 @@ const devices: DeviceGroupView['devices'] = [
 /** The group view of a packaged trace. */
 function archive(trace: Pick<Parameters<typeof archiveFrames>[0], 'events' | 'actionCount' | 'terminalCaptures' | 'screenshots'> & { hierarchies?: Map<string, string> }): DeviceGroupView {
   const hierarchies = trace.hierarchies ?? new Map<string, string>();
-  return { devices, hierarchies, frames: archiveFrames({ devices, ...trace, hierarchies }), resets: [] };
+  return { devices, hierarchies, frames: archiveFrames({ devices, ...trace, hierarchies }), boundaries: [] };
 }
 
 const group = archive({
@@ -144,7 +144,7 @@ describe('device-frames', () => {
     const view = (events: AnyTraceEvent[], actionCount: number, frames: number[]): DeviceGroupView => {
       const rows = events.filter((e) => e.type === 'action' || e.type === 'assertion');
       const hierarchies = new Map(frames.map((i) => [`hierarchy/action-${String(i).padStart(3, '0')}-before.xml`, `<tree-${i}/>`]));
-      return { ...archive({ events: rows, actionCount, screenshots: shotsAt(...frames), hierarchies }), resets: appResets({ devices }, events) };
+      return { ...archive({ events: rows, actionCount, screenshots: shotsAt(...frames), hierarchies }), boundaries: frameBoundaries({ devices }, events) };
     };
 
     it('opens a reset step, and an idle device beside another, on the relaunched app', () => {
@@ -174,6 +174,26 @@ describe('device-frames', () => {
       expect(frameIndexForDevice(trace, 'bob', 7, 'after')).toBe(9);
     });
 
+    // Its capture failed, so the row looks like one of the runner's.
+    it.each(['restartApp', 'restoreAppState'])("does not show the app after a test's own %s as what was there before it", (name) => {
+      const own: ActionTraceEvent = { ...action(5, 'alice'), action: name, hasScreenshotBefore: false, hasHierarchyBefore: false };
+      const trace = view([...reset(0, ...both, ...both), action(4, 'alice'), own, action(6, 'alice'), action(7, 'bob')], 8, [4, 6, 7, 8, 9]);
+      expect(frameIndexForDevice(trace, 'alice', 5, 'before')).toBe(4);
+      expect(frameIndexForDevice(trace, 'alice', 5, 'after')).toBe(6);
+    });
+
+    // The setup of a file, replayed into the trace of its second test.
+    it('never takes a frame of a test for the state its replayed setup left', () => {
+      const replayed = reset(0, ...both, ...both);
+      replayed[replayed.length - 1] = { ...replayed[replayed.length - 1], otherTestsFollow: true } as AnyTraceEvent;
+      const trace = view([...replayed, action(4, 'alice'), action(5, 'bob')], 6, [4, 5, 6, 7]);
+      for (const device of ['alice', 'bob']) {
+        for (const index of [0, 1, 2, 3]) expect(frameIndexForDevice(trace, device, index, 'after')).toBeUndefined();
+      }
+      expect(resolveGroupHierarchy(trace, action(3, 'bob'), 'after')).toBeUndefined();
+      expect(frameIndexForDevice(trace, 'bob', 4, 'before')).toBe(5);
+    });
+
     // A group also opens under `appReset: 'none'`, when a log line or an
     // answered system dialog lands in it.
     it('counts only the devices with a reset step in the group', () => {
@@ -185,8 +205,8 @@ describe('device-frames', () => {
         // A test's own reset is no boundary: it captures.
         { ...action(3, 'bob'), action: 'resetApp' },
       ];
-      expect(appResets({ devices }, events)).toEqual([]);
-      expect(appResets({ devices }, reset(4, { action: 'restoreAppState', deviceId: 'bob' }, { action: 'restartApp', deviceId: 'bob' })))
+      expect(frameBoundaries({ devices }, events)).toEqual([]);
+      expect(frameBoundaries({ devices }, reset(4, { action: 'restoreAppState', deviceId: 'bob' }, { action: 'restartApp', deviceId: 'bob' })))
         .toEqual([{ actionIndex: 4, deviceId: 'bob' }]);
     });
 
@@ -221,7 +241,7 @@ describe('device-frames', () => {
   it('keeps every device on its latest frame while a running step has none, and says the tree is older', () => {
     const waiting: DeviceGroupView = {
       devices,
-      resets: [],
+      boundaries: [],
       frames: [{ actionIndex: 0, deviceId: 'alice' }, { actionIndex: 1, deviceId: 'bob' }],
       hierarchies: new Map([['hierarchy/action-000-before.xml', '<alice-0/>'], ['hierarchy/action-001-before.xml', '<bob-1/>']]),
     };
@@ -238,7 +258,7 @@ describe('device-frames', () => {
   it('never takes a terminal frame older than the step for what came after it', () => {
     const hook: DeviceGroupView = {
       devices,
-      resets: [],
+      boundaries: [],
       frames: [
         { actionIndex: 4, deviceId: 'alice' }, { actionIndex: 5, deviceId: 'alice' },
         { actionIndex: 6, deviceId: 'bob' }, { actionIndex: 7, deviceId: 'alice' },
@@ -252,7 +272,7 @@ describe('device-frames', () => {
   });
 
   it('has no frame for a device that captured nothing', () => {
-    const none: DeviceGroupView = { devices, resets: [], frames: [{ actionIndex: 0, deviceId: 'alice' }], hierarchies: new Map() };
+    const none: DeviceGroupView = { devices, boundaries: [], frames: [{ actionIndex: 0, deviceId: 'alice' }], hierarchies: new Map() };
     expect(frameIndexForDevice(none, 'bob', 0, 'before')).toBeUndefined();
     expect(resolveGroupHierarchy({ ...none, activeDevice: 'bob' }, action(0, 'alice'), 'before')).toBeUndefined();
   });

@@ -5,7 +5,7 @@
 import type { Page } from "@playwright/test"
 import { test, expect } from "../fixtures.js"
 import { screenFrame } from "../messages/frames.js"
-import { action, actionCompleted, actionStarted } from "../messages/trace.js"
+import { action, actionCompleted, actionStarted, group } from "../messages/trace.js"
 import { GESTURES_FILE, idleSeed, singleFileTree } from "../messages/scenarios.js"
 import { projectNode } from "../messages/tree.js"
 import type { ServerMessage } from "../../protocol.js"
@@ -195,8 +195,10 @@ test.describe("Device groups", () => {
     ui.send({ type: "run-start", fileCount: 1 })
     ui.send({ type: "test-start", fullName: pairTest, filePath: GESTURES_FILE, workerId: 0, deviceCount: 2 })
     ui.send(
+      group({ testFullName: pairTest, type: "group-start", name: "App reset", actionIndex: 0 }),
       ...action({ testFullName: pairTest, actionIndex: 0, action: "restoreAppState", deviceId: "alice" }),
       ...action({ testFullName: pairTest, actionIndex: 1, action: "restoreAppState", deviceId: "bob" }),
+      group({ testFullName: pairTest, type: "group-end", name: "App reset", actionIndex: 2 }),
     )
     await explorer.expandAll()
     await explorer.clickNode("long press registers long press")
