@@ -1,5 +1,7 @@
 //! Android device work: ADB on the host plus the UIAutomator2 agent.
 
+use std::path::Path;
+
 use super::device_backend::{
     ActionResult, AgentLaunched, CaptureRoute, CaptureStop, DeviceBackend, PermissionChange,
 };
@@ -53,6 +55,24 @@ async fn run_as_refusal(serial: &str, pkg: &str, op: &str) -> Option<String> {
     Some(android_app_state::run_as_refusal_message(
         op, pkg, serial, &refusal, kind,
     ))
+}
+
+/// The answer to a save or restore whose path can't be used. It carries no
+/// screenshot: the fault is on the host, and the device has not been used yet.
+fn refused_before_device_use(
+    request_id: String,
+    error_type: &str,
+    error_message: String,
+) -> Response<proto::ActionResponse> {
+    Response::new(proto::ActionResponse {
+        request_id,
+        success: false,
+        error_type: error_type.to_string(),
+        error_message,
+        screenshot: Vec::new(),
+        app_launched_fresh: false,
+        warning: String::new(),
+    })
 }
 
 pub(super) struct AndroidBackend<'a> {
@@ -737,6 +757,22 @@ impl DeviceBackend for AndroidBackend<'_> {
         // device, even when this call is cancelled.
         let mut staged = adb::DeviceFileGuard::new(serial.clone());
 
+        // 0. `adb pull` would put the archive inside a directory
+        let is_dir = tokio::fs::metadata(local_path)
+            .await
+            .is_ok_and(|meta| meta.is_dir());
+        if is_dir {
+            return Ok(refused_before_device_use(
+                request_id,
+                "APP_STATE_SAVE_FAILED",
+                format!(
+                    "saveAppState needs the path of a file to write, but {local_path} is a \
+                     directory. Use a path such as {}",
+                    Path::new(local_path).join("app-state.tar.gz").display()
+                ),
+            ));
+        }
+
         // 1. Force-stop the app to avoid data corruption
         if let Err(e) = adb::shell(&serial, &format!("am force-stop {pkg}")).await {
             warn!(%pkg, "Failed to force-stop app before save: {e}");
@@ -825,21 +861,35 @@ impl DeviceBackend for AndroidBackend<'_> {
                 .await);
         }
 
-        // 4. Pull archive to host
-        if let Some(parent) = std::path::Path::new(local_path).parent() {
+        // 4. Pull the archive to a file of this save's own beside `local_path`,
+        // which keeps what it holds until the new archive is known to be
+        // whole. Dropping `pulled` deletes that file, also on cancellation.
+        let pulled_path = Path::new(local_path)
+            .with_file_name(format!(".tapsmith-app-state-{}.tar.gz", Uuid::new_v4()))
+            .to_string_lossy()
+            .into_owned();
+        if let Some(parent) = Path::new(local_path).parent() {
             let _ = tokio::fs::create_dir_all(parent).await;
         }
-        if let Err(e) = adb::pull_file(&serial, &device_tmp, local_path).await {
-            staged.remove().await;
-            return Ok(self
-                .svc
-                .action_error(
-                    request_id,
-                    "APP_STATE_SAVE_FAILED",
-                    format!("Failed to pull app state archive: {e}"),
-                )
-                .await);
-        }
+        let pull = async {
+            let pulled = tempfile::TempPath::try_from_path(&pulled_path)?;
+            adb::pull_file(&serial, &device_tmp, &pulled_path).await?;
+            anyhow::Ok(pulled)
+        };
+        let pulled = match pull.await {
+            Ok(pulled) => pulled,
+            Err(e) => {
+                staged.remove().await;
+                return Ok(self
+                    .svc
+                    .action_error(
+                        request_id,
+                        "APP_STATE_SAVE_FAILED",
+                        format!("Failed to pull app state archive to {local_path}: {e}"),
+                    )
+                    .await);
+            }
+        };
         timer.phase("pull");
 
         // 5. Clean up temp file on device
@@ -847,11 +897,11 @@ impl DeviceBackend for AndroidBackend<'_> {
         timer.phase("cleanup");
 
         // 6. A tar that says it worked may still have been cut short
-        let checked = app_state_archive::check_saved_archive(local_path).await;
+        let checked = app_state_archive::check_saved_archive(&pulled_path).await;
         timer.phase("check_archive");
         if let Err(why) = checked {
             // No restore would take it.
-            let _ = tokio::fs::remove_file(local_path).await;
+            drop(pulled);
             return Ok(self
                 .svc
                 .action_error(
@@ -861,6 +911,18 @@ impl DeviceBackend for AndroidBackend<'_> {
                         "{serial} did not write the whole archive of {pkg}'s data ({why}). It \
                          may be out of space: check with `adb -s {serial} shell df /data`"
                     ),
+                )
+                .await);
+        }
+
+        // 7. Move it into place
+        if let Err(e) = pulled.persist(local_path) {
+            return Ok(self
+                .svc
+                .action_error(
+                    request_id,
+                    "APP_STATE_SAVE_FAILED",
+                    format!("Failed to write {local_path}: {}", e.error),
                 )
                 .await);
         }
@@ -895,17 +957,11 @@ impl DeviceBackend for AndroidBackend<'_> {
         let checked = app_state_archive::check_android_archive(local_path).await;
         timer.phase("check_archive");
         if let Err(message) = checked {
-            // No screenshot: the fault is in a file on the host, and the
-            // device has not been used yet.
-            return Ok(Response::new(proto::ActionResponse {
+            return Ok(refused_before_device_use(
                 request_id,
-                success: false,
-                error_type: "APP_STATE_RESTORE_FAILED".to_string(),
-                error_message: format!("{message}. The app's data was not changed."),
-                screenshot: Vec::new(),
-                app_launched_fresh: false,
-                warning: String::new(),
-            }));
+                "APP_STATE_RESTORE_FAILED",
+                format!("{message}. The app's data was not changed."),
+            ));
         }
 
         // 1. Force-stop the app
@@ -2847,9 +2903,20 @@ fi
 on_device() { printf '%s' "$1" | sed "s#/data/#$D/data/#g"; }
 case "$1" in
   push) cp "$2" "$(on_device "$3")" ;;
-  pull) [ -e "$D/pull_hangs" ] && exec sleep 20
-    if [ -e "$D/pull_cuts_short" ]; then head -c 40 "$(on_device "$2")" > "$3"
-    else cp "$(on_device "$2")" "$3"; fi ;;
+  pull) from="$(on_device "$2")"
+    if [ -e "$D/pull_hangs" ]; then
+      head -c 40 "$from" > "$3"; echo 'pull has begun' >> "$D/log"; exec sleep 20
+    elif [ -e "$D/pull_cuts_short" ]; then head -c 40 "$from" > "$3"
+    elif [ -e "$D/pulls_overlap" ]; then
+      # The first one ends while the second has written half its file.
+      if mkdir "$D/first_pull" 2>/dev/null; then
+        cp "$from" "$3"; touch "$D/first_done"
+        until [ -e "$D/second_begun" ]; do sleep 0.05; done
+      else
+        until [ -e "$D/first_done" ]; do sleep 0.05; done
+        head -c 40 "$from" > "$3"; touch "$D/second_begun"; sleep 1; cp "$from" "$3"
+      fi
+    else cp "$from" "$3"; fi ;;
   shell) exec /bin/sh -c "$(on_device "$2")" ;;
   *) exit 1 ;;
 esac
@@ -2952,6 +3019,21 @@ esac
                     name.to_string_lossy().starts_with("tapsmith-app-state-")
                 })
                 .count()
+        }
+
+        /// The path to save to, in a directory that holds nothing else.
+        fn save_path(&self) -> std::path::PathBuf {
+            let dir = self.dir.join("out");
+            std::fs::create_dir_all(&dir).unwrap();
+            dir.join("saved.tar.gz")
+        }
+
+        /// The names in the directory of [`Self::save_path`].
+        fn saved_files(&self) -> Vec<String> {
+            std::fs::read_dir(self.dir.join("out"))
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .collect()
         }
 
         /// Make every adb command that contains `text` fail from now on.
@@ -3162,16 +3244,81 @@ esac
                 continue;
             };
             std::fs::write(device.dir.join("pull_cuts_short"), "").unwrap();
-            let path = device.dir.join("saved.tar.gz");
+            let path = device.save_path();
             let response = device.save(&path.to_string_lossy()).await;
             assert!(!response.success);
             assert_eq!(response.error_type, "APP_STATE_SAVE_FAILED");
             let message = response.error_message;
             assert!(message.contains("may be out of space"), "{message}");
-            assert!(!path.exists(), "a file no restore takes was left");
+            // No restore would take the file.
+            assert!(device.saved_files().is_empty());
             assert_eq!(device.leftovers(), 0);
             return;
         }
+    }
+
+    #[tokio::test]
+    async fn a_failed_save_keeps_the_archive_saved_before() {
+        let test = "a_failed_save_keeps_the_archive_saved_before";
+        let Some(device) = FakeDevice::enter(test, true) else {
+            return;
+        };
+        let path = device.save_path();
+        std::fs::write(&path, "earlier").unwrap();
+        std::fs::write(device.dir.join("pull_cuts_short"), "").unwrap();
+        let cut_short = device.save(&path.to_string_lossy()).await;
+        device.fail_on("pull");
+        let not_pulled = device.save(&path.to_string_lossy()).await;
+        for response in [cut_short, not_pulled] {
+            assert!(!response.success);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), "earlier");
+            assert_eq!(device.saved_files(), ["saved.tar.gz"]);
+        }
+
+        for step in ["fail_on", "pull_cuts_short"] {
+            std::fs::remove_file(device.dir.join(step)).unwrap();
+        }
+        let response = device.save(&path.to_string_lossy()).await;
+        assert!(response.success, "{}", response.error_message);
+        assert_ne!(std::fs::read(&path).unwrap(), b"earlier");
+        assert_eq!(device.saved_files(), ["saved.tar.gz"]);
+    }
+
+    #[tokio::test]
+    async fn a_save_to_a_directory_is_refused_before_the_device_is_used() {
+        let test = "a_save_to_a_directory_is_refused_before_the_device_is_used";
+        let Some(device) = FakeDevice::enter(test, true) else {
+            return;
+        };
+        let dir = device.save_path().parent().unwrap().to_path_buf();
+        let path = dir.to_string_lossy();
+        let response = device.save(&path).await;
+        assert!(!response.success);
+        assert_eq!(response.error_type, "APP_STATE_SAVE_FAILED");
+        let message = response.error_message;
+        assert!(
+            message.contains(&format!("{path} is a directory")),
+            "{message}"
+        );
+        assert_eq!(device.log(), "");
+        assert!(device.saved_files().is_empty());
+    }
+
+    #[tokio::test]
+    async fn two_saves_to_one_path_at_once_both_work() {
+        let test = "two_saves_to_one_path_at_once_both_work";
+        let Some(device) = FakeDevice::enter(test, true) else {
+            return;
+        };
+        std::fs::write(device.dir.join("pulls_overlap"), "").unwrap();
+        let path = device.save_path().to_string_lossy().into_owned();
+        let (one, other) = tokio::join!(device.save(&path), device.save(&path));
+        for response in [one, other] {
+            assert!(response.success, "{}", response.error_message);
+        }
+        assert_eq!(device.saved_files(), ["saved.tar.gz"]);
+        let response = device.restore(&path).await;
+        assert!(response.success, "{}", response.error_message);
     }
 
     #[tokio::test]
@@ -3234,15 +3381,15 @@ esac
     }
 
     #[tokio::test]
-    async fn a_cancelled_save_or_restore_leaves_no_archive_on_the_device() {
-        let test = "a_cancelled_save_or_restore_leaves_no_archive_on_the_device";
+    async fn a_cancelled_save_or_restore_leaves_no_archive() {
+        let test = "a_cancelled_save_or_restore_leaves_no_archive";
         let Some(device) = FakeDevice::enter(test, true) else {
             return;
         };
         for hang in ["pull_hangs", "restorecon_hangs"] {
             std::fs::write(device.dir.join(hang), "").unwrap();
         }
-        let saved = device.dir.join("saved.tar.gz");
+        let saved = device.save_path().to_string_lossy().into_owned();
         let gone = || async {
             for _ in 0..500 {
                 if device.leftovers() == 0 {
@@ -3252,7 +3399,9 @@ esac
             }
             panic!("the archive is still on the device");
         };
-        cancel_at(&device, "pull", device.save(&saved.to_string_lossy())).await;
+        let save = device.save(&saved);
+        cancel_at(&device, "pull has begun", save).await;
+        assert!(device.saved_files().is_empty());
         gone().await;
         let archive = device.archive();
         cancel_at(&device, "shell restorecon", device.restore(&archive)).await;
