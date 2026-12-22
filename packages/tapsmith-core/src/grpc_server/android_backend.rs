@@ -2822,11 +2822,12 @@ mod tests {
 D="$TAPSMITH_TEST_FAKE_DEVICE"
 [ "$1" = -s ] && shift 2
 echo "$*" >> "$D/log"
+if [ -e "$D/fail_on" ]; then
+  case "$*" in *"$(cat "$D/fail_on")"*) echo 'No space left on device' >&2; exit 1 ;; esac
+fi
 on_device() { printf '%s' "$1" | sed "s#/data/#$D/data/#g"; }
 case "$1" in
-  push)
-    [ -e "$D/push_fails" ] && { echo 'adb: error: failed to copy: No space left on device' >&2; exit 1; }
-    cp "$2" "$(on_device "$3")" ;;
+  push) cp "$2" "$(on_device "$3")" ;;
   pull) [ -e "$D/pull_hangs" ] && exec sleep 20
     cp "$(on_device "$2")" "$3" ;;
   shell) exec /bin/sh -c "$(on_device "$2")" ;;
@@ -2859,7 +2860,7 @@ esac
                 "echo 'uid=2000(shell)'"
             };
             let pm = format!(
-                "[ \"$1\" = list ] && printf 'package:{PKG}.debug uid:10999\\npackage:{PKG} uid:{APP_UID}\\n'"
+                "[ -e \"${FAKE_DEVICE}/not_installed\" ] || printf 'package:{PKG}.debug uid:10999\\npackage:{PKG} uid:{APP_UID}\\n'"
             );
             for (name, body) in [
                 ("adb", FAKE_ADB.trim_start_matches("#!/bin/sh\n")),
@@ -2921,10 +2922,21 @@ esac
             std::fs::read_to_string(self.dir.join("log")).unwrap_or_default()
         }
 
+        /// How many staged archives the device has. Other temporary files are
+        /// removed in the background, so counting those would be a race.
         fn leftovers(&self) -> usize {
             std::fs::read_dir(self.dir.join("data/local/tmp"))
                 .unwrap()
+                .filter(|entry| {
+                    let name = entry.as_ref().unwrap().file_name();
+                    name.to_string_lossy().starts_with("tapsmith-app-state-")
+                })
                 .count()
+        }
+
+        /// Make every adb command that contains `text` fail from now on.
+        fn fail_on(&self, text: &str) {
+            std::fs::write(self.dir.join("fail_on"), text).unwrap();
         }
 
         /// A saved archive whose every entry, the data dir's own (`./`)
@@ -3064,7 +3076,7 @@ esac
         // No screenshot either: the archive is read before the device is used.
         assert_eq!(device.log(), "");
 
-        std::fs::write(device.dir.join("push_fails"), "").unwrap();
+        device.fail_on("push");
         let response = device.restore(&archive).await;
         assert!(!response.success);
         assert!(
@@ -3082,6 +3094,43 @@ esac
     async fn a_failed_root_restore_changes_nothing() {
         if let Some(device) = FakeDevice::enter("a_failed_root_restore_changes_nothing", true) {
             assert_failed_restores_change_nothing(&device).await;
+
+            device.fail_on("pm list packages");
+            let lookup_failed = device.restore(&device.archive()).await;
+            std::fs::remove_file(device.dir.join("fail_on")).unwrap();
+            std::fs::write(device.dir.join("not_installed"), "").unwrap();
+            let not_installed = device.restore(&device.archive()).await;
+            for (response, why) in [
+                (lookup_failed, "No space left on device"),
+                (not_installed, "it is not installed on emulator-5554"),
+            ] {
+                assert!(!response.success);
+                let message = response.error_message;
+                assert!(message.contains(why), "{message}");
+            }
+            assert_eq!(
+                device.read_app_file("shared_prefs/live.xml").as_deref(),
+                Some("live")
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_save_reports_the_error_of_its_only_attempt() {
+        for root in [true, false] {
+            let test = "a_failed_save_reports_the_error_of_its_only_attempt";
+            let Some(device) = FakeDevice::enter(test, root) else {
+                continue;
+            };
+            device.fail_on("tar czf");
+            let path = device.dir.join("saved.tar.gz");
+            let response = device.save(&path.to_string_lossy()).await;
+            assert!(!response.success);
+            let message = response.error_message;
+            assert!(message.contains("No space left on device"), "{message}");
+            assert_eq!(device.log().matches("tar czf").count(), 1);
+            assert!(!path.exists());
+            return;
         }
     }
 
