@@ -439,8 +439,7 @@ export class TraceCollector {
    * nothing, but the index its capture reserved is still spent: leave it
    * behind `_actionIndex` and `actionCount` falls short of the next
    * reservation, so the terminal screenshots the runner reserves afterwards
-   * land past where the viewer looks for them (`actionCount + ordinal`) and
-   * the afterAll amendment offset can collide with them.
+   * leave a gap after the last step.
    */
   private _dropFencedReservation(reserved: number | undefined): void {
     if (reserved !== undefined) this._actionIndex = Math.max(this._actionIndex, reserved + 1);

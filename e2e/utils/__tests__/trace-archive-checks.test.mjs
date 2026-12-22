@@ -379,7 +379,7 @@ function appendHookStep(p) {
 }
 
 test("tolerates the one-slot gap an afterAll amendment leaves", () => {
-  // `appendEventsToTrace` appends hook events at `readTraceActionCount() + 1`,
+  // `appendEventsToTrace` appends hook events at `hookActionIndexOffset()`,
   // stepping over the terminal-capture slot — so a correct archive for a file
   // with an afterAll hook has a hole at the old actionCount, the terminal
   // capture sitting in it, and actionCount one past the appended events.
