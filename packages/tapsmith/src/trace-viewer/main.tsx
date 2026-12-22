@@ -33,8 +33,8 @@ import { parseHierarchyXml } from "./components/hierarchy-utils.js";
 import { resolveActionHierarchy } from "../ui-mode/hooks/use-trace-data.js";
 import {
   actingDevice,
-  hierarchyForDisplayedFrame,
   nextFrameIndexForDevice,
+  resolveGroupHierarchy,
   type DeviceGroupView,
   isMultiDevice,
   laneStripMinHeight,
@@ -542,10 +542,7 @@ function App() {
   // actions that capture none (network family). PILOT-302.
   const currentHierarchy = useMemo(() => {
     if (!trace || !selectedEvent) return undefined;
-    const paneXml = group && hierarchyForDisplayedFrame(group, selectedEvent, screenshotVariant);
-    if (paneXml) return { xml: paneXml };
-    // A non-acting pane is bound to its own device's frame, never the step's.
-    if (group?.activeDevice && group.activeDevice !== actingDevice(group, selectedEvent)) return undefined;
+    if (group) return resolveGroupHierarchy(group, trace.screenshots, selectedEvent, screenshotVariant);
     return resolveActionHierarchy(trace.hierarchies, trace.screenshots, selectedEvent.actionIndex, screenshotVariant);
   }, [trace, selectedEvent, screenshotVariant, group]);
 

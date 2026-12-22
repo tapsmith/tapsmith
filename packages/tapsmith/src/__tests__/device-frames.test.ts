@@ -4,9 +4,9 @@ import {
   deviceNamesFor,
   frameIndexForDevice,
   hierarchyForDeviceFrame,
-  hierarchyForDisplayedFrame,
   isMultiDevice,
   nextFrameIndexForDevice,
+  resolveGroupHierarchy,
   screenshotForFrame,
   terminalFrameIndex,
   type DeviceGroupView,
@@ -128,11 +128,16 @@ describe('device-frames', () => {
       actionEvents: [reset, action(2, 'alice'), tap],
       hierarchies: new Map([['hierarchy/action-002-before.xml', '<alice-2/>'], ['hierarchy/action-003-before.xml', '<bob-3/>']]),
     };
+    const shots = new Map([2, 3].map((i) => [`screenshots/action-00${i}-before.png`, `blob:${i}`]));
     // Alice's capture comes first, but bob's pane shows his own next frame.
-    expect(hierarchyForDisplayedFrame(view, reset, 'after')).toBe('<bob-3/>');
-    expect(hierarchyForDisplayedFrame({ ...view, activeDevice: 'alice' }, tap, 'before')).toBe('<alice-2/>');
-    expect(hierarchyForDisplayedFrame(view, tap, 'before')).toBeUndefined();
-    expect(hierarchyForDisplayedFrame(view, action(4, 'bob'), 'before')).toBeUndefined();
+    expect(resolveGroupHierarchy(view, shots, reset, 'after')).toEqual({ xml: '<bob-3/>' });
+    expect(resolveGroupHierarchy({ ...view, activeDevice: 'alice' }, shots, tap, 'before')).toEqual({ xml: '<alice-2/>' });
+    expect(resolveGroupHierarchy(view, shots, tap, 'before')).toEqual({ xml: '<bob-3/>' });
+    // Still running, before any capture: borrowed, as in a single-device trace.
+    expect(resolveGroupHierarchy(view, shots, action(4, 'bob'), 'before')).toEqual({ xml: '<bob-3/>', borrowedFromStep: 3 });
+    // The displayed frame lost its tree: nothing to pick from, not alice's.
+    const lost: DeviceGroupView = { ...view, hierarchies: new Map([['hierarchy/action-002-before.xml', '<alice-2/>']]) };
+    expect(resolveGroupHierarchy(lost, shots, reset, 'after')).toBeUndefined();
   });
 
   it('resolves screenshots and hierarchies for a frame, preferring before-captures', () => {

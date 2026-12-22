@@ -9,6 +9,7 @@
  */
 
 import type { ActionTraceEvent, AssertionTraceEvent, TraceDeviceInfo } from '../../trace/types.js';
+import { resolveActionHierarchy, type ResolvedHierarchy } from '../../ui-mode/hooks/use-trace-data.js';
 
 /** The group a multi-device trace was recorded on, as the viewer sees it. */
 export interface DeviceGroupView {
@@ -107,8 +108,8 @@ export function terminalFrameIndex(group: Pick<DeviceGroupView, 'devices' | 'act
 
 /**
  * Whether an event has a frame to show. Only one that says it captured nothing
- * (an app reset, a network call) does not: older traces leave the flags off
- * their assertions.
+ * (an app reset, a network call) does not. Value assertions and older traces
+ * leave the flags off and count as one.
  */
 function hasFrame(event: ActionTraceEvent | AssertionTraceEvent): boolean {
   return event.hasScreenshotBefore !== false
@@ -190,21 +191,29 @@ export function hierarchyForDeviceFrame(
 }
 
 /**
- * The tree the locator playground hit-tests, where it is the one captured with
- * the frame the selected pane displays: on a device other than the acting one,
- * and on a completed step that captured nothing, whose pane shows its device's
- * next frame. Undefined when that frame has none, and for every other step, which
- * resolves as in a single-device trace.
+ * The tree the locator playground hit-tests in a multi-device trace. It is the
+ * one captured with the frame the selected pane displays on a device other than
+ * the acting one, and on a completed step that captured nothing, whose pane
+ * shows its device's next frame. Every other step resolves as in a
+ * single-device trace.
  */
-export function hierarchyForDisplayedFrame(
+export function resolveGroupHierarchy(
   group: DeviceGroupView,
+  screenshots: Map<string, string>,
   event: ActionTraceEvent | AssertionTraceEvent,
   variant: FrameVariant,
-): string | undefined {
+): ResolvedHierarchy | undefined {
   const acting = actingDevice(group, event);
   const device = group.activeDevice ?? acting;
-  if (device === acting && (hasFrame(event) || !group.actionEvents.includes(event))) return undefined;
-  return hierarchyForDeviceFrame(group, frameIndexForDevice(group, device, event.actionIndex, variant));
+  const frameIndex = frameIndexForDevice(group, device, event.actionIndex, variant);
+  const xml = hierarchyForDeviceFrame(group, frameIndex);
+  // A displayed frame without a tree has nothing to pick from: the next step's
+  // tree may be the other device's.
+  const boundToPane = device !== acting
+    || (!hasFrame(event) && group.actionEvents.includes(event)
+      && (xml !== undefined || screenshotForFrame(screenshots, frameIndex) !== undefined));
+  if (boundToPane) return xml ? { xml } : undefined;
+  return resolveActionHierarchy(group.hierarchies, screenshots, event.actionIndex, variant);
 }
 
 /** Device names present in a trace's network entries, in group order first. */
