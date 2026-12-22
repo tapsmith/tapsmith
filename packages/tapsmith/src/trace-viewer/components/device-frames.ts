@@ -100,9 +100,19 @@ export function terminalFrameIndex(group: Pick<DeviceGroupView, 'devices' | 'act
   return group.actionCount + Math.max(0, deviceOrdinal(group, deviceName));
 }
 
-/** Events of one device, in display order. Untagged events count as the primary's. */
-function eventsOf(group: DeviceGroupView, deviceName: string): (ActionTraceEvent | AssertionTraceEvent)[] {
-  return group.actionEvents.filter((e) => actingDevice(group, e) === deviceName);
+/**
+ * Whether an event has a frame to show. Only one that says it captured nothing
+ * (an app reset, a network call) does not: older traces leave the flags off
+ * their assertions.
+ */
+function hasFrame(event: ActionTraceEvent | AssertionTraceEvent): boolean {
+  return event.hasScreenshotBefore !== false
+    || !!(event.hasScreenshotAfter || event.hasHierarchyBefore || event.hasHierarchyAfter);
+}
+
+/** One device's events that captured a frame, in display order. Untagged events count as the primary's. */
+function capturesOf(group: DeviceGroupView, deviceName: string): (ActionTraceEvent | AssertionTraceEvent)[] {
+  return group.actionEvents.filter((e) => actingDevice(group, e) === deviceName && hasFrame(e));
 }
 
 /**
@@ -111,7 +121,7 @@ function eventsOf(group: DeviceGroupView, deviceName: string): (ActionTraceEvent
  * or its terminal screenshot when nothing followed.
  */
 export function nextFrameIndexForDevice(group: DeviceGroupView, deviceName: string, selectedIndex: number): number {
-  const next = eventsOf(group, deviceName).find((e) => e.actionIndex > selectedIndex);
+  const next = capturesOf(group, deviceName).find((e) => e.actionIndex > selectedIndex);
   return next ? next.actionIndex : terminalFrameIndex(group, deviceName);
 }
 
@@ -136,7 +146,7 @@ export function frameIndexForDevice(
   const isActing = selected ? actingDevice(group, selected) === deviceName : false;
   if (variant === 'after') return nextFrameIndexForDevice(group, deviceName, selectedIndex);
   if (isActing) return selectedIndex;
-  const own = eventsOf(group, deviceName);
+  const own = capturesOf(group, deviceName);
   let latest: number | undefined;
   for (const e of own) {
     if (e.actionIndex <= selectedIndex) latest = e.actionIndex;

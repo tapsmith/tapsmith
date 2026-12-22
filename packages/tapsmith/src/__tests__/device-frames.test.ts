@@ -77,6 +77,31 @@ describe('device-frames', () => {
     expect(frameIndexForDevice(group, 'alice', 3, 'after')).toBe(4);
   });
 
+  // The runner resets every device of the group at once and captures none of
+  // those steps (PILOT-1677), so a device that acts late has only uncaptured
+  // rows before its first real frame.
+  it('passes over steps that captured nothing when looking for a frame', () => {
+    const uncaptured = (index: number, deviceId: string): ActionTraceEvent =>
+      ({ ...action(index, deviceId), hasScreenshotBefore: false, hasHierarchyBefore: false });
+    const restored: DeviceGroupView = {
+      ...group,
+      actionEvents: [
+        uncaptured(0, 'alice'), uncaptured(1, 'bob'), uncaptured(2, 'alice'), uncaptured(3, 'bob'),
+        action(4, 'alice'), action(5, 'alice'), action(6, 'bob'), uncaptured(7, 'bob'), action(8, 'alice'),
+      ],
+      actionCount: 9,
+    };
+    // Bob beside alice's first steps: no capture yet, so his next one.
+    expect(frameIndexForDevice(restored, 'bob', 4, 'before')).toBe(6);
+    // The restore's own steps lead to each device's first real frame.
+    expect(nextFrameIndexForDevice(restored, 'alice', 0)).toBe(4);
+    expect(frameIndexForDevice(restored, 'bob', 0, 'after')).toBe(6);
+    // An uncaptured step after a captured one does not hide it.
+    expect(frameIndexForDevice(restored, 'bob', 8, 'before')).toBe(6);
+    // Nothing captured past it: the terminal frame.
+    expect(nextFrameIndexForDevice(restored, 'bob', 6)).toBe(10);
+  });
+
   it('resolves screenshots and hierarchies for a frame, preferring before-captures', () => {
     const shots = new Map([
       ['screenshots/action-001-before.png', 'blob:one'],
