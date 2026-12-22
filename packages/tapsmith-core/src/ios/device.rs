@@ -2838,47 +2838,76 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[tokio::test]
-    async fn any_difference_in_the_items_swaps_the_keychain() {
-        for (why, sql) in [
+    async fn any_difference_in_the_items_is_found() {
+        // Compared directly: a swap per case would run simctl each time.
+        for (why, sql, expected) in [
             (
                 "item added",
                 "insert into genp values(3, 12.5, x'09', x'ff', 'TEAM.dev.tapsmith.testapp', 0)",
+                "genp=1",
             ),
             (
                 "same key, new value",
                 "update genp set data = x'bb00cd' where rowid = 2",
+                "genp=2",
             ),
             (
                 "item rewritten at a later time",
                 "update genp set mdat = 11.6 where rowid = 2",
+                "genp=2",
             ),
-            ("item deleted", "delete from genp where rowid = 2"),
+            ("item deleted", "delete from genp where rowid = 2", "genp=1"),
             (
                 "item deleted and stored again",
                 "delete from cert; insert into cert values(2, x'05', x'ee', 'TEAM.dev.tapsmith.testapp')",
+                "cert=2",
             ),
-            ("tombstone", "update genp set tomb = 1 where rowid = 2"),
-            ("internet password", "update inet set data = x'01'"),
-            ("key", "delete from keys"),
-            ("certificate", "update cert set data = null"),
+            (
+                "tombstone",
+                "update genp set tomb = 1 where rowid = 2",
+                "genp=2",
+            ),
+            ("internet password", "update inet set data = x'01'", "inet=2"),
+            ("key", "delete from keys", "keys=1"),
+            ("certificate", "update cert set data = null", "cert=2"),
             (
                 "system item",
                 "insert into genp values(3, 12.5, x'09', x'ff', 'com.apple.cfnetwork', 0)",
+                "genp=1",
             ),
-            ("class key", "update metadatakeys set data = x'0a0c'"),
             (
-                "schema",
-                "alter table genp add column pcss integer; alter table keys add column pcss integer",
+                "class key",
+                "update metadatakeys set data = x'0a0c'",
+                "metadatakeys=2",
             ),
             (
                 "same columns, declared differently",
                 "drop table keys; create table keys(rowid integer primary key, klbl blob, data blob, agrp text); insert into keys values(1, x'04', x'dd', 'ichat')",
+                "schema=2",
             ),
         ] {
             let (live, archived) = live_and_archived_keychain().await;
             keychain_sql(live.path(), sql);
-            assert_swapped(live.path(), archived.path(), why).await;
+            assert_eq!(
+                keychain_differences(live.path(), archived.path())
+                    .await
+                    .unwrap(),
+                [expected],
+                "{why}"
+            );
+            assert!(
+                !keychain_unchanged(live.path(), archived.path()).await,
+                "{why}"
+            );
         }
+
+        // A table with another number of columns cannot be compared at all.
+        let (live, archived) = live_and_archived_keychain().await;
+        keychain_sql(live.path(), "alter table genp add column pcss integer");
+        assert!(keychain_differences(live.path(), archived.path())
+            .await
+            .is_err());
+        assert!(!keychain_unchanged(live.path(), archived.path()).await);
     }
 
     #[cfg(target_os = "macos")]
@@ -2906,6 +2935,12 @@ mod tests {
             std::io::BufRead::lines(std::io::BufReader::new(securityd.stdout.take().unwrap()));
         assert!(lines.any(|line| line.unwrap() == "done"));
         assert_eq!(std::fs::read(&db).unwrap(), before);
+        assert_eq!(
+            keychain_differences(live.path(), archived.path())
+                .await
+                .unwrap(),
+            ["genp=2"]
+        );
         assert_swapped(live.path(), archived.path(), "item in the WAL").await;
         drop(stdin);
         securityd.wait().unwrap();
