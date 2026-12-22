@@ -2090,6 +2090,7 @@ export class Device {
     collector._emitActionStarted({
       category: 'webview',
       action: 'connect',
+      deviceId: this._traceDeviceId,
       selector,
       sourceLocation,
       stack,
@@ -2107,6 +2108,7 @@ export class Device {
       collector.addActionEvent({
         category: 'webview',
         action: 'connect',
+        deviceId: this._traceDeviceId,
         selector,
         duration: Date.now() - start,
         success: false,
@@ -2131,6 +2133,7 @@ export class Device {
         collector.addActionEvent({
           category: 'webview',
           action: 'connect',
+          deviceId: this._traceDeviceId,
           selector,
           duration: Date.now() - start,
           success: false,
@@ -2155,6 +2158,7 @@ export class Device {
     collector.addActionEvent({
       category: 'webview',
       action: 'connect',
+      deviceId: this._traceDeviceId,
       selector,
       duration: Date.now() - start,
       success: true,
