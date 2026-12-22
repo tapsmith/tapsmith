@@ -2058,8 +2058,8 @@ async fn keychain_unchanged(live_dir: &std::path::Path, archived_dir: &std::path
 }
 
 /// How the live keychain differs from the archived one, as `<table>=<rows>`
-/// for each table with differing rows (`schema=<n>` for tables declared
-/// differently). Empty when they hold the same.
+/// for each table with differing or repeated rows (`schema=<n>` for tables
+/// declared differently). Empty when they hold the same.
 ///
 /// One sqlite3 process reads both databases, read-only and in one
 /// transaction. It is one more reader beside securityd: it sees what
@@ -2102,12 +2102,21 @@ fn read_only_sqlite_uri(path: &std::path::Path) -> Result<String> {
 
 /// SQL printing one `<name>|<count>` line for `schema` and then for each of
 /// [`KEYCHAIN_COMPARED_TABLES`]: how many rows only one of the two databases
-/// (`main` and the one at the URI `archived`) has.
+/// (`main` and the one at the URI `archived`) has, plus how many repeat another
+/// row of the same database. `except` compares sets, so it cannot tell how
+/// often a repeated row occurs: a table with any counts as differing.
 fn keychain_comparison_sql(archived: &str) -> String {
     let differing = |name: &str, live: &str, archived: &str| {
+        let repeated = |rows: &str| {
+            format!(
+                "(select count(*) from ({rows})) - (select count(*) from (select distinct * from ({rows})))"
+            )
+        };
         format!(
             "select '{name}', (select count(*) from ({live} except {archived})) \
-             + (select count(*) from ({archived} except {live}));"
+             + (select count(*) from ({archived} except {live})) + {} + {};",
+            repeated(live),
+            repeated(archived)
         )
     };
     let tables = KEYCHAIN_COMPARED_TABLES
@@ -2908,6 +2917,41 @@ mod tests {
             .await
             .is_err());
         assert!(!keychain_unchanged(live.path(), archived.path()).await);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn duplicate_rows_are_never_taken_for_unchanged() {
+        // No known keychain schema allows two identical rows. One that did
+        // would hide them from a comparison of sets.
+        let schema = KEYCHAIN_COMPARED_TABLES
+            .map(|table| format!("create table {table}(agrp text, data blob);"))
+            .concat();
+        let keychain = |rows: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            keychain_sql(
+                dir.path(),
+                &format!("{schema} insert into genp values {rows};"),
+            );
+            dir
+        };
+        let (a, b) = ("('app', x'aa')", "('app', x'bb')");
+        for (live_rows, archived_rows, expected) in [
+            (format!("{a}, {a}"), a.to_string(), "genp=1"),
+            (a.to_string(), format!("{a}, {a}"), "genp=1"),
+            // The same number of rows on both sides.
+            (format!("{a}, {a}, {b}"), format!("{a}, {b}, {b}"), "genp=2"),
+        ] {
+            let (live, archived) = (keychain(&live_rows), keychain(&archived_rows));
+            assert_eq!(
+                keychain_differences(live.path(), archived.path())
+                    .await
+                    .unwrap(),
+                [expected],
+                "{live_rows} / {archived_rows}"
+            );
+            assert!(!keychain_unchanged(live.path(), archived.path()).await);
+        }
     }
 
     #[cfg(target_os = "macos")]
