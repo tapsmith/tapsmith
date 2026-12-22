@@ -9020,6 +9020,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_restore_stops_when_the_apps_values_could_not_be_cleared() {
+        // There is no such simulator, so nothing can clear its UserDefaults.
+        let svc = service_with_active(Platform::Ios);
+        let container = tempfile::tempdir().unwrap();
+        let path = container.path().to_str().unwrap().to_string();
+        svc.app_container_from("SERIAL-1", "dev.app", async { Ok(path) })
+            .await
+            .unwrap();
+        let saved = tempfile::tempdir().unwrap();
+        std::fs::create_dir(saved.path().join("Documents")).unwrap();
+        std::fs::write(saved.path().join("Documents/saved.txt"), "x").unwrap();
+        let archive = saved.path().join("state.tar.gz");
+        let packed = std::process::Command::new("tar")
+            .arg("czf")
+            .arg(&archive)
+            .arg("-C")
+            .arg(saved.path())
+            .arg("Documents")
+            .status()
+            .unwrap();
+        assert!(packed.success());
+
+        let response = svc
+            .restore_app_state(Request::new(proto::RestoreAppStateRequest {
+                package_name: "dev.app".to_string(),
+                path: archive.to_str().unwrap().to_string(),
+                ..Default::default()
+            }))
+            .await
+            .unwrap()
+            .into_inner();
+        assert_eq!(response.error_type, "APP_STATE_RESTORE_FAILED");
+        assert!(
+            response.error_message.contains("clear"),
+            "{}",
+            response.error_message
+        );
+        assert!(!container.path().join("Documents/saved.txt").exists());
+    }
+
+    #[tokio::test]
     async fn a_moved_app_container_is_never_replaced_by_the_cached_one() {
         let svc = test_service();
         let old = tempfile::tempdir().unwrap();
