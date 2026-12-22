@@ -258,10 +258,9 @@ pub struct TapsmithServiceImpl {
     ios_ne_pending: Arc<RwLock<Option<crate::ios_redirect::PendingRedirect>>>,
     /// Session cache of `simctl get_app_container` results keyed by
     /// `udid\0bundle_id`. The data-container path of an installed app is
-    /// stable (it changes only on reinstall) and is plain host filesystem, so
-    /// a path whose directory still belongs to the app is used without asking
-    /// simctl, and one that cannot be checked still serves tar/clear
-    /// operations when CoreSimulatorService wedges and the lookup times out.
+    /// stable (it changes only on reinstall) and is plain host filesystem —
+    /// so when CoreSimulatorService wedges and the live lookup times out, a
+    /// previously resolved path still works for tar/clear operations.
     ios_app_container_cache: Arc<RwLock<std::collections::HashMap<String, String>>>,
     /// Whether each iOS app the render wait has seen is a React Native app
     /// (PILOT-1567), keyed by `udid\0bundle_id`. Only answers that were
@@ -2980,26 +2979,39 @@ impl TapsmithServiceImpl {
         false
     }
 
-    /// The app's data container, from the session cache (see
-    /// `ios_app_container_cache`) while its directory still says it is the
-    /// app's, else from `simctl get_app_container`, which takes hundreds of
-    /// milliseconds or more. When that lookup fails too — e.g. a wedged
-    /// CoreSimulatorService timing out — the cached path is used unconfirmed,
-    /// so app-state save/clear keep working through the wedge instead of
-    /// failing the test.
+    /// `simctl get_app_container` with a session-cache fallback (see
+    /// `ios_app_container_cache`). Live lookup first keeps freshness; the
+    /// cache serves only when the lookup fails — e.g. a wedged
+    /// CoreSimulatorService timing out — so app-state save/clear keep
+    /// working through the wedge instead of failing the test.
     async fn get_app_container_cached(
         &self,
         udid: &str,
         bundle_id: &str,
     ) -> anyhow::Result<String> {
+        self.app_container_from(
+            udid,
+            bundle_id,
+            ios::device::get_app_container(udid, bundle_id),
+        )
+        .await
+    }
+
+    /// The container `lookup` answers with, or the cached one when it fails.
+    ///
+    /// Nothing in a cached directory can stand in for the lookup, not even the
+    /// container manager's record of whose it is: a simulator rebooted soon
+    /// after an install can give the app a new container and leave the old
+    /// directory behind still naming the app. State restored to that directory
+    /// never reaches the app, and state saved from it is not the app's.
+    async fn app_container_from(
+        &self,
+        udid: &str,
+        bundle_id: &str,
+        lookup: impl std::future::Future<Output = anyhow::Result<String>>,
+    ) -> anyhow::Result<String> {
         let key = format!("{udid}\u{0}{bundle_id}");
-        let cached = self.ios_app_container_cache.read().await.get(&key).cloned();
-        if let Some(cached) = &cached {
-            if ios::device::is_container_of(cached, bundle_id).await {
-                return Ok(cached.clone());
-            }
-        }
-        match ios::device::get_app_container(udid, bundle_id).await {
+        match lookup.await {
             Ok(path) => {
                 self.ios_app_container_cache
                     .write()
@@ -3008,12 +3020,12 @@ impl TapsmithServiceImpl {
                 Ok(path)
             }
             Err(e) => {
-                if let Some(cached) = cached {
+                if let Some(cached) = self.ios_app_container_cache.read().await.get(&key) {
                     warn!(
                         %udid, bundle_id, error = %e,
                         "get_app_container failed; using session-cached container path"
                     );
-                    return Ok(cached);
+                    return Ok(cached.clone());
                 }
                 Err(e)
             }
@@ -9005,6 +9017,41 @@ mod tests {
             Arc::new(RwLock::new(AgentConnection::new())),
             crate::daemon_log_bus::DaemonLogBus::new(16),
         )
+    }
+
+    #[tokio::test]
+    async fn a_moved_app_container_is_never_replaced_by_the_cached_one() {
+        let svc = test_service();
+        let old = tempfile::tempdir().unwrap();
+        let old_path = old.path().to_str().unwrap().to_string();
+        // The old directory is still there and still names the app.
+        let mut record = plist::Dictionary::new();
+        record.insert("MCMMetadataIdentifier".into(), "dev.app".into());
+        plist::Value::Dictionary(record)
+            .to_file_binary(
+                old.path()
+                    .join(".com.apple.mobile_container_manager.metadata.plist"),
+            )
+            .unwrap();
+        let first = svc
+            .app_container_from("UDID", "dev.app", async { Ok(old_path.clone()) })
+            .await;
+        assert_eq!(first.unwrap(), old_path);
+
+        let moved = svc
+            .app_container_from("UDID", "dev.app", async { Ok("/new".to_string()) })
+            .await;
+        assert_eq!(moved.unwrap(), "/new");
+
+        // A lookup that fails falls back to the last answer, not the first.
+        let wedged = svc
+            .app_container_from("UDID", "dev.app", async { anyhow::bail!("timed out") })
+            .await;
+        assert_eq!(wedged.unwrap(), "/new");
+        let never_seen = svc
+            .app_container_from("UDID", "dev.other", async { anyhow::bail!("timed out") })
+            .await;
+        assert!(never_seen.is_err());
     }
 
     fn started_on(serial: &str, platform: Platform) -> StartedAgentConfig {

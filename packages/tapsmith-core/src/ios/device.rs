@@ -1361,27 +1361,6 @@ pub async fn get_app_container(udid: &str, bundle_id: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-/// The container manager's record of whose data container a directory is.
-const CONTAINER_METADATA_FILE: &str = ".com.apple.mobile_container_manager.metadata.plist";
-
-/// Whether `container` is still `bundle_id`'s data container, by the record
-/// the simulator's container manager keeps in it. Reinstalling an app moves
-/// its container to a new directory and uninstalling removes it, so a path
-/// that passes needs no `simctl get_app_container` to confirm it.
-pub async fn is_container_of(container: &str, bundle_id: &str) -> bool {
-    let record = std::path::Path::new(container).join(CONTAINER_METADATA_FILE);
-    let Ok(bytes) = tokio::fs::read(record).await else {
-        return false;
-    };
-    plist::Value::from_reader(std::io::Cursor::new(bytes)).is_ok_and(|record| {
-        record
-            .as_dictionary()
-            .and_then(|record| record.get("MCMMetadataIdentifier"))
-            .and_then(plist::Value::as_string)
-            == Some(bundle_id)
-    })
-}
-
 /// Clear an app's data container by removing user data.
 /// Clears Documents, tmp, and all of Library so that app-managed
 /// persisted state is recreated fresh on next use.
@@ -1457,7 +1436,15 @@ pub async fn clear_container(container_path: &str) -> Result<()> {
 /// domain by path): the app's own (`<bundle_id>`), which `cfprefsd` may hold
 /// before its plist is written, and one per plist under
 /// `Library/Preferences` (suites such as `UserDefaults(suiteName:)`).
+///
+/// None for a container that is gone (its app was uninstalled). `cfprefsd` can
+/// still hold that app's values, and asking it about them, or writing out
+/// what it answers, would create the directory again: a save or restore would
+/// then succeed for an app that is not there.
 pub async fn preference_domains(container: &str, bundle_id: &str) -> Vec<std::path::PathBuf> {
+    if !std::path::Path::new(container).is_dir() {
+        return Vec::new();
+    }
     let dir = std::path::Path::new(container)
         .join("Library")
         .join("Preferences");
@@ -3662,6 +3649,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_uninstalled_apps_container_is_not_created_again() {
+        use base64::Engine;
+        // cfprefsd still holds the values of the app that is gone.
+        let held = base64::engine::general_purpose::STANDARD
+            .encode(r#"<plist version="1.0"><dict><key>k</key><string>v</string></dict></plist>"#);
+        let answer = format!(r#"{{"ok":true,"plist":"{held}"}}"#);
+        let stub = Stub::new(
+            &format!("{READY}\nwhile read -r line; do echo '{answer}'; done"),
+            "exit 1",
+        );
+        let container = container_with(&["dev.app"]);
+        let path = container.path().to_str().unwrap().to_string();
+        std::fs::remove_dir_all(&path).unwrap();
+        write_back_preferences(stub.helpers, "SIM", &path, "dev.app")
+            .await
+            .unwrap();
+        delete_preferences(stub.helpers, "SIM", &path, "dev.app")
+            .await
+            .unwrap();
+        assert!(!container.path().exists(), "the container came back");
+        assert!(stub.read("calls").is_empty(), "{:?}", stub.read("calls"));
+    }
+
+    #[tokio::test]
     async fn preferences_go_through_simctl_when_the_helper_fails() {
         let exported =
             r#"<plist version="1.0"><dict><key>on</key><string>cfprefsd</string></dict></plist>"#;
@@ -3699,25 +3710,6 @@ mod tests {
             let written = std::fs::read_to_string(format!("{domain}.plist")).unwrap();
             assert!(written.contains("cfprefsd"), "{written}");
         }
-    }
-
-    #[tokio::test]
-    async fn a_container_is_known_by_its_container_manager_record() {
-        let container = tempfile::tempdir().unwrap();
-        let path = container.path().to_str().unwrap();
-        assert!(!is_container_of(path, "dev.app").await, "no record");
-        let record = container.path().join(CONTAINER_METADATA_FILE);
-        std::fs::write(&record, "not a plist").unwrap();
-        assert!(!is_container_of(path, "dev.app").await, "unreadable");
-        let mut values = plist::Dictionary::new();
-        values.insert("MCMMetadataIdentifier".into(), "dev.app".into());
-        plist::Value::Dictionary(values)
-            .to_file_binary(&record)
-            .unwrap();
-        assert!(is_container_of(path, "dev.app").await);
-        assert!(!is_container_of(path, "dev.app.other").await);
-        drop(container);
-        assert!(!is_container_of("/nowhere", "dev.app").await, "gone");
     }
 
     #[test]
