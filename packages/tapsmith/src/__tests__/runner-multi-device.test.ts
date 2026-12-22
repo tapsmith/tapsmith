@@ -384,11 +384,15 @@ describe('runner with a device group', () => {
     try {
       const alice = makeDevice('alice');
       const bob = makeDevice('bob');
+      const streamedTerminal: [string | undefined, string | undefined][] = [];
       pushContext();
       tapsmithTest('chat', async () => {
         // Stand-ins for the tagged events Device/ElementHandle emit through the
         // shared active collector.
         const collector = getActiveTraceCollector()!;
+        collector.setEventCallback((event, captures) => {
+          if (event.type === 'action' && event.action === '__final_screenshot') streamedTerminal.push([event.deviceId, captures?.before?.toString()]);
+        });
         collector.addActionEvent({
           category: 'tap', action: 'tap', duration: 1, success: true, deviceId: 'alice',
           hasScreenshotBefore: false, hasScreenshotAfter: false, hasHierarchyBefore: false, hasHierarchyAfter: false,
@@ -424,6 +428,8 @@ describe('runner with a device group', () => {
       ]);
       expect(new TextDecoder().decode(zip[shots[0]])).toBe('alice-png');
       expect(new TextDecoder().decode(zip[shots[1]])).toBe('bob-png');
+      // UI mode, which gets them live, goes by the device each one names.
+      expect(streamedTerminal).toEqual([['alice', 'alice-png'], ['bob', 'bob-png']]);
     } finally {
       fs.rmSync(tempRoot, { recursive: true, force: true });
     }
