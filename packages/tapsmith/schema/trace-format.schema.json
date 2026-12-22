@@ -143,6 +143,18 @@
           "minimum": 0
         },
         "screenshotCount": { "type": "integer", "minimum": 0 },
+        "terminalCaptures": {
+          "description": "Captures taken after the last step, which no step claims: one per device that gave one. Absent without any, and in traces recorded before the field existed.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["actionIndex"],
+            "properties": {
+              "actionIndex": { "type": "integer", "minimum": 0 },
+              "deviceId": { "type": "string" }
+            }
+          }
+        },
         "error": { "type": "string" },
         "project": { "type": "string" },
         "appState": { "$ref": "#/$defs/projectPath" },

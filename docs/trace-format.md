@@ -102,6 +102,7 @@ Symlinks are handled in both directions:
 | `traceConfig` | object | Which channels were recorded: `screenshots`, `snapshots`, `sources`, `network`, `deviceLogs` and `daemonLogs`, all booleans. |
 | `actionCount` | integer | Size of the action-index space: one past the highest index used. |
 | `screenshotCount` | integer | Screenshot members in the archive. |
+| `terminalCaptures` | object[] | The captures taken after the last step: `{ actionIndex, deviceId }`, one per device that gave one. `deviceId` is only there in multi-device tests. Absent without any, and in older traces. |
 | `error` | string | The test's error, if it failed. |
 | `project` | string | Project name, when projects are configured. |
 | `appState`, `appReset`, `appResetScope` | string | The [app reset](configuration.md) in effect. `appState` is a project path. |
@@ -166,7 +167,7 @@ A step's captures are found by name:
 
 `NNN` is the `actionIndex`, zero-padded to at least three digits.
 
-After the last step, the runner takes one terminal capture per device, in the slots just past it. These give the last step an "after" view. When an `afterAll` hook's events are appended to the last test's trace, they start after those slots. So the terminal captures sit in a gap one slot per device wide, and no step claims them.
+After the last step, the runner takes one terminal capture per device, in the slots just past it. These give the last step an "after" view. When an `afterAll` hook's events are appended to the last test's trace, they start after those slots. So the terminal captures sit in a gap one slot per device wide, and no step claims them. `metadata.terminalCaptures` lists each one's index and device: use it rather than working out the slots, because an abandoned step can move them.
 
 ## `network.json` entries
 

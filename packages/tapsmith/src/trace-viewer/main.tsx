@@ -506,9 +506,9 @@ function App() {
   const [activeDeviceOverride, setActiveDeviceOverride] = useState<string | undefined>(undefined);
   useEffect(() => { setActiveDeviceOverride(undefined); }, [selectedIndex]);
   const frames = useMemo(() => groupDevices
-    ? archiveFrames({ devices: groupDevices, events: actionEvents, actionCount: trace.metadata.actionCount, screenshots: trace.screenshots, hierarchies: trace.hierarchies })
-    : [], [groupDevices, actionEvents, trace.metadata.actionCount, trace.screenshots, trace.hierarchies]);
-  const resets = useMemo(() => groupDevices ? appResets(groupDevices, trace.events) : [], [groupDevices, trace.events]);
+    ? archiveFrames({ devices: groupDevices, events: actionEvents, actionCount: trace.metadata.actionCount, terminalCaptures: trace.metadata.terminalCaptures, screenshots: trace.screenshots, hierarchies: trace.hierarchies })
+    : [], [groupDevices, actionEvents, trace.metadata.actionCount, trace.metadata.terminalCaptures, trace.screenshots, trace.hierarchies]);
+  const resets = useMemo(() => groupDevices ? appResets({ devices: groupDevices }, trace.events) : [], [groupDevices, trace.events]);
   const group = useMemo<DeviceGroupView | undefined>(() => {
     if (!groupDevices) return undefined;
     const base = { devices: groupDevices };

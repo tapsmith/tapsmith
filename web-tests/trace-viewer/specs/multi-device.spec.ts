@@ -257,12 +257,36 @@ test.describe("Multi-device trace", () => {
       await expect(locator.suggestions).not.toContainText("Send")
     })
 
+    // The hook's steps go past the test's terminal captures and raise the count.
+    test("the After stage shows the test's own end once an afterAll hook adds steps", async ({ viewer, actions, screenshotPanel, page }) => {
+      const captured = { screenshots: { before: true } }
+      await viewer.open({
+        metadata: { ...PAIR.metadata, actionCount: 5, terminalCaptures: [{ actionIndex: 2, deviceId: "alice" }, { actionIndex: 3, deviceId: "bob" }] },
+        events: [
+          actionEvent({ actionIndex: 0, action: "tap", deviceId: "alice", ...captured }),
+          actionEvent({ actionIndex: 1, action: "tap", deviceId: "bob", ...captured }),
+          actionEvent({ actionIndex: 4, action: "tap", deviceId: "alice", ...captured }),
+        ],
+        screenshots: {
+          "screenshots/action-000-before.png": solidPng(SCREEN.width, SCREEN.height, [90, 90, 90]),
+          "screenshots/action-001-before.png": solidPng(SCREEN.width, SCREEN.height, [90, 90, 90]),
+          "screenshots/action-002-before.png": solidPng(SCREEN.width, SCREEN.height, RED),
+          "screenshots/action-003-before.png": solidPng(SCREEN.width, SCREEN.height, BLUE),
+          "screenshots/action-004-before.png": solidPng(SCREEN.width, SCREEN.height, [90, 90, 90]),
+        },
+      })
+      await actions.items.nth(1).click()
+      await screenshotPanel.selectStage("After")
+      await expect.poll(() => paneColor(page, "bob")).toEqual(BLUE)
+      await expect.poll(() => paneColor(page, "alice")).toEqual(RED)
+    })
+
     // A nested scope with its own `appState` resets the app again.
     test("a reset step never shows the app a later reset left", async ({ viewer, actions, screenshotPanel, page }) => {
       const appReset = (actionIndex: number): GroupTraceEvent =>
         ({ type: "group-start", name: "App reset", actionIndex, timestamp: 1_700_000_000_000 + actionIndex * 100 })
       const reset = (actionIndex: number, deviceId: string) =>
-        actionEvent({ actionIndex, action: "restartApp", category: "device", deviceId })
+        actionEvent({ actionIndex, action: "restoreAppState", category: "device", deviceId })
       const captured = { screenshots: { before: true } }
       await viewer.open({
         metadata: { ...PAIR.metadata, actionCount: 7 },

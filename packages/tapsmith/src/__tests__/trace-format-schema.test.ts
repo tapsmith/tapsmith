@@ -97,6 +97,8 @@ beforeAll(async () => {
   c.addDaemonLogEntry('info', 'daemon line', 'bob');
   c.addError('Test failed', 'Error: Test failed\n    at chat.test.ts:1:1');
   c.endGroup();
+  const terminal = await c.captureBeforeAction(async () => Buffer.from('end-png'), async () => undefined);
+  c.recordTerminalCapture(terminal.actionIndex, 'alice');
 
   const networkEntries: NetworkEntry[] = [{
     index: 0, deviceId: 'alice', actionIndex: 0, startTime: 1, endTime: 2, method: 'POST',
@@ -217,6 +219,9 @@ describe('trace-format.schema.json', () => {
       }],
       ['a network entry without a url', (a) => { delete a.network[0].url; }],
       ['a device without a serial', (a) => { delete (a.metadata.device as Record<string, unknown>).serial; }],
+      ['a terminal capture without an index', (a) => {
+        delete (a.metadata.terminalCaptures as Record<string, unknown>[])[0].actionIndex;
+      }],
       ['an unknown test status', (a) => { a.metadata.testStatus = 'flaky'; }],
       ['a traceConfig missing a channel', (a) => {
         delete (a.metadata.traceConfig as Record<string, unknown>).network;

@@ -302,6 +302,23 @@ describe('appendEventsToTrace', () => {
     });
   }
 
+  it('still lists the test\'s terminal captures once hook steps raise the action count', async () => {
+    const collector = new TraceCollector(makeConfig({ screenshots: true }), path.join(tmp, 'base'));
+    collector.addActionEvent(makeActionEvent());
+    const { actionIndex } = await collector.captureBeforeAction(async () => Buffer.from('end-png'), async () => undefined);
+    collector.recordTerminalCapture(actionIndex);
+    const zipPath = packageTrace(collector, {
+      testFile: 't.ts', testName: 'last test', testStatus: 'passed', testDuration: 100,
+      startTime: 1000, endTime: 1100, device: { serial: 'test', isEmulator: false },
+      tapsmithVersion: '0.0.0', outputDir: tmp, rootDir: tmp,
+    });
+    const hook = new TraceCollector(makeConfig(), path.join(tmp, 'hook'));
+    hook.addActionEvent(makeActionEvent());
+    appendEventsToTrace(zipPath, hook, 2000, tmp, readTraceActionCount(zipPath) + 1);
+    const metadata = JSON.parse(strFromU8(unzipSync(new Uint8Array(fs.readFileSync(zipPath)))['metadata.json']));
+    expect(metadata).toMatchObject({ actionCount: 3, terminalCaptures: [{ actionIndex: 1 }] });
+  });
+
   it('reads the action count from a packaged trace', () => {
     const zipPath = packageBaseTrace();
     expect(readTraceActionCount(zipPath)).toBe(2);

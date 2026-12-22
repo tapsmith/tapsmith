@@ -8,7 +8,7 @@
  * that lives here, shared by the standalone viewer and UI mode's live view.
  */
 
-import type { ActionTraceEvent, AnyTraceEvent, AssertionTraceEvent, TraceDeviceInfo } from '../../trace/types.js';
+import type { ActionTraceEvent, AnyTraceEvent, AssertionTraceEvent, TerminalCapture, TraceDeviceInfo } from '../../trace/types.js';
 import type { ResolvedHierarchy } from '../../ui-mode/hooks/use-trace-data.js';
 
 /** A captured frame (screenshot, tree or both) and the device it shows. */
@@ -21,7 +21,7 @@ export interface DeviceFrame {
 /** The first step index of an app reset, for one of the devices it reset. */
 export interface DeviceReset {
   actionIndex: number
-  deviceId?: string
+  deviceId: string
 }
 
 /** The group a multi-device trace was recorded on, as the viewer sees it. */
@@ -104,18 +104,20 @@ export function isMultiDevice(metadata: { devices?: TraceDeviceInfo[] } | undefi
 
 /**
  * The frames a packaged trace holds: one per step that captured, then one
- * terminal frame per device, which the runner records after the last step from
- * `actionCount` on, in group order. The archive is asked whether a step
- * captured, not the event's flags, which value assertions leave off.
+ * terminal frame per device, taken after the last step. An archive from before
+ * `terminalCaptures` has those from `actionCount` on, in group order. The archive
+ * is asked whether a step captured, not the event's flags, which value
+ * assertions leave off.
  */
 export function archiveFrames(trace: {
   devices: TraceDeviceInfo[]
   events: ReadonlyArray<{ actionIndex: number; deviceId?: string }>
   actionCount: number
+  terminalCaptures?: TerminalCapture[]
   screenshots: Map<string, string>
   hierarchies: Map<string, string>
 }): DeviceFrame[] {
-  const terminal = trace.devices.map((d, i) => ({ actionIndex: trace.actionCount + i, deviceId: d.name }));
+  const terminal = trace.terminalCaptures ?? trace.devices.map((d, i) => ({ actionIndex: trace.actionCount + i, deviceId: d.name }));
   return [...trace.events, ...terminal]
     .filter(({ actionIndex }) => screenshotForFrame(trace.screenshots, actionIndex) !== undefined
       || hierarchyForDeviceFrame(trace, actionIndex) !== undefined)
@@ -124,23 +126,19 @@ export function archiveFrames(trace: {
 }
 
 /**
- * Where the runner reset each device's app, from the trace's "App reset"
- * groups: their rows alone do not tell two resets in a row from one that fell
- * back to another mode. A reset covers every device, except one whose summary
- * row says that an earlier reset had already satisfied it.
+ * Where the runner reset each device's app: the start of an "App reset" group
+ * that holds a reset step of that device. The group alone does not say so. It
+ * also opens for a reset that an earlier one had satisfied, and under
+ * `appReset: 'none'` with a log line in it.
  */
-export function appResets(devices: TraceDeviceInfo[], events: readonly AnyTraceEvent[]): DeviceReset[] {
+export function appResets(group: Pick<DeviceGroupView, 'devices'>, events: readonly AnyTraceEvent[]): DeviceReset[] {
   const resets: DeviceReset[] = [];
-  let open: DeviceReset[] = [];
+  let start: number | undefined;
   for (const event of events) {
-    if (event.type === 'group-start' && event.name === 'App reset') {
-      open = devices.map((d) => ({ actionIndex: event.actionIndex, deviceId: d.name }));
-      resets.push(...open);
-    } else if (event.type === 'group-end') {
-      open = [];
-    } else if (event.type === 'action' && event.action === 'appReset' && event.origin === 'prepared') {
-      const satisfied = open.find((r) => r.deviceId === actingDevice({ devices }, event));
-      if (satisfied) resets.splice(resets.indexOf(satisfied), 1);
+    if (event.type === 'group-start') start = event.name === 'App reset' ? event.actionIndex : undefined;
+    else if (event.type === 'group-end') start = undefined;
+    else if (start !== undefined && event.type === 'action' && (event.action === 'resetApp' || event.action === 'restoreAppState')) {
+      resets.push({ actionIndex: start, deviceId: actingDevice(group, event) });
     }
   }
   return resets;
@@ -151,7 +149,7 @@ export function appResets(devices: TraceDeviceInfo[], events: readonly AnyTraceE
  * its app around a step. A reset's own steps belong to the app it relaunched.
  */
 function framesAround(group: DeviceGroupView, deviceName: string, selectedIndex: number): number[] {
-  const starts = group.resets.filter((r) => actingDevice(group, r) === deviceName).map((r) => r.actionIndex);
+  const starts = group.resets.filter((r) => r.deviceId === deviceName).map((r) => r.actionIndex);
   const from = Math.max(-Infinity, ...starts.filter((start) => start <= selectedIndex));
   const to = Math.min(Infinity, ...starts.filter((start) => start > selectedIndex));
   return group.frames

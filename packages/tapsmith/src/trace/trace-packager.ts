@@ -154,6 +154,7 @@ export function packageTrace(
     },
     actionCount: collector.currentActionIndex,
     screenshotCount: 0, // set below, once the screenshots are written
+    ...(collector.terminalCaptures.length > 0 ? { terminalCaptures: [...collector.terminalCaptures] } : {}),
     error: options.error,
     project: options.project,
     appState: options.appState ? toPath(options.appState) : undefined,

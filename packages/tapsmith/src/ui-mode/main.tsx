@@ -657,7 +657,7 @@ function App() {
     return {
       devices: viewedGroupDevices,
       frames: [...currentTrace?.frames ?? []].map(([actionIndex, deviceId]) => ({ actionIndex, deviceId })).sort((a, b) => a.actionIndex - b.actionIndex),
-      resets: appResets(viewedGroupDevices, traceEvents),
+      resets: appResets({ devices: viewedGroupDevices }, traceEvents),
       hierarchies,
       activeDevice: override ?? acting,
       onActiveDeviceChange: setActiveDeviceOverride,

@@ -428,6 +428,10 @@ describe('runner with a device group', () => {
       ]);
       expect(new TextDecoder().decode(zip[shots[0]])).toBe('alice-png');
       expect(new TextDecoder().decode(zip[shots[1]])).toBe('bob-png');
+      expect(metadata.terminalCaptures).toEqual([
+        { actionIndex: metadata.actionCount, deviceId: 'alice' },
+        { actionIndex: metadata.actionCount + 1, deviceId: 'bob' },
+      ]);
       // UI mode, which gets them live, goes by the device each one names.
       expect(streamedTerminal).toEqual([['alice', 'alice-png'], ['bob', 'bob-png']]);
     } finally {

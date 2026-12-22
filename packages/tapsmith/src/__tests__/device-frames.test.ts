@@ -43,7 +43,7 @@ const devices: DeviceGroupView['devices'] = [
 ];
 
 /** The group view of a packaged trace. */
-function archive(trace: Pick<Parameters<typeof archiveFrames>[0], 'events' | 'actionCount' | 'screenshots'> & { hierarchies?: Map<string, string> }): DeviceGroupView {
+function archive(trace: Pick<Parameters<typeof archiveFrames>[0], 'events' | 'actionCount' | 'terminalCaptures' | 'screenshots'> & { hierarchies?: Map<string, string> }): DeviceGroupView {
   const hierarchies = trace.hierarchies ?? new Map<string, string>();
   return { devices, hierarchies, frames: archiveFrames({ devices, ...trace, hierarchies }), resets: [] };
 }
@@ -70,6 +70,20 @@ describe('device-frames', () => {
 
   it('lists terminal frames after the action count, in group order', () => {
     expect(group.frames.slice(4)).toEqual([{ actionIndex: 4, deviceId: 'alice' }, { actionIndex: 5, deviceId: 'bob' }]);
+  });
+
+  // `afterAll` steps go past the terminal frames, and an abandoned step can
+  // push those past the action count. The archive says where they are.
+  it('takes terminal frames from where the archive lists them', () => {
+    const hook = archive({
+      events: [action(0, 'alice'), action(1, 'bob'), action(5, 'alice')], actionCount: 6,
+      terminalCaptures: [{ actionIndex: 3, deviceId: 'alice' }, { actionIndex: 4, deviceId: 'bob' }],
+      screenshots: shotsAt(0, 1, 2, 3, 4, 5),
+    });
+    expect(frameIndexForDevice(hook, 'alice', 0, 'after')).toBe(3);
+    expect(frameIndexForDevice(hook, 'bob', 1, 'after')).toBe(4);
+    expect(frameIndexForDevice(hook, 'bob', 5, 'before')).toBe(4);
+    expect(hook.frames.map((f) => f.actionIndex)).toEqual([0, 1, 3, 4, 5]);
   });
 
   it('shows the acting device its own before-frame and its next capture as after', () => {
@@ -120,14 +134,14 @@ describe('device-frames', () => {
     /** Uncaptured rows of an app reset, in the group the runner records them in. */
     const reset = (start: number, ...rows: Partial<ActionTraceEvent>[]): AnyTraceEvent[] => [
       { type: 'group-start', name: 'App reset', actionIndex: start, timestamp: 0 },
-      ...rows.map((row, i) => ({ ...action(start + i), action: 'restartApp', hasScreenshotBefore: false, hasHierarchyBefore: false, ...row })),
+      ...rows.map((row, i) => ({ ...action(start + i), action: 'resetApp', hasScreenshotBefore: false, hasHierarchyBefore: false, ...row })),
       { type: 'group-end', name: 'App reset', actionIndex: start + rows.length, timestamp: 0 },
     ];
     const both = [{ deviceId: 'alice' }, { deviceId: 'bob' }];
     const view = (events: AnyTraceEvent[], actionCount: number, frames: number[]): DeviceGroupView => {
       const rows = events.filter((e) => e.type === 'action' || e.type === 'assertion');
       const hierarchies = new Map(frames.map((i) => [`hierarchy/action-${String(i).padStart(3, '0')}-before.xml`, `<tree-${i}/>`]));
-      return { ...archive({ events: rows, actionCount, screenshots: shotsAt(...frames), hierarchies }), resets: appResets(devices, events) };
+      return { ...archive({ events: rows, actionCount, screenshots: shotsAt(...frames), hierarchies }), resets: appResets({ devices }, events) };
     };
 
     it('opens a reset step, and an idle device beside another, on the relaunched app', () => {
@@ -155,6 +169,22 @@ describe('device-frames', () => {
       expect(frameIndexForDevice(trace, 'alice', 4, 'before')).toBe(6);
       expect(frameIndexForDevice(trace, 'bob', 6, 'before')).toBe(7);
       expect(frameIndexForDevice(trace, 'bob', 7, 'after')).toBe(9);
+    });
+
+    // A group also opens under `appReset: 'none'`, when a log line or an
+    // answered system dialog lands in it.
+    it('counts only the devices with a reset step in the group', () => {
+      const log: AnyTraceEvent = { type: 'console', actionIndex: 2, timestamp: 0, level: 'info', message: 'app log', source: 'device' };
+      const events: AnyTraceEvent[] = [
+        { type: 'group-start', name: 'App reset', actionIndex: 2, timestamp: 0 },
+        log, { ...action(2, 'alice'), action: 'systemDialog', hasScreenshotBefore: false },
+        { type: 'group-end', name: 'App reset', actionIndex: 3, timestamp: 0 },
+        // A test's own reset is no boundary: it captures.
+        { ...action(3, 'bob'), action: 'resetApp' },
+      ];
+      expect(appResets({ devices }, events)).toEqual([]);
+      expect(appResets({ devices }, reset(4, { action: 'restoreAppState', deviceId: 'bob' }, { action: 'restartApp', deviceId: 'bob' })))
+        .toEqual([{ actionIndex: 4, deviceId: 'bob' }]);
     });
 
     // `test.use({ appResetScope: 'test' })` below a file-scoped reset: the
