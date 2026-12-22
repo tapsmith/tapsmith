@@ -19,6 +19,8 @@ export interface ActionOptions {
   screenshotAfter?: string
   /** The element box the recorder looked up, if it found one. */
   bounds?: Bounds
+  /** The group member that acted, in a `use.devices` test. */
+  deviceId?: string
 }
 
 type Bounds = { left: number; top: number; right: number; bottom: number }
@@ -35,6 +37,7 @@ export function actionStarted(o: ActionOptions): TraceEventMessage {
       category: "tap",
       action: o.action,
       selector: o.selector,
+      deviceId: o.deviceId,
       actionIndex: o.actionIndex,
       timestamp: 1_700_000_000_000 + o.actionIndex * 100,
       duration: 0,
@@ -61,6 +64,7 @@ export function actionCompleted(o: ActionOptions): TraceEventMessage {
       category: "tap",
       action: o.action,
       selector: o.selector,
+      deviceId: o.deviceId,
       actionIndex: o.actionIndex,
       timestamp: 1_700_000_000_000 + o.actionIndex * 100 + 50,
       duration: o.duration ?? 42,

@@ -4,6 +4,7 @@ import {
   deviceNamesFor,
   frameIndexForDevice,
   hierarchyForDeviceFrame,
+  hierarchyForDisplayedFrame,
   isMultiDevice,
   nextFrameIndexForDevice,
   screenshotForFrame,
@@ -100,6 +101,38 @@ describe('device-frames', () => {
     expect(frameIndexForDevice(restored, 'bob', 8, 'before')).toBe(6);
     // Nothing captured past it: the terminal frame.
     expect(nextFrameIndexForDevice(restored, 'bob', 6)).toBe(10);
+  });
+
+  it('shows the running step for a device with no other frame, and only then', () => {
+    const uncaptured = (index: number, deviceId: string): ActionTraceEvent =>
+      ({ ...action(index, deviceId), hasScreenshotBefore: false, hasHierarchyBefore: false });
+    const live: DeviceGroupView = {
+      ...group,
+      actionEvents: [uncaptured(0, 'alice'), uncaptured(1, 'bob')],
+      running: { actionIndex: 2, deviceId: 'bob' },
+      actionCount: 3,
+    };
+    expect(frameIndexForDevice(live, 'bob', 2, 'before')).toBe(2);
+    expect(frameIndexForDevice(live, 'bob', 1, 'after')).toBe(2);
+    // Never as the other device's: alice has nothing yet.
+    expect(frameIndexForDevice(live, 'alice', 2, 'before')).toBe(terminalFrameIndex(live, 'alice'));
+    const later = { ...live, actionEvents: [...live.actionEvents, action(2, 'bob')], running: { actionIndex: 3, deviceId: 'bob' }, actionCount: 4 };
+    expect(frameIndexForDevice(later, 'bob', 3, 'before')).toBe(2);
+  });
+
+  it('gives a pane the tree of the frame it displays, and leaves captured and running steps to their own', () => {
+    const reset: ActionTraceEvent = { ...action(1, 'bob'), hasScreenshotBefore: false, hasHierarchyBefore: false };
+    const tap = action(3, 'bob');
+    const view: DeviceGroupView = {
+      ...group,
+      actionEvents: [reset, action(2, 'alice'), tap],
+      hierarchies: new Map([['hierarchy/action-002-before.xml', '<alice-2/>'], ['hierarchy/action-003-before.xml', '<bob-3/>']]),
+    };
+    // Alice's capture comes first, but bob's pane shows his own next frame.
+    expect(hierarchyForDisplayedFrame(view, reset, 'after')).toBe('<bob-3/>');
+    expect(hierarchyForDisplayedFrame({ ...view, activeDevice: 'alice' }, tap, 'before')).toBe('<alice-2/>');
+    expect(hierarchyForDisplayedFrame(view, tap, 'before')).toBeUndefined();
+    expect(hierarchyForDisplayedFrame(view, action(4, 'bob'), 'before')).toBeUndefined();
   });
 
   it('resolves screenshots and hierarchies for a frame, preferring before-captures', () => {

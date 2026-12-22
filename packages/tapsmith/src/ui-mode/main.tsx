@@ -7,7 +7,7 @@ import { useState, useCallback, useMemo, useRef, useEffect } from 'preact/hooks'
 import type { ServerMessage, ClientMessage, TestTreeNode, WorkerInfo, DeviceActivityMessage, UIPreferences, ConfigStatusMessage } from './ui-protocol.js';
 import { inferDevicePlatform, DEFAULT_UI_PREFERENCES, type DevicePlatform } from './ui-protocol.js';
 import type { ActionTraceEvent, AssertionTraceEvent, TraceMetadata, TraceDeviceInfo, SourceLocation } from '../trace/types.js';
-import { actingDevice, frameIndexForDevice, hierarchyForDeviceFrame, isMultiDevice, laneStripMinHeight, type DeviceGroupView } from '../trace-viewer/components/device-frames.js';
+import { actingDevice, hierarchyForDisplayedFrame, isMultiDevice, laneStripMinHeight, type DeviceGroupView } from '../trace-viewer/components/device-frames.js';
 import { sortEventsByStartTime } from '../trace/sort-events.js';
 import { useWebSocket } from './hooks/use-websocket.js';
 import {
@@ -651,6 +651,7 @@ function App() {
   useEffect(() => { setActiveDeviceOverride(undefined); }, [selectedIndex, viewedTraceKey]);
   const group = useMemo<DeviceGroupView | undefined>(() => {
     if (!viewedGroupDevices) return undefined;
+    const inFlight = currentTrace?.inFlightAction;
     const acting = actingDevice({ devices: viewedGroupDevices }, selectedEvent);
     const override = activeDeviceOverride && viewedGroupDevices.some((d) => d.name === activeDeviceOverride)
       ? activeDeviceOverride
@@ -658,24 +659,23 @@ function App() {
     return {
       devices: viewedGroupDevices,
       actionEvents,
+      running: inFlight?.hasScreenshotBefore ? inFlight : undefined,
       actionCount: liveActionCount,
       hierarchies,
       activeDevice: override ?? acting,
       onActiveDeviceChange: setActiveDeviceOverride,
     };
-  }, [viewedGroupDevices, actionEvents, liveActionCount, hierarchies, selectedEvent, activeDeviceOverride]);
+  }, [viewedGroupDevices, actionEvents, currentTrace?.inFlightAction, liveActionCount, hierarchies, selectedEvent, activeDeviceOverride]);
 
   // Hierarchy for the current action (used by locator playground) — resolved
   // to depict the same moment as the displayed screenshot, borrowing for
   // actions that capture none (network family). PILOT-302.
   const currentHierarchy = useMemo(() => {
     if (!selectedEvent) return undefined;
-    // A non-acting pane is bound to its own device's frame, not the step's.
-    if (group && group.activeDevice && group.activeDevice !== actingDevice(group, selectedEvent)) {
-      const frame = frameIndexForDevice(group, group.activeDevice, selectedEvent.actionIndex, screenshotVariant);
-      const xml = hierarchyForDeviceFrame(group, frame);
-      return xml ? { xml } : undefined;
-    }
+    const paneXml = group && hierarchyForDisplayedFrame(group, selectedEvent, screenshotVariant);
+    if (paneXml) return { xml: paneXml };
+    // A non-acting pane is bound to its own device's frame, never the step's.
+    if (group?.activeDevice && group.activeDevice !== actingDevice(group, selectedEvent)) return undefined;
     return resolveActionHierarchy(hierarchies, screenshots, selectedEvent.actionIndex, screenshotVariant);
   }, [selectedEvent, hierarchies, screenshots, screenshotVariant, group]);
 
@@ -1109,6 +1109,7 @@ function App() {
             const inFlightAction: InFlightAction = ev.type === 'action'
               ? {
                   actionIndex: ev.actionIndex,
+                  deviceId: ev.deviceId,
                   kind: 'action',
                   category: ev.category,
                   label: ev.action,
@@ -1124,6 +1125,7 @@ function App() {
                 }
               : {
                   actionIndex: ev.actionIndex,
+                  deviceId: ev.deviceId,
                   kind: 'assertion',
                   category: 'other',
                   label: ev.assertion,

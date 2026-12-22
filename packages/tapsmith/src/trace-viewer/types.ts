@@ -29,6 +29,8 @@ export interface ContainerSummary {
 
 export interface InFlightAction {
   actionIndex: number
+  /** The group member the step runs on, in a `use.devices` test. */
+  deviceId?: string
   kind: 'action' | 'assertion'
   category: ActionCategory
   /** Display label, e.g. "tap" or "toBeVisible". */

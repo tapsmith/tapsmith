@@ -4,10 +4,11 @@
 
 import { test, expect } from "../fixtures.js"
 import { screenFrame } from "../messages/frames.js"
-import { action } from "../messages/trace.js"
+import { action, actionStarted } from "../messages/trace.js"
 import { GESTURES_FILE, idleSeed, singleFileTree } from "../messages/scenarios.js"
 import { projectNode } from "../messages/tree.js"
 import type { ServerMessage } from "../../protocol.js"
+import { solidPng } from "../../png.js"
 
 type WorkerInfoMessage = Extract<ServerMessage, { type: "workers-info" }>
 
@@ -152,6 +153,31 @@ test.describe("Device groups", () => {
     await explorer.clickNode("long press registers long press")
     await expect(page.getByTestId("screenshot-panes")).toHaveCount(1)
     await expect(page.getByTestId("screenshot-pane")).toHaveCount(2)
+  })
+
+  // The runner's appState restore captures nothing (PILOT-1677), so a device's
+  // first frame is the one that comes with its first step, still running.
+  test("a device's first step after a restore shows its frame while it runs", async ({ ui, explorer, page }) => {
+    await openWithGroup(ui)
+    const pairTest = "Gestures screen > long press registers long press"
+    const image = (name: string) => page.locator(`[data-testid="screenshot-pane"][data-device="${name}"] img[alt^="Screenshot"]`)
+
+    ui.send({ type: "run-start", fileCount: 1 })
+    ui.send({ type: "test-start", fullName: pairTest, filePath: GESTURES_FILE, workerId: 0, deviceCount: 2 })
+    ui.send(
+      ...action({ testFullName: pairTest, actionIndex: 0, action: "restoreAppState", deviceId: "alice" }),
+      ...action({ testFullName: pairTest, actionIndex: 1, action: "restoreAppState", deviceId: "bob" }),
+    )
+    await explorer.expandAll()
+    await explorer.clickNode("long press registers long press")
+    await expect(page.getByTestId("screenshot-pane")).toHaveCount(2)
+    await expect(image("alice")).toHaveCount(0)
+
+    const screenshotBefore = solidPng(24, 50, [200, 30, 30]).toString("base64")
+    ui.send(actionStarted({ testFullName: pairTest, actionIndex: 2, action: "tap", deviceId: "bob", screenshotBefore }))
+    await expect(image("bob")).toBeVisible()
+    // Bob's screen is never shown as alice's.
+    await expect(image("alice")).toHaveCount(0)
   })
 
   test("selecting a member tells the server which device to mirror", async ({ ui, device }) => {
