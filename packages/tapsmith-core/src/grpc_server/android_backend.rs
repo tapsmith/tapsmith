@@ -964,17 +964,18 @@ impl DeviceBackend for AndroidBackend<'_> {
             ));
         }
 
-        // 1. Force-stop the app
-        if let Err(e) = adb::shell(&serial, &format!("am force-stop {pkg}")).await {
-            warn!(%pkg, "Failed to force-stop app before restore: {e}");
-        }
-        timer.phase("force_stop");
-
-        // 2. Determine access strategy: root or run-as.
-        let android_app_state::RestoreAccess {
-            is_root,
-            listed_uid,
-        } = android_app_state::restore_access(&serial, pkg, &data_dir).await;
+        // 1. Force-stop the app, and meanwhile
+        // 2. determine access strategy: root or run-as. The two don't depend
+        // on each other, so `root_check` is only what the lookup takes once
+        // the force-stop is done.
+        let force_stop = async {
+            if let Err(e) = adb::shell(&serial, &format!("am force-stop {pkg}")).await {
+                warn!(%pkg, "Failed to force-stop app before restore: {e}");
+            }
+            timer.phase("force_stop");
+        };
+        let ((), (is_root, uid)) =
+            tokio::join!(force_stop, android_app_state::root_and_uid(&serial, pkg));
         timer.note("access", if is_root { "root" } else { "run-as" });
         if !is_root {
             if let Some(message) = run_as_refusal(&serial, pkg, "restoreAppState").await {
@@ -988,8 +989,7 @@ impl DeviceBackend for AndroidBackend<'_> {
         // saved, and extracting as root keeps that owner, on the data dir
         // itself too (PILOT-1172). So this comes from the package manager.
         let uid = if is_root {
-            timer.note("uid_from", if listed_uid.is_some() { "list" } else { "pm" });
-            let why = match listed_uid {
+            let why = match uid {
                 Some(uid) => Ok(uid),
                 None => match android_app_state::package_uid(&serial, pkg).await {
                     Ok(Some(uid)) => Ok(uid),
@@ -3132,6 +3132,9 @@ esac
             "{log}"
         );
         assert!(!log.contains(ARCHIVE_UID), "{log}");
+        // Root and the uid take one call between them.
+        assert_eq!(log.matches("shell id").count(), 1, "{log}");
+        assert_eq!(log.matches("pm list packages").count(), 1, "{log}");
         assert_eq!(device.leftovers(), 0);
     }
 
