@@ -971,10 +971,10 @@ impl DeviceBackend for AndroidBackend<'_> {
         timer.phase("force_stop");
 
         // 2. Determine access strategy: root or run-as.
-        let is_root = adb::shell_lenient(&serial, "id")
-            .await
-            .map(|out| out.contains("uid=0"))
-            .unwrap_or(false);
+        let android_app_state::RestoreAccess {
+            is_root,
+            listed_uid,
+        } = android_app_state::restore_access(&serial, pkg, &data_dir).await;
         timer.note("access", if is_root { "root" } else { "run-as" });
         if !is_root {
             if let Some(message) = run_as_refusal(&serial, pkg, "restoreAppState").await {
@@ -988,13 +988,17 @@ impl DeviceBackend for AndroidBackend<'_> {
         // saved, and extracting as root keeps that owner, on the data dir
         // itself too (PILOT-1172). So this comes from the package manager.
         let uid = if is_root {
-            let why = match android_app_state::package_uid(&serial, pkg).await {
-                Ok(Some(uid)) => Ok(uid),
-                Ok(None) => Err(format!(
-                    "restoreAppState can't find {pkg}: it is not installed on {serial}. Install \
-                     the app first."
-                )),
-                Err(e) => Err(format!("Failed to look up {pkg}'s uid on {serial}: {e}")),
+            timer.note("uid_from", if listed_uid.is_some() { "list" } else { "pm" });
+            let why = match listed_uid {
+                Some(uid) => Ok(uid),
+                None => match android_app_state::package_uid(&serial, pkg).await {
+                    Ok(Some(uid)) => Ok(uid),
+                    Ok(None) => Err(format!(
+                        "restoreAppState can't find {pkg}: it is not installed on {serial}. \
+                         Install the app first."
+                    )),
+                    Err(e) => Err(format!("Failed to look up {pkg}'s uid on {serial}: {e}")),
+                },
             };
             let uid = match why {
                 Ok(uid) => uid,
@@ -1039,20 +1043,7 @@ impl DeviceBackend for AndroidBackend<'_> {
         // entry (symlink to the installed native libraries) is left in
         // place. Restored files get their ownership/SELinux context
         // fixed below (root) or inherit the run-as app identity.
-        let clear_cmd = {
-            // `-exec ... \;` (one `rm` per entry) rather than `+`: with
-            // `+`, a `find` that matches nothing can invoke `rm` with no
-            // operands on some implementations, which errors. `\;` only
-            // runs `rm` per match, so an empty/lib-only dir is a no-op.
-            let find = format!(
-                "find {data_dir} -mindepth 1 -maxdepth 1 ! -name lib -exec rm -rf {{}} \\;"
-            );
-            if is_root {
-                find
-            } else {
-                format!("run-as {pkg} {find}")
-            }
-        };
+        let clear_cmd = android_app_state::clear_command(pkg, &data_dir, is_root);
         if let Err(e) = adb::shell(&serial, &clear_cmd).await {
             staged.remove().await;
             return Ok(self
