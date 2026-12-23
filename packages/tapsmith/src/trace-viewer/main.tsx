@@ -30,11 +30,12 @@ import {
   handleHoverFromScreenshot,
 } from "./components/LocatorPlayground.js";
 import { parseHierarchyXml } from "./components/hierarchy-utils.js";
-import { resolveActionHierarchy } from "../ui-mode/hooks/use-trace-data.js";
+import { otherTestsFollow, resolveActionHierarchy } from "../ui-mode/hooks/use-trace-data.js";
 import {
   actingDevice,
+  frameBoundaries,
+  archiveFrames,
   nextFrameIndexForDevice,
-  appResetsOf,
   resolveGroupHierarchy,
   type DeviceGroupView,
   isMultiDevice,
@@ -504,6 +505,10 @@ function App() {
   // selection moves so each step opens on the device that acted.
   const [activeDeviceOverride, setActiveDeviceOverride] = useState<string | undefined>(undefined);
   useEffect(() => { setActiveDeviceOverride(undefined); }, [selectedIndex]);
+  const frames = useMemo(() => groupDevices
+    ? archiveFrames({ devices: groupDevices, events: actionEvents, actionCount: trace.metadata.actionCount, terminalCaptures: trace.metadata.terminalCaptures, screenshots: trace.screenshots, hierarchies: trace.hierarchies })
+    : [], [groupDevices, actionEvents, trace.metadata.actionCount, trace.metadata.terminalCaptures, trace.screenshots, trace.hierarchies]);
+  const boundaries = useMemo(() => groupDevices ? frameBoundaries({ devices: groupDevices }, trace.events) : [], [groupDevices, trace.events]);
   const group = useMemo<DeviceGroupView | undefined>(() => {
     if (!groupDevices) return undefined;
     const base = { devices: groupDevices };
@@ -513,15 +518,13 @@ function App() {
       : undefined;
     return {
       devices: groupDevices,
-      actionEvents,
-      resets: appResetsOf(trace.events),
-      actionCount: trace.metadata.actionCount,
-      screenshots: trace.screenshots,
+      frames,
+      boundaries,
       hierarchies: trace.hierarchies,
       activeDevice: override ?? acting,
       onActiveDeviceChange: setActiveDeviceOverride,
     };
-  }, [groupDevices, actionEvents, trace.events, trace.metadata.actionCount, trace.screenshots, trace.hierarchies, selectedEvent, activeDeviceOverride]);
+  }, [groupDevices, frames, boundaries, trace.hierarchies, selectedEvent, activeDeviceOverride]);
   const selectedDevice = useMemo(() => {
     if (!group) return trace.metadata.device;
     return group.devices.find((d) => d.name === group.activeDevice) ?? trace.metadata.device;
@@ -540,14 +543,17 @@ function App() {
   // picks on a before-screenshot would hit-test the after-hierarchy.
   const [screenshotVariant, setScreenshotVariant] = useState<'before' | 'after'>('before');
 
+  const othersFollow = useMemo(() => !!selectedEvent && otherTestsFollow(trace.events, selectedEvent.actionIndex), [trace.events, selectedEvent]);
+
   // Hierarchy for the current action (used by locator playground) — resolved
   // to depict the same moment as the displayed screenshot, borrowing for
   // actions that capture none (network family). PILOT-302.
   const currentHierarchy = useMemo(() => {
     if (!trace || !selectedEvent) return undefined;
+    // A group's panes each show their own device's frame, the acting one included.
     if (group) return resolveGroupHierarchy(group, selectedEvent, screenshotVariant);
-    return resolveActionHierarchy(trace.hierarchies, trace.screenshots, selectedEvent.actionIndex, screenshotVariant);
-  }, [trace, selectedEvent, screenshotVariant, group]);
+    return resolveActionHierarchy(trace.hierarchies, trace.screenshots, selectedEvent.actionIndex, screenshotVariant, !othersFollow);
+  }, [trace, selectedEvent, screenshotVariant, group, othersFollow]);
 
   // Keyed on the xml string, not the wrapper object, so an unchanged tree is
   // never re-parsed just because the wrapper was recomputed.
@@ -660,6 +666,7 @@ function App() {
           onDisplayedVariantChange={setScreenshotVariant}
           devicePixelRatio={selectedDevice?.devicePixelRatio}
           afterActionIndex={afterActionIndex}
+          otherTestsFollow={othersFollow}
           group={group}
           nodeType="test"
           hasTrace={true}

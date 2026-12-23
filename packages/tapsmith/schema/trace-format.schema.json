@@ -143,6 +143,18 @@
           "minimum": 0
         },
         "screenshotCount": { "type": "integer", "minimum": 0 },
+        "terminalCaptures": {
+          "description": "Captures taken after the last step, which no step claims: one per device that gave one. Absent only in traces recorded before the field existed.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["actionIndex"],
+            "properties": {
+              "actionIndex": { "type": "integer", "minimum": 0 },
+              "deviceId": { "type": "string" }
+            }
+          }
+        },
         "error": { "type": "string" },
         "project": { "type": "string" },
         "appState": { "$ref": "#/$defs/projectPath" },
@@ -257,7 +269,10 @@
     "groupEvent": {
       "type": "object",
       "required": ["name"],
-      "properties": { "name": { "type": "string" } }
+      "properties": {
+        "name": { "type": "string" },
+        "otherTestsFollow": { "description": "On the last group-end of setup replayed into a later test's trace: other tests may have run after this setup.", "type": "boolean" }
+      }
     },
     "consoleEvent": {
       "type": "object",

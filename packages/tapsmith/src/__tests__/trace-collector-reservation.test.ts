@@ -193,8 +193,8 @@ describe('TraceCollector action index reservation', () => {
     });
     expect(c.events.filter((e) => e.type !== 'console')).toHaveLength(1);
 
-    // `actionCount` (currentActionIndex) is what the terminal screenshots are
-    // reserved from, and what the viewer adds the device ordinal to.
+    // The terminal screenshots are reserved from `currentActionIndex`, so they
+    // must follow the last step with no gap.
     const terminal = await c.captureBeforeAction(async () => Buffer.from('end'), async () => undefined);
     expect(terminal.actionIndex).toBe(c.currentActionIndex);
   });

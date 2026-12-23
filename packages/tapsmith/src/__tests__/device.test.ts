@@ -541,6 +541,32 @@ describe('Device.webview()', () => {
     }
   });
 
+  // The viewers go by it to tell whose screen the step captured.
+  it.each(['connected', 'failed', 'timed out'])('names its device in the trace of a connect that %s', async (outcome) => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ts-webview-trace-'));
+    const collector = new TraceCollector({
+      mode: 'on', screenshots: false, snapshots: false, sources: false, attachments: false, network: false, deviceLogs: false, daemonLogs: false,
+    }, tempDir);
+    const streamed: [string | undefined, string | undefined][] = [];
+    collector.setEventCallback((event, _captures, lifecycle) => { streamed.push([lifecycle, event.deviceId]); });
+    const device = new Device(makeMockClient(), { timeout: 100, package: 'com.example.app' });
+    device._traceDeviceId = 'bob';
+    vi.spyOn(device as unknown as { _connectWebView: () => Promise<unknown> }, '_connectWebView').mockImplementation(async () => {
+      if (outcome === 'timed out') collector.failPendingOperation('Test timed out');
+      if (outcome === 'failed') throw new Error('no page');
+      return {};
+    });
+    setActiveTraceCollector(collector);
+    try {
+      await device.webview().catch(() => undefined);
+    } finally {
+      setActiveTraceCollector(null);
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+    expect(collector.events).toHaveLength(1);
+    expect(streamed).toEqual([['started', 'bob'], ['completed', 'bob']]);
+  });
+
   it('does not attach to another app when a package is configured', async () => {
     const listWebViews = vi.fn(async () => ({
       requestId: '1',

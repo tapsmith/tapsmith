@@ -169,6 +169,8 @@ export function group(o: {
   name: string
   actionIndex: number
   projectName?: string
+  /** On the end of replayed setup: other tests ran after it. */
+  otherTestsFollow?: boolean
 }): TraceEventMessage {
   return {
     type: "trace-event",
@@ -178,6 +180,7 @@ export function group(o: {
       type: o.type,
       name: o.name,
       actionIndex: o.actionIndex,
+      ...(o.otherTestsFollow ? { otherTestsFollow: true } : {}),
       timestamp: 1_700_000_000_000 + o.actionIndex * 100,
     },
   }

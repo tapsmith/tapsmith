@@ -171,8 +171,8 @@ function checkMetadata(archive, r, { network }) {
  *
  * An `afterAll` hook complicates this: by the time it runs the last test's
  * trace is already packaged, so `appendEventsToTrace` appends the hook's events
- * at `readTraceActionCount(...) + 1` (runner.ts) — the `+ 1` deliberately steps
- * over that terminal slot, leaving a one-slot gap mid-stream. So an archive has
+ * at `hookActionIndexOffset(...)` (runner.ts), which deliberately steps over
+ * that terminal slot, leaving a one-slot gap mid-stream. So an archive has
  * a terminal capture at the gap when hook events were appended, and one past
  * the end otherwise; both are legitimate and neither is a hole to complain
  * about.

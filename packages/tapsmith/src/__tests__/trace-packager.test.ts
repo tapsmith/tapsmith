@@ -4,7 +4,7 @@ import * as path from 'node:path';
 import * as os from 'node:os';
 import { unzipSync, zipSync, strFromU8 } from 'fflate';
 import { TraceCollector } from '../trace/trace-collector.js';
-import { appendEventsToTrace, packageTrace, readTraceActionCount, type PackageOptions } from '../trace/trace-packager.js';
+import { appendEventsToTrace, hookActionIndexOffset, packageTrace, type PackageOptions } from '../trace/trace-packager.js';
 import { TRACE_FORMAT_VERSION } from '../trace/trace-format.js';
 import type { ActionTraceEvent, AnyTraceEvent, TraceConfig, TraceDeviceInfo } from '../trace/types.js';
 
@@ -302,9 +302,53 @@ describe('appendEventsToTrace', () => {
     });
   }
 
-  it('reads the action count from a packaged trace', () => {
+  it('still lists the test\'s terminal captures once hook steps raise the action count', async () => {
+    const collector = new TraceCollector(makeConfig({ screenshots: true }), path.join(tmp, 'base'));
+    collector.addActionEvent(makeActionEvent());
+    const { actionIndex } = await collector.captureBeforeAction(async () => Buffer.from('end-png'), async () => undefined);
+    collector.recordTerminalCapture(actionIndex);
+    const zipPath = packageTrace(collector, {
+      testFile: 't.ts', testName: 'last test', testStatus: 'passed', testDuration: 100,
+      startTime: 1000, endTime: 1100, device: { serial: 'test', isEmulator: false },
+      tapsmithVersion: '0.0.0', outputDir: tmp, rootDir: tmp,
+    });
+    const hook = new TraceCollector(makeConfig(), path.join(tmp, 'hook'));
+    hook.addActionEvent(makeActionEvent());
+    appendEventsToTrace(zipPath, hook, 2000, tmp, hookActionIndexOffset(zipPath, 1));
+    const metadata = JSON.parse(strFromU8(unzipSync(new Uint8Array(fs.readFileSync(zipPath)))['metadata.json']));
+    expect(metadata).toMatchObject({ actionCount: 3, terminalCaptures: [{ actionIndex: 1 }] });
+  });
+
+  // A step whose call outlives the test holds an index the count does not
+  // include, so the terminal captures land past where the count puts them.
+  it('starts hook steps past the terminal captures an abandoned step moved', async () => {
+    const collector = new TraceCollector(makeConfig({ screenshots: true }), path.join(tmp, 'base'));
+    collector.addActionEvent(makeActionEvent());
+    const capture = (from: TraceCollector, data: string) => from.captureBeforeAction(async () => Buffer.from(data), async () => undefined);
+    await capture(collector, 'abandoned');
+    for (const name of ['alice', 'bob']) collector.recordTerminalCapture((await capture(collector, name)).actionIndex, name);
+    const zipPath = packageTrace(collector, {
+      testFile: 't.ts', testName: 'last test', testStatus: 'failed', testDuration: 100,
+      startTime: 1000, endTime: 1100, device: { serial: 'test', isEmulator: false },
+      tapsmithVersion: '0.0.0', outputDir: tmp, rootDir: tmp,
+    });
+    const offset = hookActionIndexOffset(zipPath, 2);
+    expect(offset).toBe(4);
+    const hook = new TraceCollector(makeConfig({ screenshots: true }), path.join(tmp, 'hook'));
+    hook.addActionEvent(makeActionEvent({ hasScreenshotBefore: true }), (await capture(hook, 'hook')).actionIndex);
+    appendEventsToTrace(zipPath, hook, 2000, tmp, offset);
+    const files = unzipSync(new Uint8Array(fs.readFileSync(zipPath)));
+    expect(strFromU8(files['screenshots/action-003-before.png'])).toBe('bob');
+    expect(strFromU8(files['screenshots/action-004-before.png'])).toBe('hook');
+  });
+
+  it('starts hook steps one slot per device past the count, and says when no terminal capture was taken', () => {
     const zipPath = packageBaseTrace();
-    expect(readTraceActionCount(zipPath)).toBe(2);
+    // A slot whose capture failed is still skipped.
+    expect(hookActionIndexOffset(zipPath, 2)).toBe(4);
+    expect(hookActionIndexOffset(zipPath, 0)).toBe(3);
+    const metadata = JSON.parse(strFromU8(unzipSync(new Uint8Array(fs.readFileSync(zipPath)))['metadata.json']));
+    expect(metadata.terminalCaptures).toEqual([]);
   });
 
   it('appends hook events, screenshots, and hierarchies to an existing archive', async () => {
@@ -328,7 +372,7 @@ describe('appendEventsToTrace', () => {
     }), actionIndex);
     hookCollector.endGroup();
 
-    appendEventsToTrace(zipPath, hookCollector, Date.now(), tmp, readTraceActionCount(zipPath) + 1);
+    appendEventsToTrace(zipPath, hookCollector, Date.now(), tmp, hookActionIndexOffset(zipPath, 1));
 
     const files = unzipSync(new Uint8Array(fs.readFileSync(zipPath)));
     const events = strFromU8(files['trace.json']).trim().split('\n')
@@ -385,7 +429,7 @@ describe('appendEventsToTrace', () => {
     // actionCount must not absorb the offset's +1 slack in that case.
     const hookCollector = new TraceCollector(makeConfig(), path.join(tmp, 'hook'));
     hookCollector.addLogcatEntry('log', 'teardown message');
-    appendEventsToTrace(zipPath, hookCollector, Date.now(), tmp, readTraceActionCount(zipPath) + 1);
+    appendEventsToTrace(zipPath, hookCollector, Date.now(), tmp, hookActionIndexOffset(zipPath, 1));
 
     const files = unzipSync(new Uint8Array(fs.readFileSync(zipPath)));
     const metadata = JSON.parse(strFromU8(files['metadata.json']));

@@ -18,6 +18,7 @@ import type {
   AnyTraceEvent,
   ConsoleLevel,
   SourceLocation,
+  TerminalCapture,
   TraceConfig,
 } from './types.js';
 
@@ -318,6 +319,7 @@ export class TraceCollector {
   /** Whether this trace already says a screenshot failed. */
   private _screenshotFailureNoted = false;
   private _hierarchies: HierarchyCapture[] = [];
+  private _terminalCaptures: TerminalCapture[] = [];
   private _groupStack: string[] = [];
   /**
    * Pending group-start events that haven't been emitted yet — held back
@@ -376,6 +378,11 @@ export class TraceCollector {
     return this._screenshots;
   }
 
+  /** The end-of-test captures, see `recordTerminalCapture`. */
+  get terminalCaptures(): readonly TerminalCapture[] {
+    return this._terminalCaptures;
+  }
+
   get hierarchies(): readonly HierarchyCapture[] {
     return this._hierarchies;
   }
@@ -432,8 +439,7 @@ export class TraceCollector {
    * nothing, but the index its capture reserved is still spent: leave it
    * behind `_actionIndex` and `actionCount` falls short of the next
    * reservation, so the terminal screenshots the runner reserves afterwards
-   * land past where the viewer looks for them (`actionCount + ordinal`) and
-   * the afterAll amendment offset can collide with them.
+   * leave a gap after the last step.
    */
   private _dropFencedReservation(reserved: number | undefined): void {
     if (reserved !== undefined) this._actionIndex = Math.max(this._actionIndex, reserved + 1);
@@ -740,11 +746,14 @@ export class TraceCollector {
   }
 
   /**
-   * Flush buffered screenshot/hierarchy data for a given action index via
-   * the live event callback.  Used to stream the final end-of-test screenshot
-   * to UI mode without emitting a visible action event.
+   * Record that the capture at `actionIndex` is a device's end-of-test one. No
+   * step claims it, so the archive lists it by index and device, and UI mode
+   * gets it as an internal marker event that makes no visible row.
    */
-  emitPendingCaptures(actionIndex: number): void {
+  recordTerminalCapture(actionIndex: number, deviceId?: string): void {
+    const captured = this._screenshots.some((s) => s.archivePath === screenshotArchivePath(actionIndex, 'before'))
+      || this._hierarchies.some((h) => h.archivePath === hierarchyArchivePath(actionIndex, 'before'));
+    if (captured) this._terminalCaptures.push({ actionIndex, ...(deviceId ? { deviceId } : {}) });
     if (!this._onEvent) return;
     const pending = this._pendingCaptures.get(actionIndex);
     if (pending) {
@@ -758,6 +767,7 @@ export class TraceCollector {
           timestamp: Date.now(),
           category: 'other',
           action: '__final_screenshot',
+          ...(deviceId ? { deviceId } : {}),
           duration: 0,
           success: true,
           log: [],

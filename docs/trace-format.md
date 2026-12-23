@@ -102,6 +102,7 @@ Symlinks are handled in both directions:
 | `traceConfig` | object | Which channels were recorded: `screenshots`, `snapshots`, `sources`, `network`, `deviceLogs` and `daemonLogs`, all booleans. |
 | `actionCount` | integer | Size of the action-index space: one past the highest index used. |
 | `screenshotCount` | integer | Screenshot members in the archive. |
+| `terminalCaptures` | object[] | The captures taken after the last step: `{ actionIndex, deviceId }`, one per device that gave one. `deviceId` is only there in multi-device tests. Empty when none was taken. Absent only in older traces. |
 | `error` | string | The test's error, if it failed. |
 | `project` | string | Project name, when projects are configured. |
 | `appState`, `appReset`, `appResetScope` | string | The [app reset](configuration.md) in effect. `appState` is a project path. |
@@ -135,7 +136,7 @@ Every event has these fields:
 |---|---|---|
 | `action` | `category`, `action`, `duration`, `success`, `hasScreenshotBefore`, `hasScreenshotAfter`, `hasHierarchyBefore`, `hasHierarchyAfter` | Optional: `selector` (serialized JSON), `inputValue`, `error`, `errorStack`, `bounds`, `point`, `endPoint`, `sourceLocation`, `stack`, `waitTime`, `retryCount`, `log`, `warning` (what the action warned about, passed or failed, such as an iOS tap that may only have closed the keyboard), `detail`, `origin`, plus the timing fields below. |
 | `assertion` | `assertion`, `passed`, `soft`, `negated`, `duration`, `attempts` | Optional: `selector`, `expected`, `actual`, `error`, `bounds`, `sourceLocation`, `stack`, the `has*` capture flags, and the timing fields. |
-| `group-start`, `group-end` | `name` | Brackets hook and test phases, for example `beforeEach Hooks` or `Test`. |
+| `group-start`, `group-end` | `name` | Brackets hook and test phases, for example `beforeEach Hooks` or `Test`. Optional: `otherTestsFollow`, `true` on the last `group-end` of a file's or describe's setup when it is repeated in the trace of a later test. Other tests may have run after that setup, so don't take the next step's screenshot for the state it left. |
 | `console` | `level`, `message`, `source` | `source`: `test` is the test code's console, `device` is logcat or syslog, and `daemon` is tapsmith-core. |
 | `error` | `message` | Optional `stack`, which is display text. |
 | `attachment` | `name`, `contentType`, `path`, `size` | Reserved: not emitted yet. `path` names an archive member. |
@@ -166,7 +167,7 @@ A step's captures are found by name:
 
 `NNN` is the `actionIndex`, zero-padded to at least three digits.
 
-After the last step, the runner takes one terminal capture per device, in the slots just past it. These give the last step an "after" view. When an `afterAll` hook's events are appended to the last test's trace, they start after those slots. So the terminal captures sit in a gap one slot per device wide, and no step claims them.
+After the last step, the runner takes one terminal capture per device, in the slots just past it. These give the last step an "after" view. When an `afterAll` hook's events are appended to the last test's trace, they start after those slots. So the terminal captures sit in a gap one slot per device wide, and no step claims them. `metadata.terminalCaptures` lists each one's index and device: use it rather than working out the slots, because an abandoned step can move them.
 
 ## `network.json` entries
 

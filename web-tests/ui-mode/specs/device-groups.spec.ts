@@ -2,9 +2,10 @@
 // pane shows one tab per device — labelled by member name — the All view has
 // a tile per device, and pick mode / gestures name the device they target.
 
+import type { Page } from "@playwright/test"
 import { test, expect } from "../fixtures.js"
 import { screenFrame } from "../messages/frames.js"
-import { action, actionStarted, group } from "../messages/trace.js"
+import { action, actionCompleted, actionStarted, group } from "../messages/trace.js"
 import { GESTURES_FILE, idleSeed, singleFileTree } from "../messages/scenarios.js"
 import { projectNode } from "../messages/tree.js"
 import type { ServerMessage } from "../../protocol.js"
@@ -35,6 +36,24 @@ async function openWithGroup(ui: {
 }) {
   ui.seed([...idleSeed(singleFileTree()), GROUP_WORKER])
   await ui.open()
+}
+
+/** A plain screenshot, told apart by its colour. */
+const frame = (rgb: [number, number, number]) => solidPng(24, 50, rgb).toString("base64")
+
+/** The screenshot panes of a group, by member name. */
+function panes(page: Page) {
+  const pane = (name: string) => page.locator(`[data-testid="screenshot-pane"][data-device="${name}"]`)
+  const image = (name: string) => pane(name).locator('img[alt^="Screenshot"]')
+  const color = (name: string) => image(name).evaluate(async (img: HTMLImageElement) => {
+    await img.decode()
+    const canvas = document.createElement("canvas")
+    canvas.width = canvas.height = 1
+    const context = canvas.getContext("2d")!
+    context.drawImage(img, 0, 0, 1, 1)
+    return [...context.getImageData(0, 0, 1, 1).data].slice(0, 3)
+  })
+  return { pane, image, color }
 }
 
 test.describe("Device groups", () => {
@@ -155,12 +174,23 @@ test.describe("Device groups", () => {
     await expect(page.getByTestId("screenshot-pane")).toHaveCount(2)
   })
 
-  // The runner's appState restore captures nothing (PILOT-1677), so a device's
-  // first frame is the one that comes with its first step, still running.
-  test("a device's first step after a restore shows its frame while it runs", async ({ ui, explorer, page }) => {
+  // The runner's appState restore captures nothing (PILOT-1677), so the first
+  // frame either device has is the one that comes with its first running step.
+  test("a step still running shows the frame it started with, on the device that is acting", async ({ ui, explorer, page }) => {
     await openWithGroup(ui)
     const pairTest = "Gestures screen > long press registers long press"
-    const image = (name: string) => page.locator(`[data-testid="screenshot-pane"][data-device="${name}"] img[alt^="Screenshot"]`)
+    const { pane, image, color } = panes(page)
+
+    const running = page.locator('[data-testid="action-item"][aria-busy="true"]')
+    // Clicked rather than left to auto-follow, which can stay on the row that
+    // just completed when the next one starts right behind it.
+    const selectRunningRow = async () => {
+      await running.click()
+      await expect(running).toHaveAttribute("data-selected", "true")
+    }
+    const withTree = (m: ReturnType<typeof actionCompleted>) => ({
+      ...m, event: { ...m.event, hasHierarchyBefore: true }, hierarchyBefore: "<hierarchy><node text=\"Send\" class=\"android.widget.Button\" bounds=\"[0,0][24,50]\" /></hierarchy>",
+    })
 
     ui.send({ type: "run-start", fileCount: 1 })
     ui.send({ type: "test-start", fullName: pairTest, filePath: GESTURES_FILE, workerId: 0, deviceCount: 2 })
@@ -172,14 +202,74 @@ test.describe("Device groups", () => {
     )
     await explorer.expandAll()
     await explorer.clickNode("long press registers long press")
-    await expect(page.getByTestId("screenshot-pane")).toHaveCount(2)
-    await expect(image("alice")).toHaveCount(0)
 
-    const screenshotBefore = solidPng(24, 50, [200, 30, 30]).toString("base64")
-    ui.send(actionStarted({ testFullName: pairTest, actionIndex: 2, action: "tap", deviceId: "bob", screenshotBefore }))
-    await expect(image("bob")).toBeVisible()
-    // Bob's screen is never shown as alice's.
-    await expect(image("alice")).toHaveCount(0)
+    const aliceTap = { testFullName: pairTest, actionIndex: 2, action: "tap", deviceId: "alice", screenshotBefore: frame([200, 30, 30]) }
+    ui.send(actionStarted(aliceTap))
+    await expect(pane("alice")).toHaveAttribute("data-acting", "true")
+    await expect(image("alice")).toBeVisible()
+    await expect.poll(() => color("alice")).toEqual([200, 30, 30])
+
+    // Bob's running step is his own: his pane is the acting one, on his frame.
+    ui.send(withTree(actionCompleted(aliceTap)))
+    await expect(running).toHaveCount(0)
+    const bobTap = { testFullName: pairTest, actionIndex: 3, action: "tap", deviceId: "bob", screenshotBefore: frame([30, 30, 200]) }
+    ui.send(actionStarted(bobTap))
+    await selectRunningRow()
+    await expect(pane("bob")).toHaveAttribute("data-acting", "true")
+    await expect.poll(() => color("bob")).toEqual([30, 30, 200])
+    await expect.poll(() => color("alice")).toEqual([200, 30, 30])
+
+    // An action's row starts while its element is still awaited, before any
+    // capture: both panes keep their latest frame, and its tree stays pickable.
+    ui.send(actionCompleted(bobTap))
+    await expect(running).toHaveCount(0)
+    const aliceWait = { testFullName: pairTest, actionIndex: 4, action: "tap", deviceId: "alice" }
+    ui.send(actionStarted(aliceWait))
+    await selectRunningRow()
+    await expect(pane("alice")).toHaveAttribute("data-acting", "true")
+    await expect.poll(() => color("alice")).toEqual([200, 30, 30])
+    await expect.poll(() => color("bob")).toEqual([30, 30, 200])
+    await expect(page.getByRole("button", { name: "Pick", exact: true })).toBeEnabled()
+    await expect(page.getByTestId("pick-note")).toHaveText("Hierarchy from an earlier step")
+
+    // The element is found: the same row starts again, now with its capture.
+    ui.send(actionStarted({ ...aliceWait, screenshotBefore: frame([30, 200, 30]) }))
+    await expect.poll(() => color("alice")).toEqual([30, 200, 30])
+
+    // Both devices acting at once (`Promise.all`): each keeps its own frame,
+    // whichever step started last.
+    await page.mouse.move(0, 0)
+    ui.send(actionStarted({ testFullName: pairTest, actionIndex: 5, action: "tap", deviceId: "bob", screenshotBefore: frame([200, 200, 30]) }))
+    await expect.poll(() => color("bob")).toEqual([200, 200, 30])
+    await expect.poll(() => color("alice")).toEqual([30, 200, 30])
+  })
+
+  // The runner streams one last screenshot per device, which makes no row.
+  test("a device's last step has its own terminal screenshot as After", async ({ ui, explorer, actions, page }) => {
+    await openWithGroup(ui)
+    const pairTest = "Gestures screen > long press registers long press"
+    const { pane, color } = panes(page)
+    const step = (actionIndex: number, name: string, deviceId: string, rgb: [number, number, number]) =>
+      actionCompleted({ testFullName: pairTest, actionIndex, action: name, deviceId, screenshotBefore: frame(rgb) })
+
+    ui.send({ type: "run-start", fileCount: 1 })
+    ui.send({ type: "test-start", fullName: pairTest, filePath: GESTURES_FILE, workerId: 0, deviceCount: 2 })
+    ui.send(
+      step(0, "tap", "alice", [200, 30, 30]),
+      step(1, "tap", "bob", [30, 30, 200]),
+      step(2, "__final_screenshot", "alice", [30, 200, 30]),
+      step(3, "__final_screenshot", "bob", [200, 200, 30]),
+    )
+    await explorer.expandAll()
+    await explorer.clickNode("long press registers long press")
+    await expect(actions.items).toHaveCount(2)
+
+    await actions.items.nth(1).click()
+    await expect(pane("bob")).toHaveAttribute("data-acting", "true")
+    await expect.poll(() => color("bob")).toEqual([30, 30, 200])
+    await page.getByRole("tab", { name: "After", exact: true }).click()
+    await expect.poll(() => color("bob")).toEqual([200, 200, 30])
+    await expect.poll(() => color("alice")).toEqual([30, 200, 30])
   })
 
   test("selecting a member tells the server which device to mirror", async ({ ui, device }) => {

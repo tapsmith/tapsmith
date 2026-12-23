@@ -31,6 +31,19 @@ describe('TraceCollector', () => {
     expect(collector.currentActionIndex).toBe(0);
   });
 
+  it('records and streams a terminal capture with the device it shows', async () => {
+    const collector = new TraceCollector(config, tempDir);
+    const streamed: AnyTraceEvent[] = [];
+    collector.setEventCallback((event) => { streamed.push(event); });
+    const { actionIndex } = await collector.captureBeforeAction(async () => Buffer.from('png'), async () => '<tree/>');
+    collector.recordTerminalCapture(actionIndex, 'bob');
+    // A capture that failed is not one.
+    const failed = await collector.captureBeforeAction(async () => undefined, async () => undefined);
+    collector.recordTerminalCapture(failed.actionIndex, 'alice');
+    expect(collector.terminalCaptures).toEqual([{ actionIndex, deviceId: 'bob' }]);
+    expect(streamed).toEqual([expect.objectContaining({ action: '__final_screenshot', actionIndex, deviceId: 'bob' })]);
+  });
+
   it('records action events with incrementing index', () => {
     const collector = new TraceCollector(config, tempDir);
     collector.addActionEvent({

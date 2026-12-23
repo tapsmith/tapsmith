@@ -195,6 +195,12 @@ export interface GroupTraceEvent extends TraceEvent {
   type: 'group-start' | 'group-end'
   /** Group name. */
   name: string
+  /**
+   * On the last `group-end` of setup replayed into a later test's trace: other
+   * tests may have run after this setup, so the steps that follow need not
+   * start on the screen it left.
+   */
+  otherTestsFollow?: boolean
 }
 
 export interface ConsoleTraceEvent extends TraceEvent {
@@ -273,6 +279,12 @@ export interface TraceMetadata {
   actionCount: number
   /** Total number of screenshots. */
   screenshotCount: number
+  /**
+   * The captures taken after the last step, one per device that gave one.
+   * Absent only in traces recorded before the field existed, where they start
+   * at `actionCount`, unless an `afterAll` hook was appended.
+   */
+  terminalCaptures?: TerminalCapture[]
   /** Error message if the test failed. */
   error?: string
   /** Project name this test belongs to (when projects are configured). */
@@ -283,6 +295,13 @@ export interface TraceMetadata {
   appReset?: string
   /** Declared app reset scope ('file' | 'test') in effect for this test. */
   appResetScope?: string
+}
+
+/** An end-of-test capture: no step claims its index. */
+export interface TerminalCapture {
+  actionIndex: number
+  /** The device's group name, in a multi-device trace. */
+  deviceId?: string
 }
 
 export interface TraceDeviceInfo {

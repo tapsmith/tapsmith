@@ -107,6 +107,26 @@ test.describe("Action list sections", () => {
     await expect(screenshotPanel.image).toBeVisible()
   })
 
+  // A later test's trace replays the file's setup, but starts on the screen the
+  // test before it left.
+  test("a replayed restore does not show the screen another test left", async ({ viewer, actions, screenshotPanel }) => {
+    await viewer.open({
+      events: [
+        group("group-start", "App reset", 0),
+        timed(actionEvent({ actionIndex: 0, action: "restoreAppState", category: "device", duration: 1300 }), 0),
+        timed(actionEvent({ actionIndex: 1, action: "restartApp", category: "device", duration: 2100 }), 1300),
+        { ...group("group-end", "App reset", 10), actionIndex: 2, otherTestsFollow: true },
+        assertionEvent({ actionIndex: 2, assertion: "toBeVisible", screenshots: { before: true } }),
+      ],
+      screenshots: { "screenshots/action-002-before.png": solidPng(270, 600) },
+    })
+    await actions.item("restartApp").click()
+    await expect(screenshotPanel.emptyState).toBeVisible()
+    await expect(screenshotPanel.image).toHaveCount(0)
+    await actions.item("toBeVisible").click()
+    await expect(screenshotPanel.image).toBeVisible()
+  })
+
   test("shows the error of an appState restore that failed", async ({ viewer, actions, detailTabs, screenshotPanel }) => {
     const error = "tar extract failed: not a gzip file"
     await viewer.open({
