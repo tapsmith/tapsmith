@@ -310,6 +310,7 @@ async fn main() -> Result<()> {
     // alongside.
     let restore_scales = service_handle.restore_animation_scales();
     let _ = tokio::join!(agent_teardown, cleanup, restore_scales);
+    ios::prefs_helper::shared().stop_all();
 
     info!("Tapsmith daemon shut down cleanly");
     Ok(())
