@@ -1825,6 +1825,10 @@ const SECURITYD_LABEL: &str = "system/com.apple.securityd";
 /// container can't collide with real app data.
 pub const KEYCHAIN_ARCHIVE_MEMBER: &str = ".tapsmith-keychain";
 
+/// File in the simulator's keychain directory while a swap is under way: the
+/// database on disk may not be the one securityd serves.
+const KEYCHAIN_SWAP_MARKER: &str = ".tapsmith-keychain-swap";
+
 /// Escape hatch: set `TAPSMITH_NO_KEYCHAIN_STATE=1` to disable all keychain
 /// capture/restore/clear behavior on simulators.
 pub fn keychain_state_disabled() -> bool {
@@ -1939,6 +1943,14 @@ async fn swap_keychain_files(
             stale.push(dest);
         }
     }
+    // From the first rename until securityd has restarted, the files on disk
+    // are not what securityd serves. The marker says so, and outlives a failed
+    // restart (or this daemon), so the next restore does not take the files
+    // for the live keychain and skip the restart (see `keychain_unchanged`).
+    let marker = keychain_dir.join(KEYCHAIN_SWAP_MARKER);
+    tokio::fs::write(&marker, b"")
+        .await
+        .context("Failed to mark the keychain swap as started")?;
     for (tmp, dest) in staged {
         tokio::fs::rename(&tmp, &dest)
             .await
@@ -1950,6 +1962,10 @@ async fn swap_keychain_files(
             .with_context(|| format!("Failed to remove stale keychain file {}", dest.display()))?;
     }
     restart_securityd(udid).await?;
+    if let Err(e) = tokio::fs::remove_file(&marker).await {
+        // Only costs the next restore a swap it might not have needed.
+        debug!(udid, error = %e, "Could not remove the keychain swap marker");
+    }
     info!(udid, "Simulator keychain restored");
     Ok(())
 }
@@ -1959,6 +1975,9 @@ async fn swap_keychain_files(
 pub enum KeychainRestore {
     /// The archived keychain held no items, so the live one was cleared.
     Cleared(KeychainClear),
+    /// The live keychain already held exactly the archived items, so it was
+    /// left alone.
+    Unchanged,
     /// The archived files were swapped in and securityd restarted.
     Swapped,
 }
@@ -1967,6 +1986,7 @@ impl KeychainRestore {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Cleared(clear) => clear.as_str(),
+            Self::Unchanged => "unchanged",
             Self::Swapped => "swapped",
         }
     }
@@ -1976,8 +1996,10 @@ impl KeychainRestore {
 /// keychain files in `src_dir` hold. An archived keychain with no items
 /// beyond a fresh keychain's own rows (an app that keeps its state outside
 /// the keychain) is restored by clearing the live one, which needs no
-/// securityd restart (see [`clear_keychain`]). Anything else, including a
-/// database the item count cannot read, is swapped in.
+/// securityd restart (see [`clear_keychain`]). One whose items the live
+/// keychain already holds needs nothing (see [`keychain_unchanged`]).
+/// Anything else, including a database that cannot be read, is swapped in.
+#[instrument(skip_all, fields(udid))]
 pub async fn restore_keychain(
     udid: &str,
     keychain_dir: &std::path::Path,
@@ -1988,8 +2010,160 @@ pub async fn restore_keychain(
             .await
             .map(KeychainRestore::Cleared);
     }
+    if keychain_unchanged(keychain_dir, src_dir).await {
+        info!(udid, "Simulator keychain already holds the archived items");
+        return Ok(KeychainRestore::Unchanged);
+    }
     swap_keychain_files(udid, keychain_dir, src_dir).await?;
     Ok(KeychainRestore::Swapped)
+}
+
+/// The keychain tables whose rows decide what an app reads back: the four
+/// item classes, and the class keys their contents are encrypted under.
+const KEYCHAIN_COMPARED_TABLES: [&str; 5] = ["genp", "inet", "keys", "cert", "metadatakeys"];
+
+/// Whether the simulator keychain at `live_dir` holds exactly the items of
+/// the archived one at `archived_dir`, so that restoring it would change
+/// nothing. A wrong `true` would leak one test's sign-in into the next, so
+/// this is `true` only when every row of every compared table was read and
+/// is the same in every column, whatever its access group. Anything it cannot
+/// tell (no database, a schema it does not know, sqlite3 failing, a swap that
+/// never got securityd restarted) is `false`.
+///
+/// Rows are compared rather than files, because securityd keeps rewriting the
+/// `-wal` and `-shm` files. An item stored again never matches its archived
+/// row, even with the same value: securityd encrypts it afresh.
+async fn keychain_unchanged(live_dir: &std::path::Path, archived_dir: &std::path::Path) -> bool {
+    match keychain_differences(live_dir, archived_dir).await {
+        Ok(differences) if differences.is_empty() => {}
+        Ok(differences) => {
+            info!(differences = %differences.join(" "), "Simulator keychain differs from the archived one");
+            return false;
+        }
+        Err(e) => {
+            debug!(error = %e, "Could not compare the simulator keychain with the archived one");
+            return false;
+        }
+    }
+    // Looked for after the comparison, not before: if the rows read above came
+    // from a swap running at the same time, its marker was written before them
+    // and is gone only once securityd has restarted.
+    match tokio::fs::try_exists(live_dir.join(KEYCHAIN_SWAP_MARKER)).await {
+        Ok(false) => true,
+        marked => {
+            debug!(
+                ?marked,
+                "An earlier keychain swap did not finish; swapping again"
+            );
+            false
+        }
+    }
+}
+
+/// How the live keychain differs from the archived one, as `<table>=<rows>`
+/// for each table with differing or repeated rows (`schema=<n>` for tables
+/// declared differently). Empty when they hold the same.
+///
+/// One sqlite3 process reads both databases, read-only and in one
+/// transaction. It is one more reader beside securityd: it sees what
+/// securityd has committed to the WAL, and does not block its writes.
+async fn keychain_differences(
+    live_dir: &std::path::Path,
+    archived_dir: &std::path::Path,
+) -> Result<Vec<String>> {
+    let live = read_only_sqlite_uri(&live_dir.join(SIM_KEYCHAIN_FILES[0]))?;
+    let archived = read_only_sqlite_uri(&archived_dir.join(SIM_KEYCHAIN_FILES[0]))?;
+    let output = bounded_output(
+        "sqlite3 keychain comparison",
+        Command::new("/usr/bin/sqlite3").args([
+            "-readonly",
+            "-bail",
+            &live,
+            &keychain_comparison_sql(&archived),
+        ]),
+        Duration::from_secs(5),
+    )
+    .await?;
+    if !output.status.success() {
+        bail!(
+            "sqlite3 exited with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    parse_keychain_comparison(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// A `file:` URI that opens the database at `path` read-only and never
+/// creates it.
+fn read_only_sqlite_uri(path: &std::path::Path) -> Result<String> {
+    let mut uri = url::Url::from_file_path(path)
+        .map_err(|()| anyhow!("{} is not an absolute path", path.display()))?;
+    uri.set_query(Some("mode=ro"));
+    Ok(uri.to_string())
+}
+
+/// SQL printing one `<name>|<count>` line for `schema` and then for each of
+/// [`KEYCHAIN_COMPARED_TABLES`]: how many rows only one of the two databases
+/// (`main` and the one at the URI `archived`) has, plus how many repeat another
+/// row of the same database. `except` compares sets, so it cannot tell how
+/// often a repeated row occurs: a table with any counts as differing.
+fn keychain_comparison_sql(archived: &str) -> String {
+    let differing = |name: &str, live: &str, archived: &str| {
+        let repeated = |rows: &str| {
+            format!(
+                "(select count(*) from ({rows})) - (select count(*) from (select distinct * from ({rows})))"
+            )
+        };
+        format!(
+            "select '{name}', (select count(*) from ({live} except {archived})) \
+             + (select count(*) from ({archived} except {live})) + {} + {};",
+            repeated(live),
+            repeated(archived)
+        )
+    };
+    let tables = KEYCHAIN_COMPARED_TABLES
+        .map(|table| format!("'{table}'"))
+        .join(",");
+    let schema = |db: &str| {
+        format!(
+            "select name, sql from {db}.sqlite_master where type = 'table' and name in ({tables})"
+        )
+    };
+    let mut sql = format!(
+        "attach '{}' as archived; begin;",
+        archived.replace('\'', "''")
+    );
+    sql.push_str(&differing("schema", &schema("main"), &schema("archived")));
+    for table in KEYCHAIN_COMPARED_TABLES {
+        sql.push_str(&differing(
+            table,
+            &format!("select * from main.{table}"),
+            &format!("select * from archived.{table}"),
+        ));
+    }
+    sql.push_str("commit;");
+    sql
+}
+
+/// The non-zero counts [`keychain_comparison_sql`] printed. An error unless
+/// the output is exactly one count for each comparison.
+fn parse_keychain_comparison(stdout: &str) -> Result<Vec<String>> {
+    let mut lines = stdout.lines();
+    let mut differences = Vec::new();
+    for name in std::iter::once("schema").chain(KEYCHAIN_COMPARED_TABLES) {
+        let count: u64 = lines
+            .next()
+            .and_then(|line| line.strip_prefix(name)?.strip_prefix('|')?.parse().ok())
+            .ok_or_else(|| anyhow!("no row count for {name} in sqlite3's output: {stdout:?}"))?;
+        if count > 0 {
+            differences.push(format!("{name}={count}"));
+        }
+    }
+    if let Some(extra) = lines.next() {
+        bail!("unexpected sqlite3 output: {extra:?}");
+    }
+    Ok(differences)
 }
 
 /// How [`clear_keychain`] cleared the simulator keychain.
@@ -2592,6 +2766,312 @@ mod tests {
                 std::fs::read(src.path().join(SIM_KEYCHAIN_FILES[0])).unwrap(),
             );
         }
+    }
+
+    /// Runs `sql` on the keychain database in `dir`, creating it if needed.
+    #[cfg(target_os = "macos")]
+    fn keychain_sql(dir: &std::path::Path, sql: &str) {
+        let status = std::process::Command::new("/usr/bin/sqlite3")
+            .arg("-bail")
+            .arg(dir.join(SIM_KEYCHAIN_FILES[0]))
+            .arg(sql)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "{sql}");
+    }
+
+    /// A signed-in app's item beside a system one, in the shape of the real
+    /// tables: `data` is the item's encrypted value, `metadatakeys` the class
+    /// keys it is encrypted under.
+    #[cfg(target_os = "macos")]
+    const SIGNED_IN_KEYCHAIN: &str = "pragma journal_mode=wal; \
+        create table genp(rowid integer primary key autoincrement, mdat real, acct blob, data blob, agrp text not null, tomb integer); \
+        create table inet(rowid integer primary key autoincrement, mdat real, srvr blob, data blob, agrp text not null); \
+        create table keys(rowid integer primary key autoincrement, klbl blob, data blob, agrp text not null); \
+        create table cert(rowid integer primary key autoincrement, subj blob, data blob, agrp text not null); \
+        create table metadatakeys(keyclass text not null, actualKeyclass text, data blob, unique(keyclass)); \
+        insert into metadatakeys values('6', '6', x'0a0b'); \
+        insert into genp values(1, 10.5, x'01', x'aa', 'com.apple.security.securityd', 0); \
+        insert into genp values(2, 11.5, x'02', x'bb00cc', 'TEAM.dev.tapsmith.testapp', 0); \
+        insert into inet values(1, 10.5, x'03', null, 'com.apple.security.octagon'); \
+        insert into keys values(1, x'04', x'dd', 'ichat'); \
+        insert into cert values(1, x'05', x'ee', 'TEAM.dev.tapsmith.testapp');";
+
+    /// The live keychain directory and an archive staged from it, as
+    /// `saveAppState` stages one.
+    #[cfg(target_os = "macos")]
+    async fn live_and_archived_keychain() -> (tempfile::TempDir, tempfile::TempDir) {
+        let live = tempfile::tempdir().unwrap();
+        keychain_sql(live.path(), SIGNED_IN_KEYCHAIN);
+        let archived = tempfile::tempdir().unwrap();
+        stage_keychain_files(live.path(), archived.path())
+            .await
+            .unwrap();
+        (live, archived)
+    }
+
+    /// Restores `archived` onto `live` with a udid no simulator has: a swap
+    /// installs the files, then fails to restart securityd.
+    #[cfg(target_os = "macos")]
+    async fn assert_swapped(live: &std::path::Path, archived: &std::path::Path, why: &str) {
+        let result = restore_keychain("not-a-udid", live, archived).await;
+        assert!(result.is_err(), "{why}: expected a swap, got {result:?}");
+        assert_eq!(
+            std::fs::read(live.join(SIM_KEYCHAIN_FILES[0])).unwrap(),
+            std::fs::read(archived.join(SIM_KEYCHAIN_FILES[0])).unwrap(),
+            "{why}"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn restoring_the_items_already_in_place_leaves_the_keychain_alone() {
+        let (live, archived) = live_and_archived_keychain().await;
+        // The files differ (as they do seconds after any save) while the
+        // items do not.
+        keychain_sql(
+            live.path(),
+            "create table ckstate(x); insert into ckstate values(1);",
+        );
+        let db = live.path().join(SIM_KEYCHAIN_FILES[0]);
+        let before = std::fs::read(&db).unwrap();
+        assert_ne!(
+            before,
+            std::fs::read(archived.path().join(SIM_KEYCHAIN_FILES[0])).unwrap()
+        );
+        let outcome = restore_keychain("not-a-udid", live.path(), archived.path())
+            .await
+            .unwrap();
+        assert_eq!(outcome, KeychainRestore::Unchanged);
+        assert_eq!(outcome.as_str(), "unchanged");
+        assert_eq!(std::fs::read(&db).unwrap(), before);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn any_difference_in_the_items_is_found() {
+        // Compared directly: a swap per case would run simctl each time.
+        for (why, sql, expected) in [
+            (
+                "item added",
+                "insert into genp values(3, 12.5, x'09', x'ff', 'TEAM.dev.tapsmith.testapp', 0)",
+                "genp=1",
+            ),
+            (
+                "same key, new value",
+                "update genp set data = x'bb00cd' where rowid = 2",
+                "genp=2",
+            ),
+            (
+                "item rewritten at a later time",
+                "update genp set mdat = 11.6 where rowid = 2",
+                "genp=2",
+            ),
+            ("item deleted", "delete from genp where rowid = 2", "genp=1"),
+            (
+                "item deleted and stored again",
+                "delete from cert; insert into cert values(2, x'05', x'ee', 'TEAM.dev.tapsmith.testapp')",
+                "cert=2",
+            ),
+            (
+                "tombstone",
+                "update genp set tomb = 1 where rowid = 2",
+                "genp=2",
+            ),
+            ("internet password", "update inet set data = x'01'", "inet=2"),
+            ("key", "delete from keys", "keys=1"),
+            ("certificate", "update cert set data = null", "cert=2"),
+            (
+                "system item",
+                "insert into genp values(3, 12.5, x'09', x'ff', 'com.apple.cfnetwork', 0)",
+                "genp=1",
+            ),
+            (
+                "class key",
+                "update metadatakeys set data = x'0a0c'",
+                "metadatakeys=2",
+            ),
+            (
+                "same columns, declared differently",
+                "drop table keys; create table keys(rowid integer primary key, klbl blob, data blob, agrp text); insert into keys values(1, x'04', x'dd', 'ichat')",
+                "schema=2",
+            ),
+        ] {
+            let (live, archived) = live_and_archived_keychain().await;
+            keychain_sql(live.path(), sql);
+            assert_eq!(
+                keychain_differences(live.path(), archived.path())
+                    .await
+                    .unwrap(),
+                [expected],
+                "{why}"
+            );
+            assert!(
+                !keychain_unchanged(live.path(), archived.path()).await,
+                "{why}"
+            );
+        }
+
+        // A table with another number of columns cannot be compared at all.
+        let (live, archived) = live_and_archived_keychain().await;
+        keychain_sql(live.path(), "alter table genp add column pcss integer");
+        assert!(keychain_differences(live.path(), archived.path())
+            .await
+            .is_err());
+        assert!(!keychain_unchanged(live.path(), archived.path()).await);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn duplicate_rows_are_never_taken_for_unchanged() {
+        // No known keychain schema allows two identical rows. One that did
+        // would hide them from a comparison of sets.
+        let schema = KEYCHAIN_COMPARED_TABLES
+            .map(|table| format!("create table {table}(agrp text, data blob);"))
+            .concat();
+        let keychain = |rows: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            keychain_sql(
+                dir.path(),
+                &format!("{schema} insert into genp values {rows};"),
+            );
+            dir
+        };
+        let (a, b) = ("('app', x'aa')", "('app', x'bb')");
+        for (live_rows, archived_rows, expected) in [
+            (format!("{a}, {a}"), a.to_string(), "genp=1"),
+            (a.to_string(), format!("{a}, {a}"), "genp=1"),
+            // The same number of rows on both sides.
+            (format!("{a}, {a}, {b}"), format!("{a}, {b}, {b}"), "genp=2"),
+        ] {
+            let (live, archived) = (keychain(&live_rows), keychain(&archived_rows));
+            assert_eq!(
+                keychain_differences(live.path(), archived.path())
+                    .await
+                    .unwrap(),
+                [expected],
+                "{live_rows} / {archived_rows}"
+            );
+            assert!(!keychain_unchanged(live.path(), archived.path()).await);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn an_item_still_only_in_the_live_wal_is_seen() {
+        use std::io::Write;
+        // securityd holds the database open, so what it committed last is in
+        // the WAL and not in the db file.
+        let (live, archived) = live_and_archived_keychain().await;
+        let db = live.path().join(SIM_KEYCHAIN_FILES[0]);
+        let before = std::fs::read(&db).unwrap();
+        let mut securityd = std::process::Command::new("/usr/bin/sqlite3")
+            .arg(&db)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = securityd.stdin.take().unwrap();
+        writeln!(
+            stdin,
+            "pragma wal_autocheckpoint=0; update genp set data = x'99' where rowid = 2; select 'done';"
+        )
+        .unwrap();
+        let mut lines =
+            std::io::BufRead::lines(std::io::BufReader::new(securityd.stdout.take().unwrap()));
+        assert!(lines.any(|line| line.unwrap() == "done"));
+        assert_eq!(std::fs::read(&db).unwrap(), before);
+        assert_eq!(
+            keychain_differences(live.path(), archived.path())
+                .await
+                .unwrap(),
+            ["genp=2"]
+        );
+        assert_swapped(live.path(), archived.path(), "item in the WAL").await;
+        drop(stdin);
+        securityd.wait().unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_keychain_that_cannot_be_compared_is_swapped() {
+        let (live, archived) = live_and_archived_keychain().await;
+        for name in SIM_KEYCHAIN_FILES {
+            let _ = std::fs::remove_file(live.path().join(name));
+        }
+        assert_swapped(live.path(), archived.path(), "no live database").await;
+
+        let (live, archived) = live_and_archived_keychain().await;
+        std::fs::write(live.path().join(SIM_KEYCHAIN_FILES[0]), b"not sqlite").unwrap();
+        assert_swapped(live.path(), archived.path(), "corrupt live database").await;
+
+        // The same unknown schema on both sides: equal, but not a keychain
+        // whose items this comparison knows how to find.
+        let live = tempfile::tempdir().unwrap();
+        keychain_sql(
+            live.path(),
+            "create table items(x); insert into items values(1)",
+        );
+        let archived = tempfile::tempdir().unwrap();
+        stage_keychain_files(live.path(), archived.path())
+            .await
+            .unwrap();
+        assert_swapped(live.path(), archived.path(), "unknown schema").await;
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_swap_whose_securityd_restart_failed_is_not_taken_for_unchanged() {
+        // The first swap leaves the archived items on disk while securityd
+        // (never restarted) still serves the old ones: the next restore must
+        // swap and restart again although the files now match.
+        let (live, archived) = live_and_archived_keychain().await;
+        keychain_sql(live.path(), "delete from genp where rowid = 2");
+        assert_swapped(live.path(), archived.path(), "first restore").await;
+        assert_swapped(live.path(), archived.path(), "retry").await;
+    }
+
+    #[test]
+    fn a_keychain_comparison_needs_every_count() {
+        let all_equal = "schema|0\ngenp|0\ninet|0\nkeys|0\ncert|0\nmetadatakeys|0\n";
+        assert!(parse_keychain_comparison(all_equal).unwrap().is_empty());
+        assert_eq!(
+            parse_keychain_comparison(
+                &all_equal
+                    .replace("genp|0", "genp|2")
+                    .replace("cert|0", "cert|1")
+            )
+            .unwrap(),
+            ["genp=2", "cert=1"]
+        );
+        for incomplete in [
+            String::new(),
+            all_equal.replace("metadatakeys|0\n", ""),
+            all_equal.replace("keys|0\ncert", "cert"),
+            all_equal.replace("genp|0", "genp|"),
+            format!("{all_equal}Error: disk I/O error\n"),
+        ] {
+            assert!(
+                parse_keychain_comparison(&incomplete).is_err(),
+                "{incomplete:?}"
+            );
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn keychain_paths_with_special_characters_are_compared() {
+        let (live, archived) = live_and_archived_keychain().await;
+        let odd = tempfile::tempdir().unwrap();
+        let live_odd = odd.path().join("Sam's 100% ?a=b #1");
+        let archived_odd = odd.path().join("it's & \"archived\" %41");
+        std::fs::rename(live.path(), &live_odd).unwrap();
+        std::fs::rename(archived.path(), &archived_odd).unwrap();
+        let outcome = restore_keychain("not-a-udid", &live_odd, &archived_odd)
+            .await
+            .unwrap();
+        assert_eq!(outcome, KeychainRestore::Unchanged);
     }
 
     #[test]
