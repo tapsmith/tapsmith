@@ -36,8 +36,9 @@ function makeContext(overrides: Partial<Parameters<typeof ensureSessionReady>[0]
     }),
     pressBack: vi.fn(async () => undefined),
     clearAppData: vi.fn(async () => undefined),
-    restoreAppState: vi.fn(async () => undefined),
+    _restoreAppState: vi.fn(async () => undefined),
     restartApp: vi.fn(async () => undefined),
+    _restartApp: vi.fn(async () => undefined),
     getAppState: vi.fn(async () => 'foreground' as const),
     _resetApp: vi.fn(async (_pkg: string, opts: { mode?: 'warm' | 'restart' | 'clear' }) => resetResult(opts.mode ?? 'warm')),
   };
@@ -312,7 +313,7 @@ describe('session-preflight', () => {
 
     await executeAppReset(ctx, { ...CLEAR_FILE, appState: '/abs/auth.tar.gz' }, { phase: 'file reset' });
 
-    expect(ctx.device.restartApp).toHaveBeenCalledWith('com.example.app', undefined);
+    expect(ctx.device._restartApp).toHaveBeenCalledWith('com.example.app', { waitForIdle: true, skipTraceCapture: true });
   });
 
   it('restore policy never clears app data (appState restore owns isolation)', async () => {
@@ -325,10 +326,10 @@ describe('session-preflight', () => {
     const report = await executeAppReset(ctx, { ...CLEAR_FILE, appState: '/abs/auth.tar.gz' }, { phase: 'file reset' });
 
     expect(ctx.device.clearAppData).not.toHaveBeenCalled();
-    expect(ctx.device.restoreAppState).toHaveBeenCalledWith('com.example.app', '/abs/auth.tar.gz');
+    expect(ctx.device._restoreAppState).toHaveBeenCalledWith('com.example.app', '/abs/auth.tar.gz', { skipTraceCapture: true });
     // On Android without an idle wait, which an animating screen would hold
     // for 10 s (PILOT-1553); the readiness check and render wait follow.
-    expect(ctx.device.restartApp).toHaveBeenCalledWith('com.example.app', { waitForIdle: false });
+    expect(ctx.device._restartApp).toHaveBeenCalledWith('com.example.app', { waitForIdle: false, skipTraceCapture: true });
     expect(report).toMatchObject({ origin: 'inline', modeUsed: 'restore', fellBack: false });
     expect(report.steps.map((s) => s.name)).toEqual(['restoreAppState', 'restartApp', 'ensureSessionReady', 'waitForAppReady']);
   });
@@ -339,7 +340,7 @@ describe('session-preflight', () => {
     const report = await executeAppReset(ctx, { mode: 'restart', scope: 'file', appState: '' }, { phase: 'file reset' });
 
     expect(ctx.device._resetApp).toHaveBeenCalledWith('com.example.app', expect.objectContaining({ mode: 'clear' }));
-    expect(ctx.device.restoreAppState).not.toHaveBeenCalled();
+    expect(ctx.device._restoreAppState).not.toHaveBeenCalled();
     expect(report.modeUsed).toBe('clear');
   });
   it('restart policy asks the daemon for a restart and passes the policy inputs through', async () => {
@@ -820,7 +821,7 @@ describe('session-preflight', () => {
       // A restore relaunches the app: a new process with its own boot token,
       // and a write count that starts again from zero.
       let launches = 0;
-      vi.mocked(ctx.device.restartApp).mockImplementation(async () => {
+      vi.mocked(ctx.device._restartApp).mockImplementation(async () => {
         launches += 1;
         app.boot = `relaunch${launches}`;
         if (app.writes !== undefined) app.writes = 0;
@@ -834,7 +835,7 @@ describe('session-preflight', () => {
 
       const report = await executeAppReset(ctx, RESTORE_WARM, { phase: 'before test' });
 
-      expect(ctx.device.restoreAppState).toHaveBeenCalledWith('com.example.app', ARCHIVE);
+      expect(ctx.device._restoreAppState).toHaveBeenCalledWith('com.example.app', ARCHIVE, { skipTraceCapture: true });
       expect(ctx.device._resetApp).not.toHaveBeenCalled();
       expect(report).toMatchObject({ modeUsed: 'restore', fellBack: false });
       expect(report.reason).toMatch(/^warm skipped: no earlier restore of auth\.tar\.gz to compare against/);
@@ -844,13 +845,13 @@ describe('session-preflight', () => {
     it('resets warm, keeping the data, while the app has written nothing since the restore', async () => {
       const { ctx } = hookedApp({ boot: 'b0', writes: 0 });
       await executeAppReset(ctx, RESTORE_WARM, { phase: 'before test' });
-      vi.mocked(ctx.device.restoreAppState).mockClear();
-      vi.mocked(ctx.device.restartApp).mockClear();
+      vi.mocked(ctx.device._restoreAppState).mockClear();
+      vi.mocked(ctx.device._restartApp).mockClear();
 
       const report = await executeAppReset(ctx, { ...RESTORE_WARM, route: '/profile' }, { phase: 'before test' });
 
-      expect(ctx.device.restoreAppState).not.toHaveBeenCalled();
-      expect(ctx.device.restartApp).not.toHaveBeenCalled();
+      expect(ctx.device._restoreAppState).not.toHaveBeenCalled();
+      expect(ctx.device._restartApp).not.toHaveBeenCalled();
       expect(ctx.device._resetApp).toHaveBeenCalledWith('com.example.app', expect.objectContaining({
         mode: 'warm', keepAppData: true, fallback: false, recoverable: true, target: '/profile',
       }));
@@ -869,7 +870,7 @@ describe('session-preflight', () => {
       const report = await executeAppReset(ctx, RESTORE_WARM, { phase: 'before test' });
 
       expect(ctx.device._resetApp).not.toHaveBeenCalled();
-      expect(ctx.device.restoreAppState).toHaveBeenCalledTimes(2);
+      expect(ctx.device._restoreAppState).toHaveBeenCalledTimes(2);
       expect(report.modeUsed).toBe('restore');
       expect(report.reason).toBe('warm skipped: the app wrote persisted data since the restore (2 writes)');
       expect(ctx.capabilities?.appStateBaseline).toMatchObject({ archive: ARCHIVE, boot: 'relaunch2', writes: 0 });
@@ -954,7 +955,7 @@ describe('session-preflight', () => {
       const report = await executeAppReset(ctx, { ...RESTORE_WARM, appState: OTHER_ARCHIVE }, { phase: 'before test' });
 
       expect(ctx.device._resetApp).not.toHaveBeenCalled();
-      expect(ctx.device.restoreAppState).toHaveBeenLastCalledWith('com.example.app', OTHER_ARCHIVE);
+      expect(ctx.device._restoreAppState).toHaveBeenLastCalledWith('com.example.app', OTHER_ARCHIVE, { skipTraceCapture: true });
       expect(report.reason).toBe('warm skipped: the last restore on this device was of auth.tar.gz');
     });
 
@@ -984,7 +985,7 @@ describe('session-preflight', () => {
 
       const report = await executeAppReset(ctx, RESTORE_WARM, { phase: 'before test' });
 
-      expect(ctx.device.restoreAppState).toHaveBeenCalledTimes(2);
+      expect(ctx.device._restoreAppState).toHaveBeenCalledTimes(2);
       expect(report).toMatchObject({ modeUsed: 'restore', fellBack: true });
       expect(report.reason).toMatch(/^warm reset keeping auth\.tar\.gz failed \(.*no onReload\); restored it cold/);
       expect(report.steps.find((s) => s.name === 'resetApp')?.ok).toBe(false);
@@ -1002,7 +1003,7 @@ describe('session-preflight', () => {
 
       const report = await executeAppReset(ctx, RESTORE_WARM, { phase: 'before test' });
 
-      expect(ctx.device.restoreAppState).toHaveBeenCalledTimes(2);
+      expect(ctx.device._restoreAppState).toHaveBeenCalledTimes(2);
       expect(report).toMatchObject({ modeUsed: 'restore', fellBack: true });
       expect(report.reason).toBe('the app wrote persisted data during the warm reset (1 write); restored auth.tar.gz cold');
       expect(ctx.capabilities?.appStateBaseline).toMatchObject({ archive: ARCHIVE, boot: 'relaunch2', writes: 0 });
@@ -1015,7 +1016,7 @@ describe('session-preflight', () => {
 
       const report = await executeAppReset(ctx, RESTORE_WARM, { phase: 'before test' });
 
-      expect(ctx.device.restoreAppState).toHaveBeenCalledTimes(2);
+      expect(ctx.device._restoreAppState).toHaveBeenCalledTimes(2);
       expect(report).toMatchObject({ modeUsed: 'restore', fellBack: true });
     });
 
@@ -1030,7 +1031,7 @@ describe('session-preflight', () => {
 
       const report = await executeAppReset(ctx, RESTORE_WARM, { phase: 'before test' });
 
-      expect(ctx.device.restoreAppState).toHaveBeenCalledTimes(2);
+      expect(ctx.device._restoreAppState).toHaveBeenCalledTimes(2);
       expect(report).toMatchObject({ modeUsed: 'restore', fellBack: true });
       expect(report.reason).toBe('the warm reset relaunched the app (cold relaunch: warm-window bound reached (10 resets)), so writes made just before it cannot be ruled out; restored auth.tar.gz cold');
       expect(ctx.capabilities?.appStateBaseline).toMatchObject({ archive: ARCHIVE, boot: 'relaunch2', writes: 0 });
@@ -1056,7 +1057,7 @@ describe('session-preflight', () => {
 
       const report = await executeAppReset(ctx, RESTORE_WARM, { phase: 'before test' });
 
-      expect(ctx.device.restoreAppState).toHaveBeenCalledTimes(2);
+      expect(ctx.device._restoreAppState).toHaveBeenCalledTimes(2);
       expect(report).toMatchObject({ modeUsed: 'restore', fellBack: true });
       expect(report.reason).toBe('the warm reset relaunched the app, so writes made just before it cannot be ruled out; restored auth.tar.gz cold');
     });
@@ -1074,7 +1075,7 @@ describe('session-preflight', () => {
 
       expect(report).toMatchObject({ modeUsed: 'restore', fellBack: true });
       expect(report.reason).toBe("could not read the app's write count after the warm reset; restored auth.tar.gz cold");
-      expect(ctx.device.restoreAppState).toHaveBeenCalledTimes(2);
+      expect(ctx.device._restoreAppState).toHaveBeenCalledTimes(2);
     });
 
     it('restores cold when the archive was saved again since it was restored', async () => {
@@ -1106,7 +1107,7 @@ describe('session-preflight', () => {
 
       const report = await executeAppReset(ctx, RESTORE_WARM, { phase: 'before test' });
 
-      expect(ctx.device.restoreAppState).toHaveBeenCalledTimes(2);
+      expect(ctx.device._restoreAppState).toHaveBeenCalledTimes(2);
       expect(report).toMatchObject({ modeUsed: 'restore', fellBack: true });
       expect(report.reason).toMatch(/^tapsmith-core did not pass the request to keep the app's data on to the app \(a daemon older than this SDK.*\); restored auth\.tar\.gz cold$/);
       vi.mocked(ctx.device._resetApp).mockClear();
@@ -2820,7 +2821,7 @@ describe('session-preflight', () => {
 
         await executeAppReset(ctx, { ...CLEAR_FILE, appState: '/abs/auth.tar.gz' }, { phase: 'file reset' });
 
-        expect(ctx.device.restoreAppState).toHaveBeenCalled();
+        expect(ctx.device._restoreAppState).toHaveBeenCalled();
         expect(ctx.capabilities?.hooksDetected).toBe(true);
       });
 

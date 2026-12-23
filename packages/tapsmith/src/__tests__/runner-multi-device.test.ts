@@ -58,8 +58,9 @@ function makeDevice(name: string) {
     terminateApp: record('terminateApp'),
     launchApp: record('launchApp'),
     restartApp: record('restartApp'),
+    _restartApp: record('restartApp'),
     clearAppData: record('clearAppData'),
-    restoreAppState: record('restoreAppState'),
+    _restoreAppState: record('restoreAppState'),
     openDeepLink: record('openDeepLink'),
     _resetApp: vi.fn(async (_pkg: string, opts: { mode?: 'warm' | 'restart' | 'clear' }) => {
       const mode = opts.mode ?? 'warm';

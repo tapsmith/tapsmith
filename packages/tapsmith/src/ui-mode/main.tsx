@@ -7,7 +7,7 @@ import { useState, useCallback, useMemo, useRef, useEffect } from 'preact/hooks'
 import type { ServerMessage, ClientMessage, TestTreeNode, WorkerInfo, DeviceActivityMessage, UIPreferences, ConfigStatusMessage } from './ui-protocol.js';
 import { inferDevicePlatform, DEFAULT_UI_PREFERENCES, type DevicePlatform } from './ui-protocol.js';
 import type { ActionTraceEvent, AssertionTraceEvent, TraceMetadata, TraceDeviceInfo, SourceLocation } from '../trace/types.js';
-import { actingDevice, frameIndexForDevice, hierarchyForDeviceFrame, isMultiDevice, laneStripMinHeight, type DeviceGroupView } from '../trace-viewer/components/device-frames.js';
+import { actingDevice, isMultiDevice, laneStripMinHeight, appResetsOf, resolveGroupHierarchy, type DeviceGroupView } from '../trace-viewer/components/device-frames.js';
 import { sortEventsByStartTime } from '../trace/sort-events.js';
 import { useWebSocket } from './hooks/use-websocket.js';
 import {
@@ -658,24 +658,22 @@ function App() {
     return {
       devices: viewedGroupDevices,
       actionEvents,
+      resets: appResetsOf(traceEvents),
+      running: currentTrace?.inFlightAction ?? undefined,
       actionCount: liveActionCount,
+      screenshots,
       hierarchies,
       activeDevice: override ?? acting,
       onActiveDeviceChange: setActiveDeviceOverride,
     };
-  }, [viewedGroupDevices, actionEvents, liveActionCount, hierarchies, selectedEvent, activeDeviceOverride]);
+  }, [viewedGroupDevices, actionEvents, traceEvents, currentTrace?.inFlightAction, liveActionCount, screenshots, hierarchies, selectedEvent, activeDeviceOverride]);
 
   // Hierarchy for the current action (used by locator playground) — resolved
   // to depict the same moment as the displayed screenshot, borrowing for
   // actions that capture none (network family). PILOT-302.
   const currentHierarchy = useMemo(() => {
     if (!selectedEvent) return undefined;
-    // A non-acting pane is bound to its own device's frame, not the step's.
-    if (group && group.activeDevice && group.activeDevice !== actingDevice(group, selectedEvent)) {
-      const frame = frameIndexForDevice(group, group.activeDevice, selectedEvent.actionIndex, screenshotVariant);
-      const xml = hierarchyForDeviceFrame(group, frame);
-      return xml ? { xml } : undefined;
-    }
+    if (group) return resolveGroupHierarchy(group, selectedEvent, screenshotVariant);
     return resolveActionHierarchy(hierarchies, screenshots, selectedEvent.actionIndex, screenshotVariant);
   }, [selectedEvent, hierarchies, screenshots, screenshotVariant, group]);
 
@@ -1109,6 +1107,7 @@ function App() {
             const inFlightAction: InFlightAction = ev.type === 'action'
               ? {
                   actionIndex: ev.actionIndex,
+                  deviceId: ev.deviceId,
                   kind: 'action',
                   category: ev.category,
                   label: ev.action,
@@ -1124,6 +1123,7 @@ function App() {
                 }
               : {
                   actionIndex: ev.actionIndex,
+                  deviceId: ev.deviceId,
                   kind: 'assertion',
                   category: 'other',
                   label: ev.assertion,
