@@ -9,6 +9,7 @@ pub mod launch_gate;
 pub mod loopback_watch;
 #[cfg(target_os = "macos")]
 pub mod physical_device_proxy;
+pub mod prefs_helper;
 pub mod recording;
 pub mod screenshot;
 pub mod sim_ca_trust;

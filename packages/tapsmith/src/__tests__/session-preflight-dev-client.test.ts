@@ -68,6 +68,7 @@ function makeContext(screens: string[], overrides: { rootDir?: string; platform?
     terminateApp: vi.fn(async () => undefined),
     launchApp: vi.fn(async () => undefined),
     restartApp: vi.fn(async () => undefined),
+    _restartApp: vi.fn(async () => undefined),
     openDeepLink: vi.fn(async (_url: string, _options?: { forceColdLaunch?: boolean }) => undefined),
     waitForIdle: vi.fn(async () => undefined),
     currentPackage: vi.fn(async () => PKG),
@@ -75,7 +76,7 @@ function makeContext(screens: string[], overrides: { rootDir?: string; platform?
     locator: vi.fn(() => ({ tap: vi.fn(async () => undefined) }) as never),
     pressBack: vi.fn(async () => undefined),
     clearAppData: vi.fn(async () => undefined),
-    restoreAppState: vi.fn(async () => undefined),
+    _restoreAppState: vi.fn(async () => undefined),
     getAppState: vi.fn(async () => 'foreground' as const),
     _resetApp: vi.fn(async () => ({
       modeRequested: 'clear' as const, modeUsed: 'clear' as const, fellBack: false, coldLaunch: true,
