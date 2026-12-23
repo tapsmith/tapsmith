@@ -23,14 +23,15 @@ pub fn save_command(pkg: &str, data_dir: &str, device_tmp: &str, is_root: bool) 
     }
 }
 
-/// Whether adbd is root, and the app's uid if `pm` gave one. Asks both in one
-/// `adb shell`, as starting one is much of what each costs (PILOT-1678).
+/// Whether adbd is root and, if it is, the app's uid if `pm` gave one. Asks
+/// both in one `adb shell`, as starting one is much of what each costs
+/// (PILOT-1678).
 ///
 /// `None` for the uid is no reason to refuse: [`package_uid`] tells an app that
 /// isn't installed from a `pm` that failed.
 pub async fn root_and_uid(serial: &str, pkg: &str) -> (bool, Option<String>) {
     let is_root = |id: &str| id.contains("uid=0");
-    match crate::adb::shell(serial, &format!("id; {}", uid_command(pkg))).await {
+    match crate::adb::shell(serial, &root_and_uid_command(pkg)).await {
         Ok(out) => (is_root(&out), parse_package_uid(&out, pkg)),
         // That is `pm` failing or hanging, which says nothing about root.
         Err(_) => {
@@ -38,6 +39,15 @@ pub async fn root_and_uid(serial: &str, pkg: &str) -> (bool, Option<String>) {
             (id.is_ok_and(|id| is_root(&id)), None)
         }
     }
+}
+
+/// Only root has a use for the uid, so without it the device doesn't start
+/// `pm`, which could hang.
+fn root_and_uid_command(pkg: &str) -> String {
+    format!(
+        "id=$(id); echo \"$id\"; case \"$id\" in *uid=0*) {};; esac",
+        uid_command(pkg)
+    )
 }
 
 fn uid_command(pkg: &str) -> String {

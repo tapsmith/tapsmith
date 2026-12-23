@@ -2938,7 +2938,7 @@ esac
                 "echo 'uid=2000(shell)'"
             };
             let pm = format!(
-                "[ -e \"${FAKE_DEVICE}/not_installed\" ] || printf 'package:{PKG}.debug uid:10999\\npackage:{PKG} uid:{APP_UID}\\n'"
+                "echo 'pm has run' >> \"${FAKE_DEVICE}/log\"; [ -e \"${FAKE_DEVICE}/not_installed\" ] || printf 'package:{PKG}.debug uid:10999\\npackage:{PKG} uid:{APP_UID}\\n'"
             );
             for (name, body) in [
                 ("adb", FAKE_ADB.trim_start_matches("#!/bin/sh\n")),
@@ -3135,6 +3135,7 @@ esac
         // Root and the uid take one call between them.
         assert_eq!(log.matches("shell id").count(), 1, "{log}");
         assert_eq!(log.matches("pm list packages").count(), 1, "{log}");
+        assert_eq!(log.matches("pm has run").count(), 1, "{log}");
         assert_eq!(device.leftovers(), 0);
     }
 
@@ -3151,7 +3152,10 @@ esac
             Some("saved")
         );
         assert_eq!(device.read_app_file("shared_prefs/live.xml"), None);
-        assert!(!device.log().contains("chown"), "{}", device.log());
+        let log = device.log();
+        assert!(!log.contains("chown"), "{log}");
+        // It has no use for the uid, so a `pm` that hangs can't hold it up.
+        assert!(!log.contains("pm has run"), "{log}");
         assert_eq!(device.leftovers(), 0);
     }
 
