@@ -5,6 +5,8 @@ use anyhow::{anyhow, bail, Context, Result};
 use tokio::process::Command;
 use tracing::{debug, info, instrument, warn};
 
+use super::prefs_helper::{self, PreferencesHelpers};
+
 /// Ceiling for a simctl/xcrun invocation on an RPC hot path.
 /// CoreSimulatorService can wedge for many minutes on loaded CI hosts
 /// (observed 6–12 min after network-capture system-proxy churn); an
@@ -1434,7 +1436,15 @@ pub async fn clear_container(container_path: &str) -> Result<()> {
 /// domain by path): the app's own (`<bundle_id>`), which `cfprefsd` may hold
 /// before its plist is written, and one per plist under
 /// `Library/Preferences` (suites such as `UserDefaults(suiteName:)`).
+///
+/// None for a container that is gone (its app was uninstalled). `cfprefsd` can
+/// still hold that app's values, and asking it about them, or writing out
+/// what it answers, would create the directory again: a save or restore would
+/// then succeed for an app that is not there.
 pub async fn preference_domains(container: &str, bundle_id: &str) -> Vec<std::path::PathBuf> {
+    if !std::path::Path::new(container).is_dir() {
+        return Vec::new();
+    }
     let dir = std::path::Path::new(container)
         .join("Library")
         .join("Preferences");
@@ -1463,11 +1473,16 @@ fn domain_plist(domain: &std::path::Path) -> std::path::PathBuf {
 }
 
 /// Run `defaults <args…>` inside the simulator, so it talks to the
-/// simulator's `cfprefsd`.
-async fn simulator_defaults(udid: &str, args: &[&str]) -> Result<std::process::Output> {
+/// simulator's `cfprefsd`. The slow way: used for what the simulator's
+/// [`PreferencesHelpers`] helper could not do.
+async fn simulator_defaults(
+    xcrun: &std::path::Path,
+    udid: &str,
+    args: &[&str],
+) -> Result<std::process::Output> {
     bounded_output(
         "simctl spawn defaults",
-        Command::new("xcrun")
+        Command::new(xcrun)
             .args(["simctl", "spawn", udid, "defaults"])
             .args(args),
         SIMCTL_TIMEOUT,
@@ -1475,8 +1490,9 @@ async fn simulator_defaults(udid: &str, args: &[&str]) -> Result<std::process::O
     .await
 }
 
-/// Run `op` on every item at once (each is one `simctl spawn`, most of whose
-/// cost is waiting), and fail with the first error once all have finished.
+/// Run `op` on every item at once (each may be one `simctl spawn`, most of
+/// whose cost is waiting), and fail with the first error once all have
+/// finished.
 async fn run_all<T, F, Fut>(items: Vec<T>, op: F) -> Result<()>
 where
     F: Fn(T) -> Fut,
@@ -1509,16 +1525,37 @@ fn is_missing_domain_error(stderr: &str) -> bool {
 /// above [`preference_domains`]). Run before the container's files are
 /// deleted, with the app stopped. The domains are deleted in parallel.
 pub async fn delete_app_preferences(udid: &str, container: &str, bundle_id: &str) -> Result<()> {
+    delete_preferences(prefs_helper::shared(), udid, container, bundle_id).await
+}
+
+async fn delete_preferences(
+    helpers: &'static PreferencesHelpers,
+    udid: &str,
+    container: &str,
+    bundle_id: &str,
+) -> Result<()> {
     let domains = preference_domains(container, bundle_id).await;
     let udid = udid.to_string();
     run_all(domains, |domain| {
         let udid = udid.clone();
         async move {
             let domain = domain.to_string_lossy();
-            let output = simulator_defaults(&udid, &["delete", &domain]).await?;
+            let failed = match helpers.delete(&udid, &domain).await {
+                Ok(()) => return Ok(()),
+                Err(e) => e,
+            };
+            debug!(%domain, error = %failed, "clearing UserDefaults through simctl");
+            let output = simulator_defaults(&helpers.xcrun, &udid, &["delete", &domain]).await?;
             let stderr = String::from_utf8_lossy(&output.stderr);
-            if output.status.success() || is_missing_domain_error(&stderr) {
+            if output.status.success() {
                 Ok(())
+            } else if is_missing_domain_error(&stderr) {
+                // `defaults` also says this of a domain `cfprefsd` could not
+                // empty, and the helper refuses only one that holds values.
+                match failed.downcast_ref::<prefs_helper::Refused>() {
+                    Some(why) => Err(anyhow!("could not clear {domain}: {why}")),
+                    None => Ok(()),
+                }
             } else {
                 Err(anyhow!(
                     "defaults delete {domain} exited with {}: {}",
@@ -1534,10 +1571,20 @@ pub async fn delete_app_preferences(udid: &str, container: &str, bundle_id: &str
 /// Load the plists now under the container's `Library/Preferences` (just
 /// extracted from an app-state archive) into the simulator's `cfprefsd`, so
 /// the app reads them rather than what `cfprefsd` cached before the restore.
-pub async fn import_app_preferences(udid: &str, container: &str) -> Result<()> {
+pub async fn import_app_preferences(udid: &str, container: &str, bundle_id: &str) -> Result<()> {
+    import_preferences(prefs_helper::shared(), udid, container, bundle_id).await
+}
+
+async fn import_preferences(
+    helpers: &'static PreferencesHelpers,
+    udid: &str,
+    container: &str,
+    bundle_id: &str,
+) -> Result<()> {
     let dir = std::path::Path::new(container)
         .join("Library")
         .join("Preferences");
+    let own = domain_plist(&dir.join(bundle_id));
     let mut plists = Vec::new();
     if let Ok(mut entries) = tokio::fs::read_dir(&dir).await {
         while let Ok(Some(entry)) = entries.next_entry().await {
@@ -1550,12 +1597,29 @@ pub async fn import_app_preferences(udid: &str, container: &str) -> Result<()> {
     let udid = udid.to_string();
     run_all(plists, |plist| {
         let udid = udid.clone();
+        // `<bundle_id>.plist` is always the app's preferences: damaged, it
+        // must fail the restore.
+        let may_be_other_data = plist != own;
         async move {
+            let is_other_data = may_be_other_data
+                && tokio::fs::read(&plist)
+                    .await
+                    .is_ok_and(|bytes| !is_dictionary_plist(&bytes));
             let domain = plist.with_extension("");
             let domain = domain.to_string_lossy();
             let plist = plist.to_string_lossy();
-            let output = simulator_defaults(&udid, &["import", &domain, &plist]).await?;
+            match helpers.import(&udid, &domain, &plist).await {
+                Ok(()) => return Ok(()),
+                Err(e) => debug!(%domain, error = %e, "loading UserDefaults through simctl"),
+            }
+            let output =
+                simulator_defaults(&helpers.xcrun, &udid, &["import", &domain, &plist]).await?;
             if output.status.success() {
+                Ok(())
+            } else if is_other_data {
+                // An app's own data kept in that folder, which `cfprefsd`
+                // has no part in: the extract has already restored it.
+                debug!(%domain, "not a UserDefaults plist; left as extracted");
                 Ok(())
             } else {
                 Err(anyhow!(
@@ -1578,33 +1642,48 @@ pub async fn write_back_app_preferences(
     container: &str,
     bundle_id: &str,
 ) -> Result<()> {
+    write_back_preferences(prefs_helper::shared(), udid, container, bundle_id).await
+}
+
+async fn write_back_preferences(
+    helpers: &'static PreferencesHelpers,
+    udid: &str,
+    container: &str,
+    bundle_id: &str,
+) -> Result<()> {
     let domains = preference_domains(container, bundle_id).await;
     let udid = udid.to_string();
     run_all(domains, |domain| {
         let udid = udid.clone();
         async move {
-            let domain_str = domain.to_string_lossy().into_owned();
-            let output = simulator_defaults(&udid, &["export", &domain_str, "-"]).await?;
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            if !output.status.success() {
-                if is_missing_domain_error(&stderr) {
-                    return Ok(());
-                }
-                bail!(
-                    "defaults export {domain_str} exited with {}: {}",
-                    output.status,
-                    stderr.trim()
-                );
-            }
+            // Read first: asked through the helper about a file that is not a
+            // dictionary (an app's own data kept in that folder), `cfprefsd`
+            // deletes the file. So one that cannot be read is left alone.
             let plist = domain_plist(&domain);
-            let on_disk = tokio::fs::read(&plist).await.ok();
-            if !should_write_back_preferences(on_disk.as_deref(), &output.stdout) {
+            let on_disk = match tokio::fs::read(&plist).await {
+                Ok(contents) => Some(contents),
+                Err(e) => match e.kind() {
+                    std::io::ErrorKind::NotFound => None,
+                    std::io::ErrorKind::IsADirectory => return Ok(()),
+                    _ => {
+                        return Err(e)
+                            .with_context(|| format!("Failed to read {}", plist.display()))
+                    }
+                },
+            };
+            if on_disk.as_deref().is_some_and(|b| !is_dictionary_plist(b)) {
+                return Ok(());
+            }
+            let Some(exported) = export_domain(helpers, &udid, &domain).await? else {
+                return Ok(());
+            };
+            if !should_write_back_preferences(on_disk.as_deref(), &exported) {
                 return Ok(());
             }
             if let Some(parent) = plist.parent() {
                 tokio::fs::create_dir_all(parent).await?;
             }
-            tokio::fs::write(&plist, &output.stdout)
+            tokio::fs::write(&plist, &exported)
                 .await
                 .with_context(|| format!("Failed to write {}", plist.display()))
         }
@@ -1612,26 +1691,57 @@ pub async fn write_back_app_preferences(
     .await
 }
 
+/// What the simulator's `cfprefsd` holds for `domain`, as an XML plist; `None`
+/// when `defaults` says there is no such domain.
+async fn export_domain(
+    helpers: &PreferencesHelpers,
+    udid: &str,
+    domain: &std::path::Path,
+) -> Result<Option<Vec<u8>>> {
+    let domain = domain.to_string_lossy();
+    match helpers.export(udid, &domain).await {
+        Ok(exported) => return Ok(Some(exported)),
+        Err(e) => debug!(%domain, error = %e, "reading UserDefaults through simctl"),
+    }
+    let output = simulator_defaults(&helpers.xcrun, udid, &["export", &domain, "-"]).await?;
+    if output.status.success() {
+        return Ok(Some(output.stdout));
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if is_missing_domain_error(&stderr) {
+        return Ok(None);
+    }
+    bail!(
+        "defaults export {domain} exited with {}: {}",
+        output.status,
+        stderr.trim()
+    )
+}
+
+/// Whether a plist's contents are a dictionary, as every `UserDefaults`
+/// domain's are.
+fn is_dictionary_plist(contents: &[u8]) -> bool {
+    matches!(
+        plist::Value::from_reader(std::io::Cursor::new(contents)),
+        Ok(plist::Value::Dictionary(_))
+    )
+}
+
 /// Whether [`write_back_app_preferences`] should replace a domain's plist
-/// (`on_disk`, `None` when there is none) with what `defaults export` printed.
+/// (`on_disk`, `None` when there is none) with what `defaults export` (or the
+/// helper, which answers the same) gave.
 /// `export` succeeds with an empty dictionary for a path it cannot read as
 /// preferences — a missing file, or a `.plist` that is not a dictionary (an
 /// app's own array or data file kept in that folder) — so an empty export
 /// only replaces a file that is itself a dictionary, and anything that is not
 /// a dictionary is never overwritten.
 fn should_write_back_preferences(on_disk: Option<&[u8]>, exported: &[u8]) -> bool {
-    let is_dictionary = |bytes: &[u8]| {
-        matches!(
-            plist::Value::from_reader(std::io::Cursor::new(bytes)),
-            Ok(plist::Value::Dictionary(_))
-        )
-    };
     let exported_is_empty = match plist::Value::from_reader(std::io::Cursor::new(exported)) {
         Ok(plist::Value::Dictionary(dict)) => dict.is_empty(),
         _ => return false,
     };
     match on_disk {
-        Some(bytes) => is_dictionary(bytes),
+        Some(bytes) => is_dictionary_plist(bytes),
         None => !exported_is_empty,
     }
 }
@@ -1825,6 +1935,10 @@ const SECURITYD_LABEL: &str = "system/com.apple.securityd";
 /// container can't collide with real app data.
 pub const KEYCHAIN_ARCHIVE_MEMBER: &str = ".tapsmith-keychain";
 
+/// File in the simulator's keychain directory while a swap is under way: the
+/// database on disk may not be the one securityd serves.
+const KEYCHAIN_SWAP_MARKER: &str = ".tapsmith-keychain-swap";
+
 /// Escape hatch: set `TAPSMITH_NO_KEYCHAIN_STATE=1` to disable all keychain
 /// capture/restore/clear behavior on simulators.
 pub fn keychain_state_disabled() -> bool {
@@ -1939,6 +2053,14 @@ async fn swap_keychain_files(
             stale.push(dest);
         }
     }
+    // From the first rename until securityd has restarted, the files on disk
+    // are not what securityd serves. The marker says so, and outlives a failed
+    // restart (or this daemon), so the next restore does not take the files
+    // for the live keychain and skip the restart (see `keychain_unchanged`).
+    let marker = keychain_dir.join(KEYCHAIN_SWAP_MARKER);
+    tokio::fs::write(&marker, b"")
+        .await
+        .context("Failed to mark the keychain swap as started")?;
     for (tmp, dest) in staged {
         tokio::fs::rename(&tmp, &dest)
             .await
@@ -1950,6 +2072,10 @@ async fn swap_keychain_files(
             .with_context(|| format!("Failed to remove stale keychain file {}", dest.display()))?;
     }
     restart_securityd(udid).await?;
+    if let Err(e) = tokio::fs::remove_file(&marker).await {
+        // Only costs the next restore a swap it might not have needed.
+        debug!(udid, error = %e, "Could not remove the keychain swap marker");
+    }
     info!(udid, "Simulator keychain restored");
     Ok(())
 }
@@ -1959,6 +2085,9 @@ async fn swap_keychain_files(
 pub enum KeychainRestore {
     /// The archived keychain held no items, so the live one was cleared.
     Cleared(KeychainClear),
+    /// The live keychain already held exactly the archived items, so it was
+    /// left alone.
+    Unchanged,
     /// The archived files were swapped in and securityd restarted.
     Swapped,
 }
@@ -1967,6 +2096,7 @@ impl KeychainRestore {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Cleared(clear) => clear.as_str(),
+            Self::Unchanged => "unchanged",
             Self::Swapped => "swapped",
         }
     }
@@ -1976,8 +2106,10 @@ impl KeychainRestore {
 /// keychain files in `src_dir` hold. An archived keychain with no items
 /// beyond a fresh keychain's own rows (an app that keeps its state outside
 /// the keychain) is restored by clearing the live one, which needs no
-/// securityd restart (see [`clear_keychain`]). Anything else, including a
-/// database the item count cannot read, is swapped in.
+/// securityd restart (see [`clear_keychain`]). One whose items the live
+/// keychain already holds needs nothing (see [`keychain_unchanged`]).
+/// Anything else, including a database that cannot be read, is swapped in.
+#[instrument(skip_all, fields(udid))]
 pub async fn restore_keychain(
     udid: &str,
     keychain_dir: &std::path::Path,
@@ -1988,8 +2120,160 @@ pub async fn restore_keychain(
             .await
             .map(KeychainRestore::Cleared);
     }
+    if keychain_unchanged(keychain_dir, src_dir).await {
+        info!(udid, "Simulator keychain already holds the archived items");
+        return Ok(KeychainRestore::Unchanged);
+    }
     swap_keychain_files(udid, keychain_dir, src_dir).await?;
     Ok(KeychainRestore::Swapped)
+}
+
+/// The keychain tables whose rows decide what an app reads back: the four
+/// item classes, and the class keys their contents are encrypted under.
+const KEYCHAIN_COMPARED_TABLES: [&str; 5] = ["genp", "inet", "keys", "cert", "metadatakeys"];
+
+/// Whether the simulator keychain at `live_dir` holds exactly the items of
+/// the archived one at `archived_dir`, so that restoring it would change
+/// nothing. A wrong `true` would leak one test's sign-in into the next, so
+/// this is `true` only when every row of every compared table was read and
+/// is the same in every column, whatever its access group. Anything it cannot
+/// tell (no database, a schema it does not know, sqlite3 failing, a swap that
+/// never got securityd restarted) is `false`.
+///
+/// Rows are compared rather than files, because securityd keeps rewriting the
+/// `-wal` and `-shm` files. An item stored again never matches its archived
+/// row, even with the same value: securityd encrypts it afresh.
+async fn keychain_unchanged(live_dir: &std::path::Path, archived_dir: &std::path::Path) -> bool {
+    match keychain_differences(live_dir, archived_dir).await {
+        Ok(differences) if differences.is_empty() => {}
+        Ok(differences) => {
+            info!(differences = %differences.join(" "), "Simulator keychain differs from the archived one");
+            return false;
+        }
+        Err(e) => {
+            debug!(error = %e, "Could not compare the simulator keychain with the archived one");
+            return false;
+        }
+    }
+    // Looked for after the comparison, not before: if the rows read above came
+    // from a swap running at the same time, its marker was written before them
+    // and is gone only once securityd has restarted.
+    match tokio::fs::try_exists(live_dir.join(KEYCHAIN_SWAP_MARKER)).await {
+        Ok(false) => true,
+        marked => {
+            debug!(
+                ?marked,
+                "An earlier keychain swap did not finish; swapping again"
+            );
+            false
+        }
+    }
+}
+
+/// How the live keychain differs from the archived one, as `<table>=<rows>`
+/// for each table with differing or repeated rows (`schema=<n>` for tables
+/// declared differently). Empty when they hold the same.
+///
+/// One sqlite3 process reads both databases, read-only and in one
+/// transaction. It is one more reader beside securityd: it sees what
+/// securityd has committed to the WAL, and does not block its writes.
+async fn keychain_differences(
+    live_dir: &std::path::Path,
+    archived_dir: &std::path::Path,
+) -> Result<Vec<String>> {
+    let live = read_only_sqlite_uri(&live_dir.join(SIM_KEYCHAIN_FILES[0]))?;
+    let archived = read_only_sqlite_uri(&archived_dir.join(SIM_KEYCHAIN_FILES[0]))?;
+    let output = bounded_output(
+        "sqlite3 keychain comparison",
+        Command::new("/usr/bin/sqlite3").args([
+            "-readonly",
+            "-bail",
+            &live,
+            &keychain_comparison_sql(&archived),
+        ]),
+        Duration::from_secs(5),
+    )
+    .await?;
+    if !output.status.success() {
+        bail!(
+            "sqlite3 exited with {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
+    parse_keychain_comparison(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// A `file:` URI that opens the database at `path` read-only and never
+/// creates it.
+fn read_only_sqlite_uri(path: &std::path::Path) -> Result<String> {
+    let mut uri = url::Url::from_file_path(path)
+        .map_err(|()| anyhow!("{} is not an absolute path", path.display()))?;
+    uri.set_query(Some("mode=ro"));
+    Ok(uri.to_string())
+}
+
+/// SQL printing one `<name>|<count>` line for `schema` and then for each of
+/// [`KEYCHAIN_COMPARED_TABLES`]: how many rows only one of the two databases
+/// (`main` and the one at the URI `archived`) has, plus how many repeat another
+/// row of the same database. `except` compares sets, so it cannot tell how
+/// often a repeated row occurs: a table with any counts as differing.
+fn keychain_comparison_sql(archived: &str) -> String {
+    let differing = |name: &str, live: &str, archived: &str| {
+        let repeated = |rows: &str| {
+            format!(
+                "(select count(*) from ({rows})) - (select count(*) from (select distinct * from ({rows})))"
+            )
+        };
+        format!(
+            "select '{name}', (select count(*) from ({live} except {archived})) \
+             + (select count(*) from ({archived} except {live})) + {} + {};",
+            repeated(live),
+            repeated(archived)
+        )
+    };
+    let tables = KEYCHAIN_COMPARED_TABLES
+        .map(|table| format!("'{table}'"))
+        .join(",");
+    let schema = |db: &str| {
+        format!(
+            "select name, sql from {db}.sqlite_master where type = 'table' and name in ({tables})"
+        )
+    };
+    let mut sql = format!(
+        "attach '{}' as archived; begin;",
+        archived.replace('\'', "''")
+    );
+    sql.push_str(&differing("schema", &schema("main"), &schema("archived")));
+    for table in KEYCHAIN_COMPARED_TABLES {
+        sql.push_str(&differing(
+            table,
+            &format!("select * from main.{table}"),
+            &format!("select * from archived.{table}"),
+        ));
+    }
+    sql.push_str("commit;");
+    sql
+}
+
+/// The non-zero counts [`keychain_comparison_sql`] printed. An error unless
+/// the output is exactly one count for each comparison.
+fn parse_keychain_comparison(stdout: &str) -> Result<Vec<String>> {
+    let mut lines = stdout.lines();
+    let mut differences = Vec::new();
+    for name in std::iter::once("schema").chain(KEYCHAIN_COMPARED_TABLES) {
+        let count: u64 = lines
+            .next()
+            .and_then(|line| line.strip_prefix(name)?.strip_prefix('|')?.parse().ok())
+            .ok_or_else(|| anyhow!("no row count for {name} in sqlite3's output: {stdout:?}"))?;
+        if count > 0 {
+            differences.push(format!("{name}={count}"));
+        }
+    }
+    if let Some(extra) = lines.next() {
+        bail!("unexpected sqlite3 output: {extra:?}");
+    }
+    Ok(differences)
 }
 
 /// How [`clear_keychain`] cleared the simulator keychain.
@@ -2594,6 +2878,312 @@ mod tests {
         }
     }
 
+    /// Runs `sql` on the keychain database in `dir`, creating it if needed.
+    #[cfg(target_os = "macos")]
+    fn keychain_sql(dir: &std::path::Path, sql: &str) {
+        let status = std::process::Command::new("/usr/bin/sqlite3")
+            .arg("-bail")
+            .arg(dir.join(SIM_KEYCHAIN_FILES[0]))
+            .arg(sql)
+            .stdout(std::process::Stdio::null())
+            .status()
+            .unwrap();
+        assert!(status.success(), "{sql}");
+    }
+
+    /// A signed-in app's item beside a system one, in the shape of the real
+    /// tables: `data` is the item's encrypted value, `metadatakeys` the class
+    /// keys it is encrypted under.
+    #[cfg(target_os = "macos")]
+    const SIGNED_IN_KEYCHAIN: &str = "pragma journal_mode=wal; \
+        create table genp(rowid integer primary key autoincrement, mdat real, acct blob, data blob, agrp text not null, tomb integer); \
+        create table inet(rowid integer primary key autoincrement, mdat real, srvr blob, data blob, agrp text not null); \
+        create table keys(rowid integer primary key autoincrement, klbl blob, data blob, agrp text not null); \
+        create table cert(rowid integer primary key autoincrement, subj blob, data blob, agrp text not null); \
+        create table metadatakeys(keyclass text not null, actualKeyclass text, data blob, unique(keyclass)); \
+        insert into metadatakeys values('6', '6', x'0a0b'); \
+        insert into genp values(1, 10.5, x'01', x'aa', 'com.apple.security.securityd', 0); \
+        insert into genp values(2, 11.5, x'02', x'bb00cc', 'TEAM.dev.tapsmith.testapp', 0); \
+        insert into inet values(1, 10.5, x'03', null, 'com.apple.security.octagon'); \
+        insert into keys values(1, x'04', x'dd', 'ichat'); \
+        insert into cert values(1, x'05', x'ee', 'TEAM.dev.tapsmith.testapp');";
+
+    /// The live keychain directory and an archive staged from it, as
+    /// `saveAppState` stages one.
+    #[cfg(target_os = "macos")]
+    async fn live_and_archived_keychain() -> (tempfile::TempDir, tempfile::TempDir) {
+        let live = tempfile::tempdir().unwrap();
+        keychain_sql(live.path(), SIGNED_IN_KEYCHAIN);
+        let archived = tempfile::tempdir().unwrap();
+        stage_keychain_files(live.path(), archived.path())
+            .await
+            .unwrap();
+        (live, archived)
+    }
+
+    /// Restores `archived` onto `live` with a udid no simulator has: a swap
+    /// installs the files, then fails to restart securityd.
+    #[cfg(target_os = "macos")]
+    async fn assert_swapped(live: &std::path::Path, archived: &std::path::Path, why: &str) {
+        let result = restore_keychain("not-a-udid", live, archived).await;
+        assert!(result.is_err(), "{why}: expected a swap, got {result:?}");
+        assert_eq!(
+            std::fs::read(live.join(SIM_KEYCHAIN_FILES[0])).unwrap(),
+            std::fs::read(archived.join(SIM_KEYCHAIN_FILES[0])).unwrap(),
+            "{why}"
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn restoring_the_items_already_in_place_leaves_the_keychain_alone() {
+        let (live, archived) = live_and_archived_keychain().await;
+        // The files differ (as they do seconds after any save) while the
+        // items do not.
+        keychain_sql(
+            live.path(),
+            "create table ckstate(x); insert into ckstate values(1);",
+        );
+        let db = live.path().join(SIM_KEYCHAIN_FILES[0]);
+        let before = std::fs::read(&db).unwrap();
+        assert_ne!(
+            before,
+            std::fs::read(archived.path().join(SIM_KEYCHAIN_FILES[0])).unwrap()
+        );
+        let outcome = restore_keychain("not-a-udid", live.path(), archived.path())
+            .await
+            .unwrap();
+        assert_eq!(outcome, KeychainRestore::Unchanged);
+        assert_eq!(outcome.as_str(), "unchanged");
+        assert_eq!(std::fs::read(&db).unwrap(), before);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn any_difference_in_the_items_is_found() {
+        // Compared directly: a swap per case would run simctl each time.
+        for (why, sql, expected) in [
+            (
+                "item added",
+                "insert into genp values(3, 12.5, x'09', x'ff', 'TEAM.dev.tapsmith.testapp', 0)",
+                "genp=1",
+            ),
+            (
+                "same key, new value",
+                "update genp set data = x'bb00cd' where rowid = 2",
+                "genp=2",
+            ),
+            (
+                "item rewritten at a later time",
+                "update genp set mdat = 11.6 where rowid = 2",
+                "genp=2",
+            ),
+            ("item deleted", "delete from genp where rowid = 2", "genp=1"),
+            (
+                "item deleted and stored again",
+                "delete from cert; insert into cert values(2, x'05', x'ee', 'TEAM.dev.tapsmith.testapp')",
+                "cert=2",
+            ),
+            (
+                "tombstone",
+                "update genp set tomb = 1 where rowid = 2",
+                "genp=2",
+            ),
+            ("internet password", "update inet set data = x'01'", "inet=2"),
+            ("key", "delete from keys", "keys=1"),
+            ("certificate", "update cert set data = null", "cert=2"),
+            (
+                "system item",
+                "insert into genp values(3, 12.5, x'09', x'ff', 'com.apple.cfnetwork', 0)",
+                "genp=1",
+            ),
+            (
+                "class key",
+                "update metadatakeys set data = x'0a0c'",
+                "metadatakeys=2",
+            ),
+            (
+                "same columns, declared differently",
+                "drop table keys; create table keys(rowid integer primary key, klbl blob, data blob, agrp text); insert into keys values(1, x'04', x'dd', 'ichat')",
+                "schema=2",
+            ),
+        ] {
+            let (live, archived) = live_and_archived_keychain().await;
+            keychain_sql(live.path(), sql);
+            assert_eq!(
+                keychain_differences(live.path(), archived.path())
+                    .await
+                    .unwrap(),
+                [expected],
+                "{why}"
+            );
+            assert!(
+                !keychain_unchanged(live.path(), archived.path()).await,
+                "{why}"
+            );
+        }
+
+        // A table with another number of columns cannot be compared at all.
+        let (live, archived) = live_and_archived_keychain().await;
+        keychain_sql(live.path(), "alter table genp add column pcss integer");
+        assert!(keychain_differences(live.path(), archived.path())
+            .await
+            .is_err());
+        assert!(!keychain_unchanged(live.path(), archived.path()).await);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn duplicate_rows_are_never_taken_for_unchanged() {
+        // No known keychain schema allows two identical rows. One that did
+        // would hide them from a comparison of sets.
+        let schema = KEYCHAIN_COMPARED_TABLES
+            .map(|table| format!("create table {table}(agrp text, data blob);"))
+            .concat();
+        let keychain = |rows: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            keychain_sql(
+                dir.path(),
+                &format!("{schema} insert into genp values {rows};"),
+            );
+            dir
+        };
+        let (a, b) = ("('app', x'aa')", "('app', x'bb')");
+        for (live_rows, archived_rows, expected) in [
+            (format!("{a}, {a}"), a.to_string(), "genp=1"),
+            (a.to_string(), format!("{a}, {a}"), "genp=1"),
+            // The same number of rows on both sides.
+            (format!("{a}, {a}, {b}"), format!("{a}, {b}, {b}"), "genp=2"),
+        ] {
+            let (live, archived) = (keychain(&live_rows), keychain(&archived_rows));
+            assert_eq!(
+                keychain_differences(live.path(), archived.path())
+                    .await
+                    .unwrap(),
+                [expected],
+                "{live_rows} / {archived_rows}"
+            );
+            assert!(!keychain_unchanged(live.path(), archived.path()).await);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn an_item_still_only_in_the_live_wal_is_seen() {
+        use std::io::Write;
+        // securityd holds the database open, so what it committed last is in
+        // the WAL and not in the db file.
+        let (live, archived) = live_and_archived_keychain().await;
+        let db = live.path().join(SIM_KEYCHAIN_FILES[0]);
+        let before = std::fs::read(&db).unwrap();
+        let mut securityd = std::process::Command::new("/usr/bin/sqlite3")
+            .arg(&db)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = securityd.stdin.take().unwrap();
+        writeln!(
+            stdin,
+            "pragma wal_autocheckpoint=0; update genp set data = x'99' where rowid = 2; select 'done';"
+        )
+        .unwrap();
+        let mut lines =
+            std::io::BufRead::lines(std::io::BufReader::new(securityd.stdout.take().unwrap()));
+        assert!(lines.any(|line| line.unwrap() == "done"));
+        assert_eq!(std::fs::read(&db).unwrap(), before);
+        assert_eq!(
+            keychain_differences(live.path(), archived.path())
+                .await
+                .unwrap(),
+            ["genp=2"]
+        );
+        assert_swapped(live.path(), archived.path(), "item in the WAL").await;
+        drop(stdin);
+        securityd.wait().unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_keychain_that_cannot_be_compared_is_swapped() {
+        let (live, archived) = live_and_archived_keychain().await;
+        for name in SIM_KEYCHAIN_FILES {
+            let _ = std::fs::remove_file(live.path().join(name));
+        }
+        assert_swapped(live.path(), archived.path(), "no live database").await;
+
+        let (live, archived) = live_and_archived_keychain().await;
+        std::fs::write(live.path().join(SIM_KEYCHAIN_FILES[0]), b"not sqlite").unwrap();
+        assert_swapped(live.path(), archived.path(), "corrupt live database").await;
+
+        // The same unknown schema on both sides: equal, but not a keychain
+        // whose items this comparison knows how to find.
+        let live = tempfile::tempdir().unwrap();
+        keychain_sql(
+            live.path(),
+            "create table items(x); insert into items values(1)",
+        );
+        let archived = tempfile::tempdir().unwrap();
+        stage_keychain_files(live.path(), archived.path())
+            .await
+            .unwrap();
+        assert_swapped(live.path(), archived.path(), "unknown schema").await;
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_swap_whose_securityd_restart_failed_is_not_taken_for_unchanged() {
+        // The first swap leaves the archived items on disk while securityd
+        // (never restarted) still serves the old ones: the next restore must
+        // swap and restart again although the files now match.
+        let (live, archived) = live_and_archived_keychain().await;
+        keychain_sql(live.path(), "delete from genp where rowid = 2");
+        assert_swapped(live.path(), archived.path(), "first restore").await;
+        assert_swapped(live.path(), archived.path(), "retry").await;
+    }
+
+    #[test]
+    fn a_keychain_comparison_needs_every_count() {
+        let all_equal = "schema|0\ngenp|0\ninet|0\nkeys|0\ncert|0\nmetadatakeys|0\n";
+        assert!(parse_keychain_comparison(all_equal).unwrap().is_empty());
+        assert_eq!(
+            parse_keychain_comparison(
+                &all_equal
+                    .replace("genp|0", "genp|2")
+                    .replace("cert|0", "cert|1")
+            )
+            .unwrap(),
+            ["genp=2", "cert=1"]
+        );
+        for incomplete in [
+            String::new(),
+            all_equal.replace("metadatakeys|0\n", ""),
+            all_equal.replace("keys|0\ncert", "cert"),
+            all_equal.replace("genp|0", "genp|"),
+            format!("{all_equal}Error: disk I/O error\n"),
+        ] {
+            assert!(
+                parse_keychain_comparison(&incomplete).is_err(),
+                "{incomplete:?}"
+            );
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn keychain_paths_with_special_characters_are_compared() {
+        let (live, archived) = live_and_archived_keychain().await;
+        let odd = tempfile::tempdir().unwrap();
+        let live_odd = odd.path().join("Sam's 100% ?a=b #1");
+        let archived_odd = odd.path().join("it's & \"archived\" %41");
+        std::fs::rename(live.path(), &live_odd).unwrap();
+        std::fs::rename(archived.path(), &archived_odd).unwrap();
+        let outcome = restore_keychain("not-a-udid", &live_odd, &archived_odd)
+            .await
+            .unwrap();
+        assert_eq!(outcome, KeychainRestore::Unchanged);
+    }
+
     #[test]
     fn keychain_member_detected_in_tar_listing() {
         let listing =
@@ -3004,6 +3594,210 @@ mod tests {
             domain_plist(&prefs.join("session")),
             prefs.join("session.plist")
         );
+    }
+
+    use crate::ios::prefs_helper::tests::{Stub, ANSWERS, READY};
+
+    /// A container holding a plist per name, each `{"on": "disk"}`.
+    fn container_with(names: &[&str]) -> tempfile::TempDir {
+        let container = tempfile::tempdir().unwrap();
+        let dir = container.path().join("Library/Preferences");
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in names {
+            let mut values = plist::Dictionary::new();
+            values.insert("on".into(), "disk".into());
+            plist::Value::Dictionary(values)
+                .to_file_xml(dir.join(format!("{name}.plist")))
+                .unwrap();
+        }
+        container
+    }
+
+    #[tokio::test]
+    async fn preferences_go_through_the_helper_without_simctl_defaults() {
+        let stub = Stub::new(&format!("{READY}\n{ANSWERS}"), "exit 1");
+        let container = container_with(&["dev.app", "suite"]);
+        let path = container.path().to_str().unwrap();
+        delete_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap();
+        import_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap();
+        write_back_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap();
+        assert_eq!(stub.read("calls"), ["helper"]);
+        assert_eq!(stub.read("requests").len(), 6);
+    }
+
+    /// Files an app keeps beside its preferences, which are not preferences.
+    fn add_other_files(container: &tempfile::TempDir) {
+        let dir = container.path().join("Library/Preferences");
+        plist::Value::Array(vec!["mine".into()])
+            .to_file_xml(dir.join("list.plist"))
+            .unwrap();
+        std::fs::write(dir.join("notes.plist"), "not a plist").unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_save_never_asks_about_a_file_that_is_not_preferences() {
+        // cfprefsd deletes such a file when the helper asks about it.
+        let stub = Stub::new(&format!("{READY}\n{ANSWERS}"), "exit 1");
+        let container = container_with(&["dev.app"]);
+        add_other_files(&container);
+        let path = container.path().to_str().unwrap();
+        write_back_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap();
+        let requests = stub.read("requests");
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        assert!(requests[0].contains("dev.app"), "{requests:?}");
+        assert_eq!(stub.read("calls"), ["helper"]);
+    }
+
+    #[tokio::test]
+    async fn a_restore_fails_only_when_preferences_are_refused() {
+        let refuses = format!("{READY}\nwhile read -r line; do echo '{{\"ok\":false}}'; done");
+        let refused_too = "echo 'was not a dictionary' >&2; exit 1";
+        let stub = Stub::new(&refuses, refused_too);
+        let container = container_with(&[]);
+        add_other_files(&container);
+        let path = container.path().to_str().unwrap();
+        import_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap();
+
+        let container = container_with(&["dev.app"]);
+        let path = container.path().to_str().unwrap();
+        let error = import_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("dev.app exited"), "{error}");
+
+        // Left empty by a write that failed: still the app's preferences.
+        let own = container.path().join("Library/Preferences/dev.app.plist");
+        std::fs::write(own, "").unwrap();
+        let error = import_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("dev.app exited"), "{error}");
+
+        // One that cannot be read might be preferences too.
+        let container = container_with(&[]);
+        let dir = container.path().join("Library/Preferences");
+        std::fs::create_dir(dir.join("suite.plist")).unwrap();
+        let path = container.path().to_str().unwrap();
+        import_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap_err();
+    }
+
+    #[tokio::test]
+    async fn a_clear_fails_when_cfprefsd_keeps_the_values() {
+        // What `defaults` says of an empty domain and of one it could not empty.
+        let not_found = "echo 'Domain (x) not found.' >&2; exit 1";
+        let refuses = format!(
+            "{READY}\nwhile read -r line; do echo '{{\"ok\":false,\"error\":\"kept\"}}'; done"
+        );
+        let stub = Stub::new(&refuses, not_found);
+        let container = container_with(&["dev.app"]);
+        let path = container.path().to_str().unwrap();
+        let error = delete_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().ends_with("dev.app: kept"), "{error}");
+
+        // A helper that is not working knows nothing of the domain.
+        let stub = Stub::new("exit 1", not_found);
+        delete_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_save_never_asks_about_a_file_it_cannot_read() {
+        // cfprefsd would delete it if it were not a dictionary.
+        let stub = Stub::new(&format!("{READY}\n{ANSWERS}"), "");
+        let container = container_with(&["dev.app"]);
+        let path = container.path().to_str().unwrap();
+        let folder = container.path().join("Library/Preferences");
+        std::fs::create_dir(folder.join("folder.plist")).unwrap();
+        let unreadable = folder.join("notes.plist");
+        std::os::unix::fs::symlink(&unreadable, &unreadable).unwrap();
+        let error = write_back_preferences(stub.helpers, "SIM", path, "dev.app")
+            .await
+            .unwrap_err();
+        assert!(error.to_string().ends_with("notes.plist"), "{error}");
+        let requests = stub.read("requests");
+        assert_eq!(requests.len(), 1, "{requests:?}");
+        assert!(requests[0].contains("dev.app"), "{requests:?}");
+    }
+
+    #[tokio::test]
+    async fn an_uninstalled_apps_container_is_not_created_again() {
+        use base64::Engine;
+        // cfprefsd still holds the values of the app that is gone.
+        let held = base64::engine::general_purpose::STANDARD
+            .encode(r#"<plist version="1.0"><dict><key>k</key><string>v</string></dict></plist>"#);
+        let answer = format!(r#"{{"ok":true,"plist":"{held}"}}"#);
+        let stub = Stub::new(
+            &format!("{READY}\nwhile read -r line; do echo '{answer}'; done"),
+            "exit 1",
+        );
+        let container = container_with(&["dev.app"]);
+        let path = container.path().to_str().unwrap().to_string();
+        std::fs::remove_dir_all(&path).unwrap();
+        write_back_preferences(stub.helpers, "SIM", &path, "dev.app")
+            .await
+            .unwrap();
+        delete_preferences(stub.helpers, "SIM", &path, "dev.app")
+            .await
+            .unwrap();
+        assert!(!container.path().exists(), "the container came back");
+        assert!(stub.read("calls").is_empty(), "{:?}", stub.read("calls"));
+    }
+
+    #[tokio::test]
+    async fn preferences_go_through_simctl_when_the_helper_fails() {
+        let exported =
+            r#"<plist version="1.0"><dict><key>on</key><string>cfprefsd</string></dict></plist>"#;
+        for helper in [
+            "exit 1".to_string(),
+            format!("{READY}\nread -r line; exit 1"),
+        ] {
+            let stub = Stub::new(
+                &helper,
+                &format!("if [ \"$1\" = export ]; then echo '{exported}'; fi"),
+            );
+            let container = container_with(&["dev.app"]);
+            let path = container.path().to_str().unwrap();
+            delete_preferences(stub.helpers, "SIM", path, "dev.app")
+                .await
+                .unwrap();
+            import_preferences(stub.helpers, "SIM", path, "dev.app")
+                .await
+                .unwrap();
+            write_back_preferences(stub.helpers, "SIM", path, "dev.app")
+                .await
+                .unwrap();
+            let domain = format!("{path}/Library/Preferences/dev.app");
+            let defaults: Vec<String> = stub
+                .read("calls")
+                .into_iter()
+                .filter(|call| call != "helper")
+                .collect();
+            assert_eq!(
+                defaults,
+                [
+                    format!("defaults delete {domain}"),
+                    format!("defaults import {domain} {domain}.plist"),
+                    format!("defaults export {domain} -"),
+                ]
+            );
+            let written = std::fs::read_to_string(format!("{domain}.plist")).unwrap();
+            assert!(written.contains("cfprefsd"), "{written}");
+        }
     }
 
     #[test]
