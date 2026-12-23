@@ -8,29 +8,41 @@
 //! archive to stdout and the shell redirects it into the file, and on restore
 //! the shell reads the file and pipes it into tar's stdin.
 
-/// `tar` flags that leave out the cache dirs, which carry no app state.
-/// Older Toybox builds (before Android 10) reject `--exclude`, so save
-/// retries without them.
-pub const CACHE_EXCLUDES: &str = "--exclude=./cache --exclude=./code_cache";
+/// `tar` flags that leave out the cache dirs, which carry no app state. Every
+/// supported Android version takes them, though before Android 11 `tar --help`
+/// lists the option without its dashes. So a save runs tar once, and reports
+/// that run's own error (PILOT-1474).
+const CACHE_EXCLUDES: &str = "--exclude=./cache --exclude=./code_cache";
 
 /// The command that archives `data_dir` into `device_tmp`.
-pub fn save_command(
-    pkg: &str,
-    data_dir: &str,
-    device_tmp: &str,
-    is_root: bool,
-    excludes: &str,
-) -> String {
-    let excludes = if excludes.is_empty() {
-        String::new()
-    } else {
-        format!(" {excludes}")
-    };
+pub fn save_command(pkg: &str, data_dir: &str, device_tmp: &str, is_root: bool) -> String {
     if is_root {
-        format!("tar czf {device_tmp}{excludes} -C {data_dir} .")
+        format!("tar czf {device_tmp} {CACHE_EXCLUDES} -C {data_dir} .")
     } else {
-        format!("run-as {pkg} tar czf -{excludes} -C {data_dir} . > {device_tmp}")
+        format!("run-as {pkg} tar czf - {CACHE_EXCLUDES} -C {data_dir} . > {device_tmp}")
     }
+}
+
+/// The app's uid as the package manager has it, `None` when it does not know
+/// the package.
+///
+/// Never read it from the data dir: extracting an archive as root gives that
+/// dir the owner it had on the device that saved the archive (PILOT-1172).
+pub async fn package_uid(serial: &str, pkg: &str) -> anyhow::Result<Option<String>> {
+    let listing = crate::adb::shell(serial, &format!("pm list packages -U {pkg}")).await?;
+    Ok(parse_package_uid(&listing, pkg))
+}
+
+/// `pkg`'s uid from `pm list packages -U <pkg>`, whose filter also lists every
+/// package that has the name as a substring. With several users on the device
+/// the line holds a uid for each, the first user's first.
+fn parse_package_uid(listing: &str, pkg: &str) -> Option<String> {
+    listing.lines().find_map(|line| {
+        let (name, uids) = line.trim().strip_prefix("package:")?.split_once(" uid:")?;
+        let uid = uids.split(',').next()?.trim();
+        (name == pkg && !uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| uid.to_string())
+    })
 }
 
 /// The command that extracts `device_tmp` into `data_dir`.
@@ -153,13 +165,9 @@ mod tests {
     #[test]
     fn root_save_writes_the_archive_itself() {
         assert_eq!(
-            save_command(PKG, DIR, TMP, true, CACHE_EXCLUDES),
+            save_command(PKG, DIR, TMP, true),
             "tar czf /data/local/tmp/tapsmith-app-state-1.tar.gz --exclude=./cache \
              --exclude=./code_cache -C /data/data/com.example.app ."
-        );
-        assert_eq!(
-            save_command(PKG, DIR, TMP, true, ""),
-            "tar czf /data/local/tmp/tapsmith-app-state-1.tar.gz -C /data/data/com.example.app ."
         );
     }
 
@@ -167,15 +175,30 @@ mod tests {
     fn run_as_save_streams_to_stdout_and_the_shell_writes_the_file() {
         // The app's uid cannot create files in /data/local/tmp; the shell can.
         assert_eq!(
-            save_command(PKG, DIR, TMP, false, CACHE_EXCLUDES),
+            save_command(PKG, DIR, TMP, false),
             "run-as com.example.app tar czf - --exclude=./cache --exclude=./code_cache \
              -C /data/data/com.example.app . > /data/local/tmp/tapsmith-app-state-1.tar.gz"
         );
-        assert_eq!(
-            save_command(PKG, DIR, TMP, false, ""),
-            "run-as com.example.app tar czf - -C /data/data/com.example.app . \
-             > /data/local/tmp/tapsmith-app-state-1.tar.gz"
-        );
+    }
+
+    #[test]
+    fn the_uid_is_the_package_managers_for_exactly_this_package() {
+        // pm filters by substring, and prints CRLF and warnings on some builds.
+        let listing = "WARNING: linker\r\npackage:com.example.app.debug uid:10201\r\n\
+                       package:com.example.app uid:10150,1010150\r\n";
+        assert_eq!(parse_package_uid(listing, PKG).as_deref(), Some("10150"));
+    }
+
+    #[test]
+    fn no_uid_without_the_package() {
+        for listing in [
+            "",
+            "package:com.example.app.debug uid:10201\n",
+            "package:com.example.app\n",
+            "package:com.example.app uid:\n",
+        ] {
+            assert_eq!(parse_package_uid(listing, PKG), None, "{listing}");
+        }
     }
 
     #[test]

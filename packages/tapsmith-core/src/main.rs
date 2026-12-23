@@ -10,6 +10,7 @@ mod android_keystore;
 mod android_permissions;
 mod android_push;
 mod app_reset;
+mod app_state_archive;
 mod daemon_log_bus;
 mod device;
 mod device_logs;

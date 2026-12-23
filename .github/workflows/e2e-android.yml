@@ -435,6 +435,10 @@ jobs:
       - name: Run E2E tests
         working-directory: e2e
         env:
+          # One line per daemon operation (agent start, app-state save and
+          # restore with their phases, …), as in e2e-ios.yml; summarized and
+          # uploaded below.
+          TAPSMITH_TIMING_LOG: ${{ runner.temp }}/android-timing-${{ matrix.shard }}.log
           TAPSMITH_DAEMON_LOG: /tmp/tapsmith-daemon-android-${{ matrix.shard }}.log
         run: |
           SERIAL=$(adb devices | grep -w device | head -1 | awk '{print $1}')
@@ -573,6 +577,30 @@ jobs:
             > "e2e/tapsmith-results/logcat-${{ matrix.shard }}.txt" 2>&1 || true
           timeout 30 adb shell cat /data/local/tmp/tapsmith-agent.log \
             > "e2e/tapsmith-results/am-instrument-${{ matrix.shard }}.txt" 2>/dev/null || true
+
+      - name: Summarize app-state timing
+        if: always()
+        run: |
+          LOG="${{ runner.temp }}/android-timing-${{ matrix.shard }}.log"
+          if [ ! -f "$LOG" ]; then
+            echo "No timing log produced for shard ${{ matrix.shard }}."
+            exit 0
+          fi
+          {
+            echo "### Android app-state timing — shard ${{ matrix.shard }}/${{ env.SHARD_TOTAL }}"
+            echo '```'
+            grep "kind=appstate" "$LOG" || echo "No app state was saved or restored."
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload timing log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: android-timing-${{ matrix.shard }}
+          retention-days: 7
+          path: ${{ runner.temp }}/android-timing-${{ matrix.shard }}.log
+          if-no-files-found: ignore
 
       - name: Upload blob report
         if: always()

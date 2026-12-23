@@ -704,6 +704,23 @@ impl DeviceFileGuard {
     pub fn track(&mut self, path: impl Into<String>) {
         self.paths.push(path.into());
     }
+
+    /// Remove the files now and wait for it. Dropping the guard doesn't wait,
+    /// so its cleanup is lost when the daemon exits right after. Cancelled
+    /// partway, this still leaves the rest to the drop.
+    pub async fn remove(mut self) {
+        remove_device_files(&self.serial, &self.paths).await;
+        self.paths.clear();
+    }
+}
+
+async fn remove_device_files(serial: &str, paths: &[String]) {
+    for path in paths {
+        // Single-quote the path (escaping embedded quotes) so spaces
+        // or shell metacharacters can't split the argument or inject.
+        let escaped = path.replace('\'', "'\\''");
+        let _ = shell_lenient(serial, &format!("rm -f '{escaped}'")).await;
+    }
 }
 
 impl Drop for DeviceFileGuard {
@@ -714,14 +731,7 @@ impl Drop for DeviceFileGuard {
         let serial = self.serial.clone();
         let paths = std::mem::take(&mut self.paths);
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
-            handle.spawn(async move {
-                for path in paths {
-                    // Single-quote the path (escaping embedded quotes) so spaces
-                    // or shell metacharacters can't split the argument or inject.
-                    let escaped = path.replace('\'', "'\\''");
-                    let _ = shell_lenient(&serial, &format!("rm -f '{escaped}'")).await;
-                }
-            });
+            handle.spawn(async move { remove_device_files(&serial, &paths).await });
         }
     }
 }
