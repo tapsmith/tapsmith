@@ -964,17 +964,18 @@ impl DeviceBackend for AndroidBackend<'_> {
             ));
         }
 
-        // 1. Force-stop the app
-        if let Err(e) = adb::shell(&serial, &format!("am force-stop {pkg}")).await {
-            warn!(%pkg, "Failed to force-stop app before restore: {e}");
-        }
-        timer.phase("force_stop");
-
-        // 2. Determine access strategy: root or run-as.
-        let is_root = adb::shell_lenient(&serial, "id")
-            .await
-            .map(|out| out.contains("uid=0"))
-            .unwrap_or(false);
+        // 1. Force-stop the app, and meanwhile
+        // 2. determine access strategy: root or run-as. The two don't depend
+        // on each other, so `root_check` is only what the lookup takes once
+        // the force-stop is done.
+        let force_stop = async {
+            if let Err(e) = adb::shell(&serial, &format!("am force-stop {pkg}")).await {
+                warn!(%pkg, "Failed to force-stop app before restore: {e}");
+            }
+            timer.phase("force_stop");
+        };
+        let ((), (is_root, uid)) =
+            tokio::join!(force_stop, android_app_state::root_and_uid(&serial, pkg));
         timer.note("access", if is_root { "root" } else { "run-as" });
         if !is_root {
             if let Some(message) = run_as_refusal(&serial, pkg, "restoreAppState").await {
@@ -988,13 +989,16 @@ impl DeviceBackend for AndroidBackend<'_> {
         // saved, and extracting as root keeps that owner, on the data dir
         // itself too (PILOT-1172). So this comes from the package manager.
         let uid = if is_root {
-            let why = match android_app_state::package_uid(&serial, pkg).await {
-                Ok(Some(uid)) => Ok(uid),
-                Ok(None) => Err(format!(
-                    "restoreAppState can't find {pkg}: it is not installed on {serial}. Install \
-                     the app first."
-                )),
-                Err(e) => Err(format!("Failed to look up {pkg}'s uid on {serial}: {e}")),
+            let why = match uid {
+                Some(uid) => Ok(uid),
+                None => match android_app_state::package_uid(&serial, pkg).await {
+                    Ok(Some(uid)) => Ok(uid),
+                    Ok(None) => Err(format!(
+                        "restoreAppState can't find {pkg}: it is not installed on {serial}. \
+                         Install the app first."
+                    )),
+                    Err(e) => Err(format!("Failed to look up {pkg}'s uid on {serial}: {e}")),
+                },
             };
             let uid = match why {
                 Ok(uid) => uid,
@@ -1039,20 +1043,7 @@ impl DeviceBackend for AndroidBackend<'_> {
         // entry (symlink to the installed native libraries) is left in
         // place. Restored files get their ownership/SELinux context
         // fixed below (root) or inherit the run-as app identity.
-        let clear_cmd = {
-            // `-exec ... \;` (one `rm` per entry) rather than `+`: with
-            // `+`, a `find` that matches nothing can invoke `rm` with no
-            // operands on some implementations, which errors. `\;` only
-            // runs `rm` per match, so an empty/lib-only dir is a no-op.
-            let find = format!(
-                "find {data_dir} -mindepth 1 -maxdepth 1 ! -name lib -exec rm -rf {{}} \\;"
-            );
-            if is_root {
-                find
-            } else {
-                format!("run-as {pkg} {find}")
-            }
-        };
+        let clear_cmd = android_app_state::clear_command(pkg, &data_dir, is_root);
         if let Err(e) = adb::shell(&serial, &clear_cmd).await {
             staged.remove().await;
             return Ok(self
@@ -2947,7 +2938,7 @@ esac
                 "echo 'uid=2000(shell)'"
             };
             let pm = format!(
-                "[ -e \"${FAKE_DEVICE}/not_installed\" ] || printf 'package:{PKG}.debug uid:10999\\npackage:{PKG} uid:{APP_UID}\\n'"
+                "echo 'pm has run' >> \"${FAKE_DEVICE}/log\"; [ -e \"${FAKE_DEVICE}/not_installed\" ] || printf 'package:{PKG}.debug uid:10999\\npackage:{PKG} uid:{APP_UID}\\n'"
             );
             for (name, body) in [
                 ("adb", FAKE_ADB.trim_start_matches("#!/bin/sh\n")),
@@ -3141,6 +3132,10 @@ esac
             "{log}"
         );
         assert!(!log.contains(ARCHIVE_UID), "{log}");
+        // Root and the uid take one call between them.
+        assert_eq!(log.matches("shell id").count(), 1, "{log}");
+        assert_eq!(log.matches("pm list packages").count(), 1, "{log}");
+        assert_eq!(log.matches("pm has run").count(), 1, "{log}");
         assert_eq!(device.leftovers(), 0);
     }
 
@@ -3157,7 +3152,10 @@ esac
             Some("saved")
         );
         assert_eq!(device.read_app_file("shared_prefs/live.xml"), None);
-        assert!(!device.log().contains("chown"), "{}", device.log());
+        let log = device.log();
+        assert!(!log.contains("chown"), "{log}");
+        // It has no use for the uid, so a `pm` that hangs can't hold it up.
+        assert!(!log.contains("pm has run"), "{log}");
         assert_eq!(device.leftovers(), 0);
     }
 

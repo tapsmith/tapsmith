@@ -23,13 +23,44 @@ pub fn save_command(pkg: &str, data_dir: &str, device_tmp: &str, is_root: bool) 
     }
 }
 
+/// Whether adbd is root and, if it is, the app's uid if `pm` gave one. Asks
+/// both in one `adb shell`, as starting one is much of what each costs
+/// (PILOT-1678).
+///
+/// `None` for the uid is no reason to refuse: [`package_uid`] tells an app that
+/// isn't installed from a `pm` that failed.
+pub async fn root_and_uid(serial: &str, pkg: &str) -> (bool, Option<String>) {
+    let is_root = |id: &str| id.contains("uid=0");
+    match crate::adb::shell(serial, &root_and_uid_command(pkg)).await {
+        Ok(out) => (is_root(&out), parse_package_uid(&out, pkg)),
+        // That is `pm` failing or hanging, which says nothing about root.
+        Err(_) => {
+            let id = crate::adb::shell_lenient(serial, "id").await;
+            (id.is_ok_and(|id| is_root(&id)), None)
+        }
+    }
+}
+
+/// Only root has a use for the uid, so without it the device doesn't start
+/// `pm`, which could hang.
+fn root_and_uid_command(pkg: &str) -> String {
+    format!(
+        "id=$(id); echo \"$id\"; case \"$id\" in *uid=0*) {};; esac",
+        uid_command(pkg)
+    )
+}
+
+fn uid_command(pkg: &str) -> String {
+    format!("pm list packages -U {pkg}")
+}
+
 /// The app's uid as the package manager has it, `None` when it does not know
 /// the package.
 ///
 /// Never read it from the data dir: extracting an archive as root gives that
 /// dir the owner it had on the device that saved the archive (PILOT-1172).
 pub async fn package_uid(serial: &str, pkg: &str) -> anyhow::Result<Option<String>> {
-    let listing = crate::adb::shell(serial, &format!("pm list packages -U {pkg}")).await?;
+    let listing = crate::adb::shell(serial, &uid_command(pkg)).await?;
     Ok(parse_package_uid(&listing, pkg))
 }
 
@@ -43,6 +74,26 @@ fn parse_package_uid(listing: &str, pkg: &str) -> Option<String> {
         (name == pkg && !uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit()))
             .then(|| uid.to_string())
     })
+}
+
+/// The command that empties `data_dir`, keeping `lib`, the link to the app's
+/// native libraries.
+///
+/// One `rm` takes all the entries, as starting one for each was most of the
+/// time this took (PILOT-1678). The `sh` around it keeps two things as they
+/// are with an `rm` each: an entry that can't be removed doesn't fail the
+/// `find`, and neither does an empty dir, for which some `find`s run the
+/// command with no entries.
+pub fn clear_command(pkg: &str, data_dir: &str, is_root: bool) -> String {
+    let find = format!(
+        "find {data_dir} -mindepth 1 -maxdepth 1 ! -name lib \
+         -exec sh -c 'rm -rf \"$@\"; true' sh {{}} +"
+    );
+    if is_root {
+        find
+    } else {
+        format!("run-as {pkg} {find}")
+    }
 }
 
 /// The command that extracts `device_tmp` into `data_dir`.
@@ -199,6 +250,53 @@ mod tests {
         ] {
             assert_eq!(parse_package_uid(listing, PKG), None, "{listing}");
         }
+    }
+
+    #[test]
+    fn clearing_through_run_as_runs_the_same_find() {
+        assert_eq!(
+            clear_command(PKG, DIR, false),
+            format!("run-as {PKG} {}", clear_command(PKG, DIR, true))
+        );
+    }
+
+    /// Run the root clear command on `dir` with this machine's shell.
+    #[cfg(unix)]
+    fn clear_here(dir: &std::path::Path) -> bool {
+        std::process::Command::new("sh")
+            .args(["-c", &clear_command(PKG, dir.to_str().unwrap(), true)])
+            .status()
+            .unwrap()
+            .success()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clearing_removes_everything_but_lib() {
+        let dir = tempfile::tempdir().unwrap();
+        for sub in ["lib", "files/lib", "shared_prefs"] {
+            std::fs::create_dir_all(dir.path().join(sub)).unwrap();
+        }
+        for file in [
+            "lib/a.so", "files/a", ".hidden", "a b", "-rf", "$(x)", "n\nl",
+        ] {
+            std::fs::write(dir.path().join(file), "x").unwrap();
+        }
+        assert!(clear_here(dir.path()));
+        let left: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(left, ["lib"]);
+        assert!(dir.path().join("lib/a.so").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clearing_an_empty_dir_works_and_a_missing_one_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(clear_here(dir.path()));
+        assert!(!clear_here(&dir.path().join("missing")));
     }
 
     #[test]
